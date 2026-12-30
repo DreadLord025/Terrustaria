@@ -2918,6 +2918,10 @@ fn step_seed_finish(
         // (`SpecialSeedFeatures.cs:93`).
         paint_the_sand_rainbow_and_sand_walls_black(world);
     }
+    // `:22655` — `Point originalSpawnPoint = new Point(Main.spawnTileX,
+    // Main.spawnTileY);` captured BEFORE the Vampirism/RandomizeWorldSpawn
+    // tail; `TownNPCPositionsCleanup(originalSpawnPoint)` reads it at `:22683`.
+    let original_spawn_point = (world.spawn_x, world.spawn_y);
     // `:22656-22664`: the vampire seed tail (`Main.vampireSeed` =
     // `MicroSeedFlags::VAMPIRISM`): `if (!GenVars.worldSpawnHasBeenRandomized)
     // { RandomizeWorldSpawn(); DoAdditionalChangesAroundSpawnIfNeeded(); }`.
@@ -3056,6 +3060,114 @@ fn step_seed_finish(
     // (A06-0059) — torch scatter + noTraps under-spawn cleanup around the
     // team spawn points on the same FinalCleanup `genRand` stream.
     super::seed_tails::prepare_extra_spawns(world, &mut fc_rng, opts.flags);
+    // `WorldGen.cs:22683`: `TownNPCPositionsCleanup(originalSpawnPoint)` —
+    // shift the starter town NPCs to the randomized spawn, home them there and
+    // settle a blocked block on the adjusted floor (A05 c0662).
+    town_npc_positions_cleanup(world, original_spawn_point);
+}
+
+/// `WorldGen.Scan3By3` (`WorldGen.cs:24465-24498`): `isEmpty` = no solid cell
+/// in the 3×3 box at `(top_left_x, top_left_y)`; `has_floor` = any solid cell
+/// in the row directly below it.
+fn scan_3_by_3(world: &World, top_left_x: i32, top_left_y: i32) -> (bool, bool) {
+    let mut is_empty = true;
+    'cells: for i in 0..3 {
+        for j in 0..3 {
+            if crate::edit::solid_tile(world, top_left_x + i, top_left_y + j) {
+                is_empty = false;
+                break 'cells;
+            }
+        }
+    }
+    let mut has_floor = false;
+    for k in 0..3 {
+        if crate::edit::solid_tile(world, top_left_x + k, top_left_y + 3) {
+            has_floor = true;
+            break;
+        }
+    }
+    (is_empty, has_floor)
+}
+
+/// `WorldGen.GetAdjustedFloorPosition` (`WorldGen.cs:24440-24463`): scan up
+/// from `(x-1, y-2)` while the 3×3 box is blocked (down to `spawn_y - 10`),
+/// then down while floorless (up to `spawn_y + 10`); returns the box's
+/// bottom-centre `(num + 1, num2 + 2)`.
+fn adjusted_floor_position_in_pipeline(
+    world: &World,
+    x: i32,
+    y: i32,
+    spawn_y: i32,
+) -> (i32, i32) {
+    let mut num = x - 1;
+    let mut num2 = y - 2;
+    let mut is_empty = false;
+    let mut has_floor = false;
+    while !is_empty && num2 > spawn_y - 10 {
+        let (e, f) = scan_3_by_3(world, num, num2);
+        is_empty = e;
+        has_floor = f;
+        if !is_empty {
+            num2 -= 1;
+        }
+    }
+    while !has_floor && num2 < spawn_y + 10 {
+        let (e, f) = scan_3_by_3(world, num, num2);
+        is_empty = e;
+        has_floor = f;
+        if !has_floor {
+            num2 += 1;
+        }
+    }
+    let _ = is_empty;
+    (num + 1, num2 + 2)
+}
+
+/// `WorldGen.TownNPCPositionsCleanup` (`WorldGen.cs:24200-24234`) over the
+/// gen-time starter ledger (`World.gen_npcs`): every active town NPC except
+/// the Old Man (37) — and except the town pets 656/680/681, which are not
+/// `isLikeATownNPC` — is shifted by the spawn delta when the spawn moved,
+/// re-homed at `Main.spawnTileX/Y`, and re-seated on the adjusted floor when
+/// its 3×3 box is blocked. Draws no RNG.
+fn town_npc_positions_cleanup(world: &mut World, original_spawn_point: (i32, i32)) {
+    let (spawn_x, spawn_y) = (world.spawn_x, world.spawn_y);
+    let flag =
+        original_spawn_point.0 != spawn_x || original_spawn_point.1 != spawn_y;
+    let (width, height) = (world.width, world.height);
+    for i in 0..world.gen_npcs.len() {
+        let kind = world.gen_npcs[i].kind;
+        // `type == 37` (Old Man) is skipped outright; the starter pets 656 /
+        // 680 / 681 are not `isLikeATownNPC` (`NPC.cs:6887-6897`).
+        if kind == 37 || matches!(kind, 656 | 680 | 681) {
+            continue;
+        }
+        // `nPC.Bottom.ToTileCoordinates()` = `(int)Bottom.X >> 4`,
+        // `(int)Bottom.Y >> 4`; the ledger stores the Bottom anchor.
+        let mut p_x = (world.gen_npcs[i].x as i32) >> 4;
+        let mut p_y = (world.gen_npcs[i].y as i32) >> 4;
+        // `InWorld(p.X, p.Y, 2)`.
+        if p_x < 2 || p_x >= width - 2 || p_y < 2 || p_y >= height - 2 {
+            continue;
+        }
+        if flag {
+            let num = p_x - original_spawn_point.0;
+            p_x = spawn_x + num;
+            p_y = spawn_y;
+            world.gen_npcs[i].home_x = spawn_x;
+            world.gen_npcs[i].home_y = spawn_y;
+        }
+        let (is_empty, _has_floor) = scan_3_by_3(world, p_x, p_y);
+        if !is_empty {
+            let (ax, ay) = adjusted_floor_position_in_pipeline(world, p_x, p_y, spawn_y);
+            // `GetAdjustedFloorPosition(...).ToWorldCoordinates(8f, 0f)`.
+            world.gen_npcs[i].x = (ax * 16 + 8) as f32;
+            world.gen_npcs[i].y = (ay * 16) as f32;
+        } else if flag {
+            // `p.ToWorldCoordinates(8f, 0f)`.
+            world.gen_npcs[i].x = (p_x * 16 + 8) as f32;
+            world.gen_npcs[i].y = (p_y * 16) as f32;
+        }
+    }
 }
 
 /// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`): `drunkWorld &&
@@ -3753,13 +3865,29 @@ fn step_terrain_height_map(
         flat_beach_padding,
         opts,
     );
-    gv.map = Some(terrain::surface_map_from_walk(
+    let mut map = terrain::surface_map_from_walk(
         &walk,
         width,
         height,
         left_beach_end,
         right_beach_start,
-    ));
+    );
+    // `TerrainPass.cs:190-194`: `FillColumn(i, num3 - H * 0.08, num4)` when
+    // `surfaceIsInSpace && !noSurface`; publish the same shifted top row the
+    // fill paints (`terrain::fill_terrain`'s `space_headroom`).
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE)
+        && !opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        let headroom = (height as f64 * 0.08) as i32;
+        for h in &mut map.heights {
+            *h -= headroom;
+        }
+    }
+    gv.map = Some(map);
 }
 
 /// `DunesAndPyramidLocations` (`WorldGen.cs:11551-11613`): the dune carver and
@@ -3864,6 +3992,10 @@ fn step_dunes(
 /// `Full Desert` (`WorldGen.cs:12543-12591`): one underground desert opposite
 /// the dungeon (`GenVars.CurrentDungeonGenVars.dungeonSide`, `:12550` — the
 /// Reset-drawn side stored in `gv.dungeon_side_left`, A06-0115).
+///
+/// `DesertBiome` lives under `Biomes`, not under a pass section, so its
+/// chance is parsed once per process instead of once per world.
+static DESERT_BIOME_CHANCE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
 fn step_full_desert(
     world: &mut World,
     gv: &mut GenVars,
@@ -3879,10 +4011,12 @@ fn step_full_desert(
     // `WorldGenConfiguration.cs:27-34`): the embedded JSON's
     // `Biomes.DesertBiome.ChanceOfEntrance` = 0.5 populates the field
     // (the C# 0.3333 default only applies when the entry is absent).
-    let chance_of_entrance = super::config::WorldGenConfig::parse()
-        .biome("DesertBiome")
-        .and_then(|b| b.get_f64("ChanceOfEntrance"))
-        .unwrap_or(0.3333);
+    let chance_of_entrance = *DESERT_BIOME_CHANCE.get_or_init(|| {
+        super::config::WorldGenConfig::parse()
+            .biome("DesertBiome")
+            .and_then(|b| b.get_f64("ChanceOfEntrance"))
+            .unwrap_or(0.3333)
+    });
     desert::full_desert(
         world,
         gv,
@@ -4129,6 +4263,25 @@ pub(crate) struct TerrainWalk {
     pub(crate) num8: f64,
 }
 
+/// `TerrainPass.cs:62-65`: the Terrain walk's head seeds, grouped like the
+/// C# (`num3 = H*0.3; num3 *= next3*0.005; num4 = num3 + H*0.2;
+/// num4 *= next4*0.01`) so the double rounding matches.
+fn terrain_walk_head(h: f64, next3: f64, next4: f64) -> (f64, f64) {
+    let mut num3 = h * 0.3;
+    num3 *= next3 * 0.005;
+    let mut num4 = num3 + h * 0.2;
+    num4 *= next4 * 0.01;
+    (num3, num4)
+}
+
+/// `TerrainPass.cs:82-83`: the noSurface rock re-seed with the same grouping
+/// (`num4 = H*0.4; num4 *= next*0.01`).
+fn terrain_walk_no_surface_rock(h: f64, next: f64) -> f64 {
+    let mut num4 = h * 0.4;
+    num4 *= next * 0.01;
+    num4
+}
+
 /// `TerrainPass.cs:62-205`: replays the vanilla column walk — the `:63`/`:65`
 /// head draws, the file's remix/noSurface re-rolls, the `:113-115`
 /// `GenerateWorldSurfaceOffset` state machine and the `:132-148` surface
@@ -4156,10 +4309,13 @@ pub(crate) fn replay_terrain_walk(
     let chaotic = drunk || opts.flags.contains(SF::FOR_THE_WORTHY) || remix;
     let w = width as f64;
     let h = height as f64;
-    // `:62-65`: the head pair (`num3 *= Next(90,110) * 0.005`,
-    // `num4 = (num3 + 0.2 H) * Next(90,110) * 0.01`).
-    let mut num3 = h * 0.3 * rng.range(90, 110) as f64 * 0.005;
-    let mut num4 = (num3 + h * 0.2) * rng.range(90, 110) as f64 * 0.01;
+    // `:62-65`: the head pair (`num3 = H*0.3; num3 *= Next(90,110)*0.005`,
+    // `num4 = num3 + H*0.2; num4 *= Next(90,110)*0.01`) with the C#
+    // multiplication grouping (the `Next*0.005`/`Next*0.01` product rounds
+    // first).
+    let next3 = rng.range(90, 110) as f64;
+    let next4 = rng.range(90, 110) as f64;
+    let (mut num3, mut num4) = terrain_walk_head(h, next3, next4);
     // `:66-74`: the remix re-roll (`num4 = 0.5/0.6 H * Next(95,106) * 0.01`).
     if remix {
         num4 = h * if width > 2500 { 0.6 } else { 0.5 };
@@ -4174,7 +4330,8 @@ pub(crate) fn replay_terrain_walk(
     // `num4 = 0.4 H * Next(90,110) * 0.01`).
     if no_surface {
         num3 = 25.0;
-        num4 = h * 0.4 * rng.range(90, 110) as f64 * 0.01;
+        let next = rng.range(90, 110) as f64;
+        num4 = terrain_walk_no_surface_rock(h, next);
     }
     // `:85` — `num9 = maxTilesY * 0.23`.
     let num9 = h * 0.23;
@@ -5440,16 +5597,17 @@ fn step_dungeon(
             };
         }
     }
-    // W4-f45: the dungeon anchor the `.wld` flags block carries
-    // (`Main.dungeonX/dungeonY`, `WorldFile.cs:1279-1280`). The C# stamps the
-    // first open dungeon tile the `UpdateWorld` scan finds
-    // (`WorldGen.cs:72471-72489`); the port's generator knows its entrance
-    // anchor directly, so it stamps that. The drunk arm keeps the
-    // `worldSurface + 70` pin (`dungeon.rs`'s `dungeon_start_row`), guarded by
-    // `!noSurface` as in C# (c3345).
-    world.dungeon_x = entrance_x;
-    let dungeon_y = dungeon_y_anchor(world, entrance_y);
-    world.dungeon_y = dungeon_y;
+    // A05 c0663: `Main.dungeonX/dungeonY` for the default dungeon
+    // (`CurrentDungeon == 0`) are written by `set_old_man_spawn`
+    // (`DungeonUtils.cs:1670-1673`) inside the entrance's
+    // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon`; the late `UpdateWorld`
+    // scan only fills them while still negative (`WorldGen.cs:73277-73295`),
+    // so the entrance anchor must NOT clobber the Old Man spawn. Keep the
+    // anchor only as the negative-sentinel fallback.
+    if world.dungeon_x < 0 || world.dungeon_y < 0 {
+        world.dungeon_x = entrance_x;
+        world.dungeon_y = dungeon_y_anchor(world, entrance_y);
+    }
     // `WorldGen.cs:14939`: `LavaLayerCaverer()` runs at THIS pass's tail, so
     // its corridor draws continue the dungeon walk's `genRand` (already
     // advanced by the Setup prefix + `MakeDungeon`). Carry the stream to
@@ -6266,7 +6424,7 @@ fn step_cave_houses(
     streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
-    _pass_config: &ConfigSection,
+    pass_config: &ConfigSection,
 ) {
     // `:17082`: the `!Skyblock.denySomeGeneration` gate (the `num = 100`
     // skyblock budget never runs in the port). The canonical skyblock prune
@@ -6278,9 +6436,8 @@ fn step_cave_houses(
     // `:17095-17098`: the four `WorldGenRange` counts, in this order:
     // CaveHouse (35-40 ×WorldArea), UnderworldChest (10-15 ×WorldWidth),
     // CaveChest (35-40 ×WorldArea), AdditionalDesertHouse (2 ×WorldArea).
-    // `apply_step` hands the vanilla "Buried Chests" view; the step re-parses
-    // it explicitly so the split adapter's contract is visible here.
-    let pass_config = super::config::WorldGenConfig::parse().pass("Buried Chests");
+    // `apply_step` hands the vanilla "Buried Chests" view; reuse it instead
+    // of re-parsing the embedded JSON here.
     let mut rng = streams.pass_rng();
     let cave_house_count = pass_config
         .get_range("CaveHouseCount")
@@ -6811,7 +6968,7 @@ fn step_dead_mans_chests(
     streams: &mut Streams,
     _opts: &GenOptions,
     _noise: &Noise,
-    _pass_config: &ConfigSection,
+    pass_config: &ConfigSection,
 ) {
     // `A06-0015` — `WorldGen.cs:21072-21076` MicroBiomes head: restore the
     // For-the-Worthy Obsidian 56 window (cleared at LifeCrystals `:16871`) and
@@ -6833,10 +6990,9 @@ fn step_dead_mans_chests(
     }
     // `:21083-21091`: the DeadManChests block (veto/gates then the config roll
     // `:21091` config roll (Min 10 / Max 20 / WorldWidth) — the pass draws the count
-    // itself after the scan (the C# order). The step reads its own "Micro
+    // itself after the scan (the C# order). The step reuses the handed "Micro
     // Biomes" section and draws from the threaded Micro Biomes stream
     // (pipeline-4247: the six split steps share one vanilla `genRand`).
-    let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = gv
         .micro_biomes_rng
         .take()
@@ -6856,7 +7012,7 @@ fn step_thin_ice(
     streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
-    _pass_config: &ConfigSection,
+    pass_config: &ConfigSection,
 ) {
     // `WorldGen.cs:21110`: `if (!notTheBees || remixWorldGen)`.
     if opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
@@ -6865,12 +7021,11 @@ fn step_thin_ice(
         return;
     }
     // `WorldGen.cs:21114`: the ThinIcePatchCount config roll (Min 3 /
-    // Max 5 / WorldWidth). `apply_step` now hands the vanilla-name view
-    // ("Micro Biomes"); this step still re-parses its own section because
-    // the split step's display name differs from the vanilla pass name.
+    // Max 5 / WorldWidth). `apply_step` hands the vanilla-name view
+    // ("Micro Biomes"); reuse it (the split step's display name differs from
+    // the vanilla pass name).
     // The count and the placement draws share the threaded Micro Biomes
     // stream (pipeline-4247: one vanilla `genRand` across the six sites).
-    let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = gv
         .micro_biomes_rng
         .take()
@@ -7320,7 +7475,7 @@ fn step_mining_explosives(
     streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
-    _pass_config: &ConfigSection,
+    pass_config: &ConfigSection,
 ) {
     // `WorldGen.cs:21233-21236`: the `actuallyNoTrapsForRealIMeanIt` veto
     // (`:269-279`) and the `!notTheBees || remix` gate.
@@ -7333,10 +7488,9 @@ fn step_mining_explosives(
         return;
     }
     // `:21239`: the ExplosiveTrapCount config roll (Min 14 / Max 29 /
-    // WorldArea). The step reads its own "Micro Biomes" section (the split
-    // step re-parses it explicitly) and draws from the threaded Micro Biomes
-    // stream (pipeline-4247: one vanilla `genRand` across the six sites).
-    let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
+    // WorldArea). The step reuses the handed "Micro Biomes" section and
+    // draws from the threaded Micro Biomes stream (pipeline-4247: one
+    // vanilla `genRand` across the six sites).
     let mut rng = gv
         .micro_biomes_rng
         .take()
@@ -7371,14 +7525,13 @@ fn step_mahogany_trees(
     streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
-    _pass_config: &ConfigSection,
+    pass_config: &ConfigSection,
 ) {
     // `WorldGen.cs:21279`: the LivingTreeCount config roll
     // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The step
-    // re-parses the vanilla "Micro Biomes" section explicitly (the split
-    // step's display name is not a config key). The count and the
-    // placement draws share the threaded Micro Biomes stream (pipeline-4247).
-    let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
+    // reuses the handed vanilla "Micro Biomes" section (the split step's
+    // display name is not a config key). The count and the placement draws
+    // share the threaded Micro Biomes stream (pipeline-4247).
     let mut rng = gv
         .micro_biomes_rng
         .take()
@@ -8194,7 +8347,7 @@ fn place_lava_trap(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     let Some(floor) = world.tile(x, num7) else {
         return false;
     };
-    if !td::TILE_SOLID.has(floor.kind) || td::TILE_SOLID_TOP.has(floor.kind) {
+    if !world.tile_solid_live(floor.kind) || td::TILE_SOLID_TOP.has(floor.kind) {
         return false;
     }
     let num8 = num7;
@@ -8206,7 +8359,7 @@ fn place_lava_trap(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
         }
     }
     while world.tile(x, num7).is_some_and(|t| {
-        t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
+        t.active() && world.tile_solid_live(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
     }) {
         num7 += 1;
         if num7 > world.height - 200 {
@@ -8235,7 +8388,7 @@ fn place_lava_trap(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     let Some(bottom) = world.tile(x, num7) else {
         return false;
     };
-    if !td::TILE_SOLID.has(bottom.kind)
+    if !world.tile_solid_live(bottom.kind)
         || td::TILE_SOLID_TOP.has(bottom.kind)
         || bottom.kind == 162
     {
@@ -8280,7 +8433,7 @@ fn place_lava_trap_plate(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     }
     let floor_ok = world.tile(x, y + 1).is_some_and(|t| {
         t.active()
-            && td::TILE_SOLID.has(t.kind)
+            && world.tile_solid_live(t.kind)
             && t.slope() == 0
             && !t.half_brick()
             && !t.inactive()
@@ -8650,13 +8803,17 @@ fn step_wet_jungle(
 
 fn step_jungle_plants(
     world: &mut World,
-    _gv: &mut GenVars,
+    gv: &mut GenVars,
     streams: &mut Streams,
     _opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    biome_detail::pass_jungle_plants_part2(world, &mut streams.pass_rng());
+    biome_detail::pass_jungle_plants_part2_with_side(
+        world,
+        &mut streams.pass_rng(),
+        gv.dungeon_side_left,
+    );
 }
 
 fn step_muds_walls_in_jungle(
@@ -14672,5 +14829,356 @@ mod tests {
             t.flags & crate::tile::FLAG_FULLBRIGHT == 0,
             "TilePaint → ClearBlockPaintAndCoating clears fullbrightBlock"
         );
+    }
+
+    /// A05 c0662 — `TownNPCPositionsCleanup(originalSpawnPoint)`
+    /// (`WorldGen.cs:24200-24234`): after a randomized spawn, starter town
+    /// NPCs shift by the spawn delta, home at the new spawn, take the adjusted
+    /// floor when blocked; the Old Man (37) and town pets (656/680/681) are
+    /// skipped.
+    #[test]
+    fn a5_c0662_town_npc_cleanup_shifts_to_random_spawn() {
+        use crate::tile::{Tile, FLAG_ACTIVE};
+        let mut w = World::new("tnpc".into(), 80, 60);
+        w.spawn_x = 10;
+        w.spawn_y = 20;
+        // Solid rows at y=39 and y=41 around x=30: Scan3By3(30, 40) sees the
+        // blocked 3×3 (row 41), and GetAdjustedFloorPosition scans up past row
+        // 39 to the clear box rows 36..38 with floor row 39.
+        for x in 29..=31 {
+            for y in [39, 41] {
+                let idx = w.index(x, y);
+                w.tiles[idx] = Tile { kind: 1, ..Default::default() };
+                w.tiles[idx].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mk = |kind: u16, x: i32, y: i32| crate::worldgen::starter_npcs::StarterNpc {
+            kind,
+            x: (x * 16) as f32,
+            y: (y * 16) as f32,
+            home_x: x,
+            home_y: y,
+            homeless: true,
+            direction: 1,
+            given_name_key: "",
+            variation: -1,
+            name_roll: 0,
+            name_variation: -1,
+        };
+        // Guide at the old spawn, Old Man at the old spawn, bunny pet at old.
+        w.gen_npcs.push(mk(22, 10, 20));
+        w.gen_npcs.push(mk(37, 10, 20));
+        w.gen_npcs.push(mk(656, 10, 20));
+        // RandomizeWorldSpawn moved spawn to (30, 40).
+        w.spawn_x = 30;
+        w.spawn_y = 40;
+        town_npc_positions_cleanup(&mut w, (10, 20));
+        let guide = &w.gen_npcs[0];
+        assert_eq!((guide.home_x, guide.home_y), (30, 40), "Guide re-homed at the new spawn");
+        // GetAdjustedFloorPosition from (30,40): top-left (29,38) is blocked
+        // by row 39 → steps up to ty 36 where rows 36..38 are clear and the
+        // floor row 39 is solid → adjusted tile (30, 38), Bottom y = 38*16.
+        assert_eq!(guide.x, (30 * 16 + 8) as f32, "Bottom x = ToWorldCoordinates(8, 0)");
+        assert_eq!(guide.y, (38 * 16) as f32, "adjusted floor position");
+        let old_man = &w.gen_npcs[1];
+        assert_eq!((old_man.x, old_man.y, old_man.home_x, old_man.home_y), (160.0, 320.0, 10, 20));
+        let pet = &w.gen_npcs[2];
+        assert_eq!((pet.x, pet.y, pet.home_x, pet.home_y), (160.0, 320.0, 10, 20));
+        // No spawn change: home stays and an empty 3×3 keeps the position.
+        let mut w2 = World::new("tnpc2".into(), 80, 60);
+        w2.spawn_x = 10;
+        w2.spawn_y = 20;
+        w2.gen_npcs.push(mk(22, 10, 20));
+        town_npc_positions_cleanup(&mut w2, (10, 20));
+        assert_eq!((w2.gen_npcs[0].x, w2.gen_npcs[0].y), (160.0, 320.0));
+    }
+
+    /// A05 c0663 — `step_dungeon` must keep the `set_old_man_spawn` values
+    /// (`Main.dungeonX/Y`, `DungeonUtils.cs:1670-1673`) instead of overwriting
+    /// them with the entrance anchor; the `.wld` dungeonX/Y equal the Old Man
+    /// spawn.
+    #[test]
+    fn a5_c0663_step_dungeon_keeps_old_man_spawn_as_dungeon_xy() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
+        let width = 2000;
+        let height = 600;
+        let flat = || {
+            let mut w = World::new("d".into(), width, height);
+            for y in 300..height {
+                for x in 0..width {
+                    let idx = w.index(x, y);
+                    w.tiles[idx].kind = 1;
+                    w.tiles[idx].flags |= crate::tile::FLAG_ACTIVE;
+                    if y > 302 {
+                        w.tiles[idx].wall = 1;
+                    }
+                }
+            }
+            w.world_surface = 300.0;
+            w.rock_layer = 420.0;
+            w
+        };
+        let mut setup_rng = Rng::from_seed(11);
+        let micro = M::from_sum(M::DUAL_DUNGEONS);
+        let dual = super::super::dungeon_genvars::setup_dual_dungeons(
+            &mut setup_rng,
+            SF::none(),
+            micro,
+            false,
+            width,
+            height,
+            300.0,
+            300.0,
+            1500,
+            500,
+        );
+        let mut world = flat();
+        let mut gv = GenVars::default();
+        gv.map = Some(SurfaceMap {
+            heights: vec![300; width as usize],
+            spawn_center: width / 2,
+            desert_enabled: false,
+            desert_start: 0,
+            desert_end: 0,
+            lake_center: width / 2,
+            lake_half: 0,
+            lake_level: 300,
+            left_beach_end: 0,
+            right_beach_start: width,
+            sea_level: 100,
+        });
+        gv.spans = Some(BiomeSpans { jungle_start: 0, jungle_end: 0, dungeon_x: 1500 });
+        gv.dungeon_setup = dual.setups.first().copied();
+        let noise = Noise { seed: 7 };
+        let config = WorldGenConfig::parse();
+        let dungeon_cfg = config.pass("Dungeon");
+        let opts = GenOptions {
+            flags: SF::none(),
+            micro_flags: M::none(),
+            ..Default::default()
+        };
+        let mut streams = Streams::new(7);
+        step_dungeon(&mut world, &mut gv, &mut streams, &opts, &noise, &dungeon_cfg);
+        let old_man = world
+            .gen_npcs
+            .iter()
+            .find(|n| n.kind == 37)
+            .expect("the default dungeon spawned the Old Man");
+        assert_eq!(
+            (world.dungeon_x, world.dungeon_y),
+            (old_man.home_x, old_man.home_y),
+            "dungeonX/Y keep the Old Man spawn, not the entrance anchor"
+        );
+    }
+
+    /// C0152 — `TerrainPass.cs:190-194`: a `surfaceIsInSpace` world (without
+    /// `noSurface`) publishes the same `(num3 - H*0.08)` top row the fill
+    /// paints, and `noSurface` suppresses the headroom shift.
+    #[test]
+    fn a5_c0152_space_height_map_headroom_matches_fill() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
+        let (width, height) = (200, 200);
+        let noise = Noise { seed: 7 };
+        let config = WorldGenConfig::parse();
+        let terrain_cfg = config.pass("Terrain");
+        let flat_padding = terrain_cfg.get_f64("FlatBeachPadding").unwrap_or(0.0) as i32;
+        let run = |micro: M| {
+            let mut world = World::new("space".into(), width, height);
+            world.micro_seeds = micro;
+            let opts = GenOptions {
+                width,
+                height,
+                seed: 7,
+                flags: SF::from(SF::NO_TRAPS),
+                micro_flags: micro,
+                ..Default::default()
+            };
+            let mut gv = GenVars::default();
+            gv.left_beach_end = 20;
+            gv.right_beach_start = 180;
+            let mut streams = Streams::new(7);
+            step_terrain_height_map(&mut world, &mut gv, &mut streams, &opts, &noise, &terrain_cfg);
+            step_terrain_fill(&mut world, &mut gv, &mut streams, &opts, &noise, &terrain_cfg);
+            let walk = replay_terrain_walk(
+                &mut Rng::from_seed(7),
+                width,
+                height,
+                20,
+                180,
+                flat_padding,
+                &opts,
+            );
+            (world, gv, walk)
+        };
+        let space = M::from_sum(M::SURFACE_IS_IN_SPACE);
+        let (world, gv, walk) = run(space);
+        let headroom = (height as f64 * 0.08) as i32;
+        assert_eq!(headroom, 16);
+        for x in 0..width {
+            let published = gv.map().heights[x as usize];
+            assert_eq!(published, walk.surface[x as usize] - headroom, "x={x}");
+            let top = (0..height).find(|&y| world.tile(x, y).is_some_and(|t| t.active()));
+            assert_eq!(
+                Some(published),
+                top,
+                "published row matches painted tiles, x={x}"
+            );
+        }
+        // `noSurface` disables the headroom shift (`&& !noSurface`).
+        let both = M::from_sum(M::SURFACE_IS_IN_SPACE | M::NO_SURFACE);
+        let (world2, gv2, walk2) = run(both);
+        for x in 0..width {
+            let published = gv2.map().heights[x as usize];
+            assert_eq!(
+                published, walk2.surface[x as usize],
+                "noSurface keeps the row, x={x}"
+            );
+            let top = (0..height).find(|&y| world2.tile(x, y).is_some_and(|t| t.active()));
+            assert_eq!(
+                Some(published),
+                top,
+                "noSurface published row matches painted tiles, x={x}"
+            );
+        }
+    }
+
+    /// C1136 — `TerrainPass.cs:62-65,82-83`: the Terrain walk head seeds keep
+    /// the C# double grouping `(H*0.3) * (Next*0.005)` etc.
+    #[test]
+    fn a5_c1136_terrain_walk_head_csharp_grouping() {
+        let (n3, n4) = terrain_walk_head(1200.0, 96.0, 100.0);
+        let mut exp3 = 1200.0f64 * 0.3;
+        exp3 *= 96.0f64 * 0.005;
+        let mut exp4 = exp3 + 1200.0f64 * 0.2;
+        exp4 *= 100.0f64 * 0.01;
+        assert_eq!(n3.to_bits(), exp3.to_bits(), "num3 matches the C# grouping");
+        assert_eq!(n4.to_bits(), exp4.to_bits(), "num4 matches the C# grouping");
+        let left3 = 1200.0f64 * 0.3 * 96.0 * 0.005;
+        let left4 = (left3 + 1200.0f64 * 0.2) * 100.0 * 0.01;
+        assert_ne!(n3.to_bits(), left3.to_bits(), "left-assoc would differ");
+        assert_ne!(n4.to_bits(), left4.to_bits(), "left-assoc would differ");
+        let ns = terrain_walk_no_surface_rock(1200.0, 96.0);
+        let mut exp_ns = 1200.0f64 * 0.4;
+        exp_ns *= 96.0f64 * 0.01;
+        assert_eq!(
+            ns.to_bits(),
+            exp_ns.to_bits(),
+            "noSurface rock matches the C# grouping"
+        );
+        let left_ns = 1200.0f64 * 0.4 * 96.0 * 0.01;
+        assert_ne!(ns.to_bits(), left_ns.to_bits(), "left-assoc would differ");
+    }
+
+    /// C1137 — `WorldGenerator.cs:503`: the split step adapters reuse the
+    /// handed `ConfigSection`; the embedded JSON is parsed once per runner /
+    /// process, not again in every step body.
+    #[test]
+    fn a5_c1137_split_steps_do_not_reparse_config() {
+        let src = include_str!("pipeline.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("tests module marker");
+        assert_eq!(
+            prod.matches("WorldGenConfig::parse()").count(),
+            2,
+            "only GenerationRunner::new and the once-per-process desert chance parse"
+        );
+        for step in [
+            "fn step_cave_houses(",
+            "fn step_dead_mans_chests(",
+            "fn step_thin_ice(",
+            "fn step_sword_shrines(",
+            "fn step_campsites(",
+            "fn step_mining_explosives(",
+            "fn step_mahogany_trees(",
+        ] {
+            let start = prod.find(step).unwrap_or_else(|| panic!("missing {step}"));
+            let rest = &prod[start + step.len()..];
+            let end = rest.find("\nfn ").unwrap_or(rest.len());
+            assert!(
+                !rest[..end].contains("WorldGenConfig::parse()"),
+                "{step} re-parses the config"
+            );
+        }
+        let fd = prod.find("fn step_full_desert(").unwrap();
+        let fd_rest = &prod[fd..];
+        let fd_end = fd_rest[1..].find("\nfn ").map_or(fd_rest.len(), |i| i + 1);
+        let fd_body = &fd_rest[..fd_end];
+        assert_eq!(
+            fd_body.matches("WorldGenConfig::parse()").count(),
+            1,
+            "Full Desert parses only inside the process-wide OnceLock"
+        );
+        assert!(fd_body.contains("DESERT_BIOME_CHANCE.get_or_init(||"));
+    }
+
+    /// C1138 — `WorldGen.cs:8669,8684,8706`: `placeLavaTrap` and its plate
+    /// read the live `Main.tileSolid` table, so cracked dungeon bricks
+    /// (481-483, non-solid after SmoothWorld's `SetCrackedBrickSolidity(false)`)
+    /// are not treated as solid.
+    #[test]
+    fn a5_c1138_lava_trap_uses_live_solidity() {
+        use crate::tile::LiquidKind;
+        let build = |floor_kind: u16| {
+            let (w, h) = (1200, 800);
+            let mut world = World::new("lava".into(), w, h);
+            boot_statics(&mut world);
+            for x in 594..=606 {
+                for y in 295..=305 {
+                    let i = world.index(x, y);
+                    world.tiles[i].liquid = 255;
+                    world.tiles[i].set_liquid_kind(LiquidKind::Lava);
+                }
+            }
+            for x in 580..=620 {
+                for y in 310..=330 {
+                    let i = world.index(x, y);
+                    let solid = (310..=320).contains(&y) || (327..=330).contains(&y);
+                    if solid {
+                        world.tiles[i].kind = if y <= 320 { floor_kind } else { 1 };
+                        world.tiles[i].flags = crate::tile::FLAG_ACTIVE;
+                        world.tiles[i].wall = 1;
+                    }
+                }
+            }
+            world
+        };
+        // Live slot false (SmoothWorld's SetCrackedBrickSolidity(false)):
+        // the 481 floor is non-solid, so no trap is placed.
+        let mut cracked = build(481);
+        cracked.tile_solid_481 = false;
+        let mut r1 = Rng::from_seed(42);
+        assert!(!place_lava_trap(&mut cracked, 600, 300, &mut r1));
+        assert!(
+            !cracked
+                .tile(600, 326)
+                .is_some_and(|t| t.active() && t.kind == 135),
+            "no pressure plate on a non-solid cracked-brick floor"
+        );
+        // Slot true: 481 is solid and the trap is placed (control).
+        let mut solid = build(481);
+        assert!(solid.tile_solid_481);
+        let mut r2 = Rng::from_seed(42);
+        assert!(place_lava_trap(&mut solid, 600, 300, &mut r2));
+        let plate = solid.tile(600, 326).copied().unwrap();
+        assert!(
+            plate.active() && plate.kind == 135,
+            "pressure plate on the solid floor"
+        );
+        // The plate's own floor check reads the live slot too.
+        let mut plate_world = World::new("plate".into(), 40, 40);
+        boot_statics(&mut plate_world);
+        plate_world.tile_solid_481 = false;
+        let idx = plate_world.index(20, 21);
+        plate_world.tiles[idx].kind = 481;
+        plate_world.tiles[idx].flags = crate::tile::FLAG_ACTIVE;
+        let mut r3 = Rng::from_seed(1);
+        place_lava_trap_plate(&mut plate_world, 20, 20, &mut r3);
+        assert!(!plate_world.tile(20, 20).unwrap().active());
+        plate_world.tile_solid_481 = true;
+        place_lava_trap_plate(&mut plate_world, 20, 20, &mut r3);
+        let placed = plate_world.tile(20, 20).copied().unwrap();
+        assert!(placed.active() && placed.kind == 135);
     }
 }

@@ -845,8 +845,8 @@ fn kind_at(world: &World, x: i32, y: i32) -> u16 {
 /// 481-483 read non-solid. The static [`crate::tiledata::TILE_SOLID`] boot
 /// value is the post-smooth `true`, so the window is applied explicitly here
 /// (the same model as `dungeon_room_content::CrackedSolidity`).
-fn solid_kind(kind: u16) -> bool {
-    super::dungeon_room_content::CrackedSolidity(false).solid_kind(kind)
+fn solid_kind(world: &World, kind: u16) -> bool {
+    super::dungeon_room_content::CrackedSolidity(false).solid_kind_in(world, kind)
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): active, solid,
@@ -858,7 +858,7 @@ fn solid(world: &World, x: i32, y: i32) -> bool {
     let t = &world.tiles[world.index(x, y)];
     t.active()
         && !t.inactive()
-        && solid_kind(t.kind)
+        && solid_kind(world, t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -906,7 +906,7 @@ fn can_hit(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
         let t = &world.tiles[world.index(x1, y1)];
         let passable = t.inactive()
             || !t.active()
-            || !solid_kind(t.kind)
+            || !solid_kind(world, t.kind)
             || crate::tiledata::TILE_SOLID_TOP.has(t.kind);
         if !passable {
             return false;
@@ -923,7 +923,7 @@ pub(crate) fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style:
     let t = &world.tiles[world.index(x, y - 1)];
     let above_ok = t.active()
         && !t.inactive()
-        && solid_kind(t.kind)
+        && solid_kind(world, t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind);
     if above_ok && !active(world, x, y + 1) {
         let frame_y = (style * 36) as i16;
@@ -954,7 +954,7 @@ pub(crate) fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i
     let t = &world.tiles[world.index(x, y - 1)];
     let above = t.active()
         && !t.inactive()
-        && solid_kind(t.kind)
+        && solid_kind(world, t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind);
     if !above {
         ok = false;
@@ -1002,7 +1002,7 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> Option<i16> {
             && !below.inactive()
             && !below.half_brick()
             && !below.top_slope()
-            && solid_kind(below.kind)
+            && solid_kind(world, below.kind)
             && !crate::torch::no_attach_pub(below.kind)
             && (below.slope() == 0 || below.bottom_slope())
         {
@@ -1016,7 +1016,7 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> Option<i16> {
             && !left.inactive()
             && (left.left_slope() || left.slope() == 0)
             && !left.half_brick()
-            && solid_kind(left.kind)
+            && solid_kind(world, left.kind)
             && !crate::torch::no_attach_pub(left.kind);
         let beam_left = left.active()
             && !left.inactive()
@@ -1037,7 +1037,7 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> Option<i16> {
             && !right.inactive()
             && (right.right_slope() || right.slope() == 0)
             && !right.half_brick()
-            && solid_kind(right.kind)
+            && solid_kind(world, right.kind)
             && !crate::torch::no_attach_pub(right.kind);
         let beam_right = right.active()
             && !right.inactive()
@@ -1576,6 +1576,34 @@ pub fn spread_wall_dungeon(
     wall: u16,
     dungeon_wall_only: bool,
 ) {
+    spread_wall_dungeon_with_bounds(
+        world,
+        fp,
+        entrance,
+        x,
+        y,
+        wall,
+        dungeon_wall_only,
+        &[],
+    );
+}
+
+/// [`spread_wall_dungeon`] with the generated-feature bounds whose
+/// `CanGenerateFeatureAt` refuses `DungeonGlobalWallVariants`
+/// (`DungeonData.cs:145-156`): only `DungeonDropTrap` refuses every feature
+/// (`DungeonDropTrap.cs:28-31`); `DungeonPitTrap` and `DungeonWindow` allow
+/// wall variants.
+#[allow(clippy::too_many_arguments)]
+pub fn spread_wall_dungeon_with_bounds(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    entrance: Option<(i32, i32, i32, i32)>,
+    x: i32,
+    y: i32,
+    wall: u16,
+    dungeon_wall_only: bool,
+    feature_bounds: &[(i32, i32, i32, i32)],
+) {
     if !in_world(world, x, y, 0) {
         return;
     }
@@ -1597,6 +1625,7 @@ pub fn spread_wall_dungeon(
                 || cur == 244
                 || cur == 62
                 || !fp.can_generate_at(world, cx, cy)
+                || in_hitbox(feature_bounds, cx, cy)
             {
                 continue;
             }
@@ -1645,6 +1674,21 @@ pub fn wall_variants(
     world_surface: f64,
     r: &mut HallSeed,
 ) -> usize {
+    wall_variants_with_bounds(world, fp, entrance, wall_variants, world_surface, r, &[])
+}
+
+/// [`wall_variants`] with the generated-feature veto bounds threaded to
+/// [`spread_wall_dungeon_with_bounds`] (`DungeonGlobalWallVariants.cs:82`).
+#[allow(clippy::too_many_arguments)]
+pub fn wall_variants_with_bounds(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    entrance: Option<(i32, i32, i32, i32)>,
+    wall_variants: [u16; 3],
+    world_surface: f64,
+    r: &mut HallSeed,
+    feature_bounds: &[(i32, i32, i32, i32)],
+) -> usize {
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
@@ -1666,7 +1710,16 @@ pub fn wall_variants(
                         continue;
                     }
                     if is_dungeon_wall(world.tiles[world.index(k, l)].wall) {
-                        spread_wall_dungeon(world, fp, entrance, k, l, variant, true);
+                        spread_wall_dungeon_with_bounds(
+                            world,
+                            fp,
+                            entrance,
+                            k,
+                            l,
+                            variant,
+                            true,
+                            feature_bounds,
+                        );
                         seeds += 1;
                     }
                 }
@@ -1731,7 +1784,7 @@ fn solid_tile_2(world: &World, x: i32, y: i32) -> bool {
         return false;
     };
     t.active()
-        && solid_kind(t.kind)
+        && solid_kind(world, t.kind)
         && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
         && !t.half_brick()
@@ -1905,7 +1958,7 @@ fn solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     // by `CanGeneratePressurePlateAt` inside that pass.
     t.active()
         && t.kind != GEYSER_TRAP
-        && (solid_kind(t.kind) || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
+        && (solid_kind(world, t.kind) || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
         && (!t.top_slope()
             || (crate::tiledata::SET_PLATFORMS.has(t.kind)
                 && crate::torch::platform_proper_top_frame(t.frame_x)))
@@ -2561,7 +2614,7 @@ pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let above = &world.tiles[world.index(x, y - 1)];
     let hangs = above.active()
         && !above.inactive()
-        && solid_kind(above.kind)
+        && solid_kind(world, above.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(above.kind);
     if !hangs || active(world, x, y) || active(world, x, y + 1) || active(world, x, y + 2) {
         return;
@@ -3438,6 +3491,45 @@ mod tests {
         }
         assert!(painted > 100, "the dungeon gets its painted walls ({painted})");
         assert_eq!(stray, 0, "no other colour's variants");
+    }
+
+    /// C1121 / `DungeonGlobalWallVariants.cs:82`: `CanGenerateFeatureAt`
+    /// refuses a `DungeonDropTrap` `Bounds` cell (half-open) for the wall-variant
+    /// fill and stops the flood from crossing it.
+    #[test]
+    fn a5_c1121_wall_variant_refuses_feature_veto_bounds() {
+        let veto = [(20, 0, 22, 240)];
+        let (mut w, fp) = corridor(240);
+        spread_wall_dungeon_with_bounds(&mut w, &fp, None, 21, 61, 94, true, &veto);
+        assert_eq!(
+            w.tiles[w.index(21, 61)].wall, 7,
+            "a seed inside the drop-trap bounds paints nothing"
+        );
+        let (mut w2, fp2) = corridor(240);
+        spread_wall_dungeon_with_bounds(&mut w2, &fp2, None, 10, 61, 94, true, &veto);
+        assert_eq!(w2.tiles[w2.index(19, 61)].wall, 94, "outside the bounds converts");
+        assert_eq!(w2.tiles[w2.index(20, 61)].wall, 7, "the veto cell keeps its wall");
+        assert_eq!(w2.tiles[w2.index(21, 61)].wall, 7, "the veto cell keeps its wall");
+        assert_eq!(w2.tiles[w2.index(22, 61)].wall, 7, "the flood does not cross the veto");
+        // `wall_variants_with_bounds` threads the same bounds: with the whole
+        // world vetoed the 45-draw pass still seeds cells but paints nothing.
+        let (mut w3, fp3) = corridor(4200);
+        let mut r = HallSeed::new(0x7A11);
+        let styles = DungeonLightStyles::roll(fp3.wall, 27, &mut r);
+        let seeds = wall_variants_with_bounds(
+            &mut w3,
+            &fp3,
+            None,
+            styles.wall_variants,
+            40.0,
+            &mut r,
+            &[(0, 0, 4200, 120)],
+        );
+        assert!(seeds > 0, "the pass still visits dungeon-wall cells");
+        assert!(
+            w3.tiles.iter().all(|t| t.wall == 0 || t.wall == 7),
+            "no wall variant painted inside the veto"
+        );
     }
 
     /// The entrance keeps its own brick wall (`DungeonGlobalWallVariants.cs:86-96`):

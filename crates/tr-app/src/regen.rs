@@ -100,7 +100,16 @@ pub enum DotDeath {
 /// neutral value is 1.0, not the additive 0.0 of every other field.
 #[derive(Debug, Clone, Copy)]
 pub struct RegenInputs {
-    /// `statLifeMax2` — scales the final life add (`Player.cs:19366-19368`).
+    /// `statLifeMax2` — the EFFECTIVE max life (`Player.stat_life_max2`,
+    /// rebased to `max_hp` in `ResetEffects` and raised by buffs such as
+    /// Lifeforce), NEVER the base `max_hp`/`statLifeMax`. Every life-side
+    /// formula reads it: the final life add (`Player.cs:19366-19368`), the
+    /// Shiny Stone gate (`:19374`), the heal ceiling/clamp (`:19392-19396`),
+    /// the starving setup drain (`:19255`) and the starving chunk damage
+    /// (`:19445`). C0083: the production caller
+    /// (`player.rs::update_survival_regen`) must pass `self.stat_life_max2`;
+    /// passing `self.max_hp` under-scales regen and caps healing at the base
+    /// cap whenever `statLifeMax2 > statLifeMax`.
     pub max_life: i32,
     /// `statManaMax2`.
     pub max_mana: i32,
@@ -2006,5 +2015,139 @@ mod tests {
         in2.starving = true;
         let _ = update_life_regen(&mut st2, &in2, &mut life);
         assert_eq!(st2.life_regen, -4, "the floor of 4 (`:19256-19259`)");
+    }
+
+    /// C0083 — `RegenInputs.max_life` is the EFFECTIVE `statLifeMax2` (e.g.
+    /// 500 base + Lifeforce 20% = 600), not the base `statLifeMax`: the regen
+    /// scale (`Player.cs:19366-19368`), the Shiny Stone gate (`:19374`), the
+    /// heal ceiling/clamp (`:19392-19396`), the starving drain rate
+    /// (`:19255` / `:19445`) and the starving kill timing (`:19452-19460`) all
+    /// read `statLifeMax2` in the C#. The engine honors `max_life` as 600 in
+    /// every one of them; the fix on the caller side
+    /// (`player.rs::update_survival_regen` passing `self.stat_life_max2`) is
+    /// guarded by `a5_c0083_player_caller_passes_stat_life_max2`.
+    #[test]
+    fn a5_c0083_life_regen_uses_effective_stat_life_max2() {
+        // 1. Regen scale: tier 8 standing = 8 * 1.25 = 10; 10 * (600/400 *
+        //    0.85 + 0.15) = 14.25 -> 14, vs 12.125 -> 12 at the base 500.
+        let mut eff = RegenState {
+            life_regen_time: 3000.0,
+            ..Default::default()
+        };
+        let mut base = RegenState {
+            life_regen_time: 3000.0,
+            ..Default::default()
+        };
+        let mut life_e = 550;
+        let mut life_b = 550;
+        let _ = update_life_regen(&mut eff, &inputs(600, 20), &mut life_e);
+        let _ = update_life_regen(&mut base, &inputs(500, 20), &mut life_b);
+        assert_eq!(eff.life_regen, 14, "statLifeMax2 600 scales the add");
+        assert_eq!(base.life_regen, 12, "base 500 scales the add lower");
+
+        // 2. Shiny Stone gate (`:19374`): with hp 550 between the base 500 and
+        //    the effective 600 the sparkle counter fires only at 600.
+        let mut eff = RegenState {
+            life_regen_time: 3000.0,
+            ..Default::default()
+        };
+        let mut base = RegenState {
+            life_regen_time: 3000.0,
+            ..Default::default()
+        };
+        let mut in_e = inputs(600, 20);
+        in_e.shiny_stone_still = true;
+        let mut in_b = inputs(500, 20);
+        in_b.shiny_stone_still = true;
+        let mut life_e = 550;
+        let mut life_b = 550;
+        let _ = update_life_regen(&mut eff, &in_e, &mut life_e);
+        let _ = update_life_regen(&mut base, &in_b, &mut life_b);
+        assert_eq!(eff.shiny_gate_time, Some(3005.0), "gate opens at 550 < 600");
+        assert_eq!(eff.life_regen_count, 19, "18 regen + 1 gate tick");
+        assert_eq!(base.shiny_gate_time, None, "no gate at 550 >= 500");
+        assert_eq!(base.life_regen_count, 16, "no gate tick at the base cap");
+
+        // 3. Heal ceiling/clamp (`:19392-19396`): a full chunk heals 550 -> 551
+        //    at the effective 600, while the base 500 clamps 550 down to 500.
+        let mut st_e = RegenState {
+            life_regen_count: 120,
+            ..Default::default()
+        };
+        let mut st_b = RegenState {
+            life_regen_count: 120,
+            ..Default::default()
+        };
+        let mut life_e = 550;
+        let mut life_b = 550;
+        let _ = update_life_regen(&mut st_e, &inputs(600, 20), &mut life_e);
+        let _ = update_life_regen(&mut st_b, &inputs(500, 20), &mut life_b);
+        assert_eq!(life_e, 551, "heal lands past the base cap");
+        assert_eq!(life_b, 500, "base cap clamps the over-max bar");
+
+        // 4. Starving drain rate (`:19255` + `:19445`): at 600 the setup pins
+        //    -(120 * 600 / 3000) = -24 and a 1440 chunk deals 600/50 = 12;
+        //    at the base 500 those are -20 and a 1200 chunk for 10.
+        let mut st_e = RegenState {
+            life_regen_count: -1500,
+            ..Default::default()
+        };
+        let mut st_b = RegenState {
+            life_regen_count: -1500,
+            ..Default::default()
+        };
+        let mut in_e = inputs(600, 20);
+        in_e.starving = true;
+        let mut in_b = inputs(500, 20);
+        in_b.starving = true;
+        let mut life_e = 600;
+        let mut life_b = 600;
+        let _ = update_life_regen(&mut st_e, &in_e, &mut life_e);
+        let _ = update_life_regen(&mut st_b, &in_b, &mut life_b);
+        assert_eq!(st_e.life_regen, -24, "-(120 * 600 / 3000)");
+        assert_eq!(st_e.life_regen_count, -84, "-1524 + 1440");
+        assert_eq!(life_e, 588, "HurtLifeRegen(600 / 50 = 12)");
+        assert_eq!(st_b.life_regen, -20, "-(120 * 500 / 3000)");
+        assert_eq!(st_b.life_regen_count, -320, "-1520 + 1200");
+        assert_eq!(life_b, 590, "HurtLifeRegen(500 / 50 = 10)");
+
+        // 5. Starving death timing (`:19452-19460`): at hp 11 the 12-dmg
+        //    chunk kills at 600 (11 - 12 = -1), the 10-dmg chunk leaves 1 at
+        //    the base 500.
+        let mut st_e = RegenState {
+            life_regen_count: -1500,
+            ..Default::default()
+        };
+        let mut st_b = RegenState {
+            life_regen_count: -1500,
+            ..Default::default()
+        };
+        let mut life_e = 11;
+        let mut life_b = 11;
+        let death_e = update_life_regen(&mut st_e, &in_e, &mut life_e);
+        let death_b = update_life_regen(&mut st_b, &in_b, &mut life_b);
+        assert_eq!(death_e, Some(DotDeath::Starved));
+        assert_eq!(life_e, -1, "one 12-dmg chunk kills");
+        assert_eq!(death_b, None, "10 dmg leaves hp 1");
+        assert_eq!(life_b, 1);
+    }
+
+    /// C0083 — source-scan: the single production caller
+    /// (`player.rs::update_survival_regen`) must build `RegenInputs` with
+    /// `max_life: self.stat_life_max2` (the effective `statLifeMax2`, rebased
+    /// at `ResetEffects` and raised by Lifeforce), not the base `self.max_hp`.
+    /// RED until the cross-file one-liner from the ch-24 report is applied;
+    /// GREEN after.
+    #[test]
+    fn a5_c0083_player_caller_passes_stat_life_max2() {
+        let src = include_str!("player.rs");
+        assert!(
+            src.contains("max_life: self.stat_life_max2"),
+            "player.rs::update_survival_regen must pass stat_life_max2 (C0083)"
+        );
+        assert!(
+            !src.contains("max_life: self.max_hp"),
+            "base max_hp must not feed RegenInputs.max_life (C0083)"
+        );
     }
 }

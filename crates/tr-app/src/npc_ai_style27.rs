@@ -178,7 +178,7 @@
 #![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert/getGood arms ride the live world flags (npc_expert_mode / FOR_THE_WORTHY)
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// One `NPC.NewNPC` request the arm emits, in emission order. The
@@ -565,14 +565,25 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         if npc.local_ai[1] >= 1.0 {
             // `:26114` — SoundEngine.PlaySound(4, (int)position.X,
             // (int)position.Y, 10): the abandonment death cry, queued
-            // BEFORE the deactivation (the C#'s order). The corpse's
-            // `wants_sound` still drains at the slot's tail — the sim's
-            // drain loop runs for every slot, dead included.
-            npc.wants_sound.push(crate::npc::NpcSoundRequest {
-                cue: crate::npc::NpcSoundCue::NpcDeath(10),
-                x: npc.x,
-                y: npc.y,
-            });
+            // BEFORE the deactivation (the C#'s order). Same in-arm shape
+            // as the `:25890` roar: the attenuation gate and style-10
+            // already-Playing guard run FIRST, then the case-4 pitch draw
+            // `Next(-10, 11)` (`LegacySoundPlayer.cs:693`) lands HERE,
+            // before the post-AI dust roll, and the cue carries it
+            // (`NpcDeath10Pitched`). A refused play consumes no draw and
+            // queues no cue. The corpse's `wants_sound` still drains at the
+            // slot's tail — the sim's drain loop runs for every slot, dead
+            // included.
+            if crate::sound::sound_pitch_gate(4, npc.x, npc.y, ctx.listener)
+                && !ctx.npc_killed_10_playing
+            {
+                let pitch = ctx.rng.next_range(-10, 11);
+                npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                    cue: crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch),
+                    x: npc.x,
+                    y: npc.y,
+                });
+            }
             // `:26115-26116` — `life = 0; active = false;`. `checkDead`
             // bails on its first line for an inactive NPC (`!active ||
             // life > 0`), so the abandoned wall drops NOTHING and fires no
@@ -737,18 +748,22 @@ fn target_closest_wof(
     gross: &[bool],
     ticker: u64,
 ) {
-    let filtered: Vec<TargetCandidate> = players
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let mut q = *p;
-            if !(p.active && !p.dead && !p.ghost && gross.get(i).copied().unwrap_or(false)) {
-                q.active = false;
-            }
-            q
-        })
-        .collect();
-    target_closest(npc, world, &filtered, true, 27, ticker);
+    // `NPC.cs:78621-78635` scans the fixed 255-slot `Main.player` array
+    // in place with the gross gate, no allocation. Keep the same slot
+    // indices (`npc.target` is the slot) on a stack buffer capped at the
+    // C# loop's 255 slots; entries past the caller's slice stay the
+    // inactive dummy (`NO_TARGET`), and non-gross/inactive slots are
+    // marked inactive so the shared scan skips them.
+    let len = players.len().min(255);
+    let mut filtered = [NO_TARGET; 255];
+    for (i, p) in players.iter().take(len).enumerate() {
+        let mut q = *p;
+        if !(p.active && !p.dead && !p.ghost && gross.get(i).copied().unwrap_or(false)) {
+            q.active = false;
+        }
+        filtered[i] = q;
+    }
+    target_closest(npc, world, &filtered[..len], true, 27, ticker);
 }
 
 /// The C#'s slot-0 fallback for an unset target
@@ -1625,7 +1640,7 @@ mod tests {
         assert_eq!(n.wants_sound.len(), 1);
         assert!(matches!(
             n.wants_sound[0].cue,
-            crate::npc::NpcSoundCue::NpcDeath(10)
+            crate::npc::NpcSoundCue::NpcDeath10Pitched(_)
         ));
         assert_eq!(n.wants_sound[0].x, n.x);
         assert_eq!(n.wants_sound[0].y, n.y);
@@ -1881,6 +1896,114 @@ mod tests {
         assert_eq!(
             after_i, probe_i,
             "2 eyes + 11 Hungries pay 13 NewNPC Next(3) rolls on the UpdateNPCs stream"
+        );
+    }
+
+    /// C0820 — `NPC.cs:26114` + `LegacySoundPlayer.cs:686-693`: the
+    /// abandonment cry runs the attenuation gate and the style-10 playing
+    /// guard BEFORE the `Next(-10, 11)` pitch draw, and the cue carries
+    /// the pre-rolled pitch (`NpcDeath10Pitched`).
+    #[test]
+    fn a5_c0820_abandonment_cry_pitch_gate_and_guard() {
+        let w = underworld();
+        let mut dead = cand(1200.0, 220.0 * 16.0);
+        dead.dead = true;
+        let players = [dead];
+        let near = crate::sound::Listener {
+            camera_center: (1060.0, 3580.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        let far = crate::sound::Listener {
+            camera_center: (5000.0, 3580.0),
+            ..near
+        };
+        let run = |listener: Option<crate::sound::Listener>, playing: bool| {
+            let mut n = wall(1000.0, 220.0 * 16.0);
+            n.local_ai[0] = 2.0;
+            n.local_ai[1] = 1.0 - 1.0 / 360.0;
+            n.vx = 1.0;
+            let mut h = Harness::new(1);
+            let before = h.rng.clone();
+            let mut ctx = Style27Context {
+                wof_draw_top: &mut h.top,
+                wof_draw_bottom: &mut h.bottom,
+                wof_npc_index: &mut h.index,
+                expert: false,
+                get_good_world: false,
+                not_client: true,
+                leech_head_count: 0,
+                demon_count: 0,
+                hungry_ai0s: &[],
+                players: &players,
+                player_gross: GROSS,
+                ticker: 0,
+                rng: &mut h.rng,
+                listener,
+                npc_killed_10_playing: playing,
+                spawns: &mut h.spawns,
+            };
+            style27_step(&mut n, &w, &mut ctx);
+            // The always-drawn roar threshold (`:25887`) is the only
+            // prior draw on this classic tick.
+            let mut probe = before;
+            let _threshold = probe.next_max(1000);
+            (n, h.rng, probe)
+        };
+        // Refused by distance: no pitch draw, no cue; the kill still runs.
+        let (n_far, rng_far, probe_far) = run(Some(far), false);
+        assert_eq!(n_far.despawn_timer, 0, "the abandonment kill still runs");
+        assert!(n_far.wants_sound.is_empty(), "inaudible cry queues no cue");
+        assert_eq!(rng_far, probe_far, "inaudible cry draws no pitch");
+        // Refused by the style-10 playing guard.
+        let (n_guard, rng_guard, probe_guard) = run(Some(near), true);
+        assert!(n_guard.wants_sound.is_empty(), "guarded cry queues no cue");
+        assert_eq!(rng_guard, probe_guard, "guarded cry draws no pitch");
+        // Audible, slot idle: one pitch draw and the pre-pitched cue.
+        let (n_ok, rng_ok, mut probe_ok) = run(Some(near), false);
+        let pitch = probe_ok.next_range(-10, 11);
+        assert_eq!(rng_ok, probe_ok, "audible cry draws exactly one pitch roll");
+        assert_eq!(n_ok.wants_sound.len(), 1);
+        assert_eq!(
+            n_ok.wants_sound[0].cue,
+            crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch)
+        );
+        // Headless (`None`): unconditional roll.
+        let (n_headless, rng_h, mut probe_h) = run(None, false);
+        let pitch_h = probe_h.next_range(-10, 11);
+        assert_eq!(rng_h, probe_h);
+        assert_eq!(n_headless.wants_sound.len(), 1);
+        assert_eq!(
+            n_headless.wants_sound[0].cue,
+            crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch_h)
+        );
+    }
+
+    /// C0821 — `TargetClosest_WOF` (`NPC.cs:78621-78635`) filters inline
+    /// over the fixed player array without a per-tick heap allocation, and
+    /// the gross gate still keeps the slot indices.
+    #[test]
+    fn a5_c0821_wof_filter_is_inline_no_alloc() {
+        let w = underworld();
+        let mut n = wall(1000.0, 220.0 * 16.0);
+        let near = cand(1100.0, 220.0 * 16.0);
+        let far = cand(1500.0, 220.0 * 16.0);
+        target_closest_wof(&mut n, &w, &[near, far], &[false, true], 3);
+        assert_eq!(n.target, 1, "the non-gross nearer slot is skipped");
+        target_closest_wof(&mut n, &w, &[near, far], &[true, true], 4);
+        assert_eq!(n.target, 0, "the nearer gross slot wins");
+        assert_eq!(n.target_set_frame, 4);
+        let src = include_str!("npc_ai_style27.rs").replace("\r\n", "\n");
+        let start = src.find("fn target_closest_wof(").unwrap();
+        let end = src[start..].find("\n}\n").unwrap();
+        let body = &src[start..start + end];
+        assert!(
+            !body.contains("Vec<") && !body.contains(".collect()"),
+            "TargetClosest_WOF must not allocate a Vec per tick"
         );
     }
 }

@@ -121,6 +121,14 @@ pub struct DestroyerCtx {
     /// keeps classic 1.0; the family driver overwrites it with its
     /// `difficulty` argument (`NPC.cs:50462`, `:18194`).
     pub difficulty: f32,
+    /// A05 c0317/c0318 — in-place family-driver parent link:
+    /// `Some(Some(parent_pool_index))` when this link has a real parent,
+    /// `Some(None)` for a head/seg-0 (or an orphaned link with no parent in
+    /// the family); `None` = direct-call contract, where `ai[1]` itself is
+    /// the parent slot (and `ai[1] <= 0` means none). `Some` also tells the
+    /// Mech Queen chain walk that `ai[1]` values are real pool indices, where
+    /// `0` can be a valid parent slot.
+    pub(crate) pool_parent: Option<Option<usize>>,
 }
 
 impl DestroyerCtx {
@@ -137,6 +145,7 @@ impl DestroyerCtx {
             mech_queen_pose: None,
             get_good_world: false,
             difficulty: 1.0,
+            pool_parent: None,
         }
     }
 }
@@ -442,33 +451,69 @@ pub fn destroyer_step(
     // `:50346-50347` — `num` (the Mech Queen chain depth) and `num2` (10).
     let mut num = 0i32;
     let num2 = 10i32;
+    // A05 c0317/c0318: in-place driver mode carries the real parent link in
+    // `ctx.pool_parent`; the direct-call contract keeps reading `ai[1]`.
+    let in_pool = ctx.pool_parent.is_some();
+    let pool_parent = ctx.pool_parent.flatten();
     // `:50348-50371` — the Mech Queen chain walk (non-head types only):
     // follow `ai[1]` up the chain while the links are active family
     // segments; the head ends the count, ten links without a head reset it.
     if ctx.mech_queen_up && npc_type != 134 {
-        let mut num3 = npcs[me].ai[1] as i32;
-        while num3 > 0 && num3 < MAX_NPCS {
-            let link = usize::try_from(num3)
-                .ok()
-                .and_then(|i| npcs.get(i))
-                // `:50353` — `active`: a dead/despawned link is not a chain
-                // member (the port models activity as `hp > 0`).
-                .and_then(|n| if n.hp > 0 { family_type(n).map(|t| (t, n.ai[1])) } else { None });
-            match link {
-                Some((t, next)) => {
-                    num += 1;
-                    if t == 134 {
-                        break;
+        if in_pool {
+            let mut cur = pool_parent;
+            while let Some(link_idx) = cur {
+                let Some(link) = npcs.get(link_idx) else {
+                    num = 0;
+                    break;
+                };
+                let Some((t, next)) = (if link.hp > 0 {
+                    family_type(link).map(|t| (t, link.ai[1]))
+                } else {
+                    None
+                }) else {
+                    num = 0;
+                    break;
+                };
+                num += 1;
+                if t == 134 {
+                    break;
+                }
+                if num >= num2 {
+                    num = 0;
+                    break;
+                }
+                let next_i = next as i32;
+                if next_i < 0 {
+                    num = 0;
+                    break;
+                }
+                cur = Some(next_i as usize);
+            }
+        } else {
+            let mut num3 = npcs[me].ai[1] as i32;
+            while num3 > 0 && num3 < MAX_NPCS {
+                let link = usize::try_from(num3)
+                    .ok()
+                    .and_then(|i| npcs.get(i))
+                    // `:50353` — `active`: a dead/despawned link is not a chain
+                    // member (the port models activity as `hp > 0`).
+                    .and_then(|n| if n.hp > 0 { family_type(n).map(|t| (t, n.ai[1])) } else { None });
+                match link {
+                    Some((t, next)) => {
+                        num += 1;
+                        if t == 134 {
+                            break;
+                        }
+                        if num >= num2 {
+                            num = 0;
+                            break;
+                        }
+                        num3 = next as i32;
                     }
-                    if num >= num2 {
+                    None => {
                         num = 0;
                         break;
                     }
-                    num3 = next as i32;
-                }
-                None => {
-                    num = 0;
-                    break;
                 }
             }
         }
@@ -494,6 +539,10 @@ pub fn destroyer_step(
     if (134..=136).contains(&npc_type) {
         let parent_alpha = if npc_type == 134 {
             0 // the head's own arm of the `||` — the parent read is skipped
+        } else if ctx.pool_parent.is_some() {
+            pool_parent
+                .and_then(|i| npcs.get(i))
+                .map_or(255, |n| n.alpha as i32)
         } else {
             usize::try_from(npcs[me].ai[1] as i32)
                 .ok()
@@ -531,12 +580,16 @@ pub fn destroyer_step(
     // `:50401-50418` — an orphaned link dies: `ai[1] <= 0` or the parent's
     // `life <= 0` → `life = 0` + `HitEffect()` + `checkDead()`.
     if npc_type > 134 {
-        let ai1 = npcs[me].ai[1];
-        let orphan = ai1 <= 0.0
-            || usize::try_from(ai1 as i32)
-                .ok()
-                .and_then(|i| npcs.get(i))
-                .map_or(true, |n| n.hp <= 0);
+        let orphan = if in_pool {
+            pool_parent.map_or(true, |i| npcs.get(i).map_or(true, |n| n.hp <= 0))
+        } else {
+            let ai1 = npcs[me].ai[1];
+            ai1 <= 0.0
+                || usize::try_from(ai1 as i32)
+                    .ok()
+                    .and_then(|i| npcs.get(i))
+                    .map_or(true, |n| n.hp <= 0)
+        };
         if orphan {
             npcs[me].hp = 0;
             ev.wants_death = true;
@@ -701,14 +754,23 @@ pub fn destroyer_step(
     num22 -= vector3.1;
     let mut num23 = (((num21 * num21 + num22 * num22) as f64).sqrt()) as f32;
     // `:50589-50629` — the follower branch: a link chases its parent.
-    if npcs[me].ai[1] > 0.0 && npcs[me].ai[1] < NPC_ARRAY_LEN as f32 {
+    let follow_parent = if in_pool {
+        pool_parent.is_some()
+    } else {
+        npcs[me].ai[1] > 0.0 && npcs[me].ai[1] < NPC_ARRAY_LEN as f32
+    };
+    if follow_parent {
         let mut num24 = (44.0 * npcs[me].scale) as i32;
         // `:50594-50595` — re-aim at the parent's centre (INTEGER halves);
         // the `try/catch` (`:50592-50600`) keeps the snapped player aim
         // when the slot is gone.
         vector3 = (npcs[me].x + w * 0.5, npcs[me].y + h * 0.5);
-        let parent = usize::try_from(npcs[me].ai[1] as i32)
-            .ok()
+        let parent_idx = if in_pool {
+            pool_parent
+        } else {
+            usize::try_from(npcs[me].ai[1] as i32).ok()
+        };
+        let parent = parent_idx
             .and_then(|i| npcs.get(i))
             .map(|n| {
                 let (pw, ph) = n.size();
@@ -1459,13 +1521,13 @@ pub fn probe_step_with_env(
 ///    `UpdateNPC` slot order — the head's slot is below its children's,
 ///    `GetAvailableNPCSlot` searches upward from the head's `Start`).
 ///
-/// Slot mapping: the C#'s `ai[1]`/`ai[3]` slot links cannot survive the
-/// port's compacting pool, so the driver runs the machine over a SCRATCH
-/// pool of the family alone with a dummy slot 0 — the C#'s
-/// `CannotSpawnInSlot0` (`NPCID.cs:4813` lists 134/135/136) guarantees no
-/// family member ever sits at slot 0, so `ai[1] = parent_scratch_index`
-/// keeps the machine's `ai[1] > 0` gate verbatim. The stable carrier
-/// identity stays `worm_id`/`seg_index` (`Npc::carrier_index`).
+/// Slot mapping (A05 c0317/c0318: in place over the real pool, like the C#
+/// `AI_037_Destroyer`): the port's compacting pool has no stable `ai[1]`/
+/// `ai[3]` slot links, so the driver temporarily stamps `ai[1]` with the real
+/// pool slot of each segment's parent (resolved by `worm_id`/`seg_index`) and
+/// passes the link through `DestroyerCtx::pool_parent` (where pool slot 0 is
+/// a valid parent), then restores the original `ai[1]`. No scratch Npc copies
+/// and no per-tick HashMaps.
 ///
 /// RNG: `destroyer_step`'s body cadence draws (2 per body per tick,
 /// +4 on a firing tick), in pool order on the caller's `UpdateNPCs`
@@ -1616,12 +1678,9 @@ pub fn destroyer_family_step_with_net_mode(
     // carrier and then mirrors the carrier's life/lifeMax onto ONLY the
     // segment that was actually struck (`this.life = realLife.life`). The
     // other links keep their own (spawn-time) values, as in the C#.
-    let mut carrier_of = std::collections::HashMap::new();
-    for (i, n) in npcs.iter().enumerate() {
-        if is_destroyer_family(n.kind) && n.seg_index == 0 && n.worm_id != 0 {
-            carrier_of.insert(n.worm_id, i);
-        }
-    }
+    // A05 c0317/c0318: the realLife carrier is resolved by a reverse pool
+    // scan only for segments that actually carry parked damage — no
+    // per-tick `HashMap` allocation.
     for i in 0..npcs.len() {
         if !is_destroyer_family(npcs[i].kind) {
             continue;
@@ -1629,14 +1688,26 @@ pub fn destroyer_family_step_with_net_mode(
         let dmg = npcs[i].pending_pool_damage;
         if dmg != 0 {
             npcs[i].pending_pool_damage = 0;
-            if let Some(&c) = carrier_of.get(&npcs[i].worm_id) {
+            let wid = npcs[i].worm_id;
+            let carrier = npcs
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, n)| {
+                    is_destroyer_family(n.kind)
+                        && n.seg_index == 0
+                        && n.worm_id != 0
+                        && n.worm_id == wid
+                })
+                .map(|(idx, _)| idx);
+            if let Some(c) = carrier {
                 npcs[c].hp -= dmg;
                 npcs[i].hp = npcs[c].hp;
                 npcs[i].max_hp = npcs[c].max_hp;
             }
         }
     }
-    // 3. The machine pass over the scratch pool (dummy slot 0).
+    // 3. The machine pass over the real pool (A05 c0317/c0318: in place).
     let family: Vec<usize> = npcs
         .iter()
         .enumerate()
@@ -1652,8 +1723,7 @@ pub fn destroyer_family_step_with_net_mode(
     // 127 with `hp > 0` is the Mech Queen up; `GetMechQueenCenter()`
     // (`:51560-51567`) rides the centre 14 px up and the Queen's velocity
     // feeds the head's ride (`:50826-50838`). The Queen is not a family
-    // member, so its pose is snapshotted here instead of riding the
-    // scratch pool.
+    // member, so its pose is snapshotted here alongside the pool pass.
     let mech_queen_pose = npcs
         .iter()
         .find(|n| n.kind == NpcKind::SkeletronPrime && n.hp > 0 && n.mech_queen_latch)
@@ -1661,23 +1731,38 @@ pub fn destroyer_family_step_with_net_mode(
             let (cx, cy) = mech_queen_center(q, 127, true);
             MechQueenPose { center_x: cx, center_y: cy, vx: q.vx, vy: q.vy }
         });
-    let mut scratch: Vec<Npc> = Vec::with_capacity(family.len() + 1);
-    scratch.push(npcs[family[0]].clone()); // the dummy slot 0 (never read)
-    let mut slot_of = std::collections::HashMap::new();
+    // A05 c0317/c0318: run the machine IN PLACE over the real pool (the C#
+    // `AI_037_Destroyer` mutates `Main.npc[]` directly). `ai[1]` is stamped
+    // with the real parent pool slot for the duration of the pass (so the
+    // Mech Queen chain walk can follow links), `ctx.pool_parent` tells the
+    // machine this link's parent (distinguishing "no parent" from parent at
+    // pool slot 0), and the original `ai[1]` values are restored afterwards.
+    // No Npc clones, no HashMaps per tick.
+    let mut saved_ai1: Vec<f32> = Vec::with_capacity(family.len());
+    let mut parent_of: Vec<Option<usize>> = Vec::with_capacity(family.len());
     for &i in &family {
-        slot_of.insert(i, scratch.len());
-        scratch.push(npcs[i].clone());
+        saved_ai1.push(npcs[i].ai[1]);
+        let parent = if npcs[i].seg_index == 0 {
+            None
+        } else {
+            let wid = npcs[i].worm_id;
+            let prev_seg = npcs[i].seg_index - 1;
+            // The old `parent_slot` map inserted in pool order, so the LAST
+            // matching family entry won; reverse scan keeps that tie-break.
+            family
+                .iter()
+                .rev()
+                .copied()
+                .find(|&j| npcs[j].worm_id == wid && npcs[j].seg_index == prev_seg)
+        };
+        parent_of.push(parent);
     }
-    // The parent link: seg k's parent is seg k-1 of the same chain (the
-    // C#'s ai[1] write, `:50438`); the head keeps ai[1] = 0.
-    let mut parent_slot = std::collections::HashMap::new();
-    for &i in &family {
-        let key = (npcs[i].worm_id, npcs[i].seg_index);
-        parent_slot.insert(key, slot_of[&i]);
+    for (k, &i) in family.iter().enumerate() {
+        npcs[i].ai[1] = parent_of[k].map_or(0.0, |p| p as f32);
     }
     let mut out = Vec::with_capacity(family.len());
     let mut despawn_family = false;
-    for &i in &family {
+    for (k, &i) in family.iter().enumerate() {
         // `NPC.cs:50561-50569` — the dawn loop sets `active = false` on
         // every aiStyle-37 NPC; `UpdateNPC` returns before the AI of the
         // slots that have not run yet (`NPC.cs:91541-91544`), so those
@@ -1688,24 +1773,15 @@ pub fn destroyer_family_step_with_net_mode(
         if despawn_family {
             break;
         }
-        let me = slot_of[&i];
         // `NPC.cs:93821`'s `oldVelocity = velocity` lives inside
         // `UpdateCollision`, which `noTileCollide` SKIPS (`:91724-91741`):
         // the family never refreshes `oldVelocity`, so the sign-flip
         // `netUpdate` gate below reads the stale/zero value and cannot arm.
         // (The driver must NOT stamp it here; the old comment cited the
         // wrong line.)
-        let seg = scratch[me].seg_index;
-        scratch[me].ai[1] = if seg == 0 {
-            0.0
-        } else {
-            parent_slot
-                .get(&(scratch[me].worm_id, seg - 1))
-                .map(|&s| s as f32)
-                .unwrap_or(0.0)
-        };
-        let mut ctx = DestroyerCtx::head(me as i32);
-        ctx.npc_type = family_npc_type(scratch[me].kind);
+        let mut ctx = DestroyerCtx::head(i as i32);
+        ctx.pool_parent = Some(parent_of[k]);
+        ctx.npc_type = family_npc_type(npcs[i].kind);
         // `IsMechQueenUp` + the Queen's pose, resolved off the real pool
         // above (`:50348`, `:50601-50618`, `:50826-50838`).
         ctx.mech_queen_up = mech_queen_pose.is_some();
@@ -1718,14 +1794,14 @@ pub fn destroyer_family_step_with_net_mode(
         ctx.net_mode = net_mode;
         // `NPC.justHit` (`NPC.cs:81274`, cleared at `:91624`) — the
         // one-tick strike flag, NOT the `hurt_cd` cooldown.
-        ctx.just_hit = scratch[me].just_hit;
+        ctx.just_hit = npcs[i].just_hit;
         // A02-0122 / `NPC.cs:91615-91618` — `soundDelay--` runs exactly once
         // per update BEFORE AI() in the per-slot preamble
         // (`Npc::update_preamble_with`, which already ran for this slot);
         // the old second decrement here halved the burrow-roar cooldown.
-        ctx.sound_delay = scratch[me].sound_delay;
-        let ev = destroyer_step(&mut scratch, me, &mut ctx, world, players, rng, ticker, dust, dust_ctx);
-        scratch[me].sound_delay = ctx.sound_delay;
+        ctx.sound_delay = npcs[i].sound_delay;
+        let ev = destroyer_step(npcs, i, &mut ctx, world, players, rng, ticker, dust, dust_ctx);
+        npcs[i].sound_delay = ctx.sound_delay;
         if ev.despawn_family {
             despawn_family = true;
         }
@@ -1735,13 +1811,7 @@ pub fn destroyer_family_step_with_net_mode(
         // rides unchanged; the head integrates its steer.
         // A02-0098 / `NPC.cs:10710-10711`, `:91729-91741`: the noTileCollide
         // framework tail (dead-band + old latch + water-perishable strip).
-        scratch[me].integrate_no_tile_collide(world);
-        // Copy the machine's writes back (ai[1] holds the scratch link —
-        // the driver re-stamps it every tick; the stable identity is
-        // worm_id/seg_index).
-        let mut updated = scratch[me].clone();
-        updated.ai[1] = npcs[i].ai[1];
-        npcs[i] = updated;
+        npcs[i].integrate_no_tile_collide(world);
         // `NPC.cs:81731-81741` — in For-the-Worthy every `NewNPC` call
         // draws `Main.rand.Next(3)` before allocating the slot. The head's
         // chain spawn is `count + 1` calls (`:50428-50442`) on the caller's
@@ -1756,6 +1826,11 @@ pub fn destroyer_family_step_with_net_mode(
             }
         }
         out.push((i, ev));
+    }
+    // Restore the port-semantic `ai[1]` for every family slot, including the
+    // segments skipped after a despawn flag.
+    for (k, &i) in family.iter().enumerate() {
+        npcs[i].ai[1] = saved_ai1[k];
     }
     out
 }
@@ -3078,5 +3153,65 @@ mod tests {
             "re-armed cooldown {}",
             npcs0[0].sound_delay
         );
+    }
+
+    /// A05 c0317 — the Destroyer family driver runs the machine in place:
+    /// no per-tick `Npc::clone` and no `HashMap` in
+    /// `destroyer_family_step_with_net_mode`.
+    #[test]
+    fn a5_c0317_destroyer_driver_has_no_clone_or_hashmap_per_tick() {
+        let src = include_str!("npc_ai_style37.rs");
+        let body = src
+            .split("pub fn destroyer_family_step_with_net_mode")
+            .nth(1)
+            .expect("driver fn present")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        // The driver's own comments explain the absent HashMap / clone pool;
+        // scan only code lines so comments do not trip the source check.
+        let code: String = body
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!code.contains("HashMap"), "no per-tick HashMap in the driver");
+        assert!(!code.contains(".clone()"), "no per-tick Npc clone in the driver");
+        assert!(!code.contains("scratch.push"), "no scratch clone pool");
+    }
+
+    /// A05 c0318 — the in-place driver resolves a parent sitting at real pool
+    /// slot 0 (the scratch pool's dummy slot used to absorb that case) and
+    /// keeps/restores `ai[1]` without cloning the family.
+    #[test]
+    fn a5_c0318_destroyer_driver_in_place_handles_parent_at_pool_zero() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let mut h = head(500.0, 500.0);
+        h.alpha = 0;
+        h.ai[0] = 1.0;
+        h.worm_id = 3;
+        h.seg_index = 0;
+        let mut b = Npc::new(NpcKind::TheDestroyerBody, 500.0, 548.0, 1, 0.0);
+        b.alpha = 0;
+        b.hp = b.max_hp;
+        b.worm_id = 3;
+        b.seg_index = 1;
+        b.ai[0] = 0.0;
+        let mut npcs = vec![h, b];
+        let mut rng = UnifiedRandom::new(5);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let events = destroyer_family_step(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(events.len(), 2, "head + one body ran in place");
+        let body = events.iter().find(|(i, _)| *i == 1).map(|(_, e)| *e).unwrap();
+        assert!(!body.wants_death, "the body's parent at pool slot 0 resolves");
+        assert!(npcs[1].hp > 0, "the linked body stays alive");
+        assert_eq!(npcs[1].ai[1], 0.0, "the original ai[1] is restored after the pass");
+        assert_eq!(npcs[0].ai[1], 0.0, "the head's original ai[1] is restored");
+        assert_eq!(npcs[0].ai[0], 1.0, "the head chain link is untouched");
     }
 }

@@ -2134,6 +2134,16 @@ fn conveyor_direction(kind: u16) -> i32 {
     }
 }
 
+thread_local! {
+    /// C# `Collision.contacts` (`Collision.cs:65`) — reused with `Clear()`.
+    static CONVEYOR_CONTACTS: std::cell::RefCell<Vec<TileContact>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// C# `Collision._cacheForConveyorBelts` (`Collision.cs:67`) — reused
+    /// with `Clear()` by `StepConveyorBelt`.
+    static CONVEYOR_EDGE_TILES: std::cell::RefCell<Vec<(i32, i32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// `Collision.ApplyConveyorBeltMovementToVelocity` (`Collision.cs:3934-4213`):
 /// the belt contacts pull the drop's velocity toward the belt's ±2.5 px/tick
 /// ramp and snap it onto the belt line. Returns the C#'s `flag` (whether a
@@ -2149,11 +2159,10 @@ pub fn apply_conveyor_belt_movement_to_velocity(
     width: i32,
     height: i32,
 ) -> bool {
+    CONVEYOR_CONTACTS.with(|cell| {
+    let mut contacts = cell.borrow_mut();
     let mut flag = false;
-    // ponytail: a fresh Vec per call - belts are a handful of tiles per world;
-    // swap in a reusable buffer if a profile ever shows it.
-    let mut contacts: Vec<TileContact> = Vec::new();
-    build_tile_contacts(world, *pos, width, height, &mut contacts);
+    build_tile_contacts(world, *pos, width, height, &mut *contacts);
     if contacts.is_empty() {
         return flag;
     }
@@ -2356,6 +2365,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
         }
     }
     flag
+    })
 }
 
 /// `Utils.Between` (`Utils.cs:1798-1805`): the inclusive box test.
@@ -2521,9 +2531,11 @@ fn check_aabb_v_line_collision2(
 }
 
 /// `Collision.GetEntityEdgeTiles` (`Collision.cs:3882-3932`): the ring of tile
-/// coordinates the box's edges sit in. The `% 16 == 0` nudges keep a flush edge
-/// from landing in the next tile along.
+/// coordinates the box's edges sit in, appended to the caller's reusable
+/// scratch list (C# `List<Point> p`). The `% 16 == 0` nudges keep a flush
+/// edge from landing in the next tile along.
 fn get_entity_edge_tiles(
+    p: &mut Vec<(i32, i32)>,
     pos: [f32; 2],
     width: i32,
     height: i32,
@@ -2531,8 +2543,7 @@ fn get_entity_edge_tiles(
     right: bool,
     up: bool,
     down: bool,
-) -> Vec<(i32, i32)> {
-    let mut p = Vec::new();
+) {
     let mut num = pos[0] as i32;
     let mut num2 = pos[1] as i32;
     let mut num3 = (pos[0] + width as f32) as i32;
@@ -2569,7 +2580,6 @@ fn get_entity_edge_tiles(
             p.push((num + num5, j));
         }
     }
-    p
 }
 
 /// The contact-scan half of `Collision.StepConveyorBelt`
@@ -2588,96 +2598,100 @@ fn conveyor_belt_contact_sums(
     let mut num2 = 0i32;
     // `:4231`: the row the on-track skip compares against.
     let num3 = pos[1] as i32 + height;
-    let edges = get_entity_edge_tiles(pos, width, height, false, false, true, true);
-    let vector = 0.0001f32;
-    for (px, py) in edges {
-        // `:4248`: out of world, or the cart rides over the belt.
-        if !world.in_bounds(px, py) || (on_track && py < num3) {
-            continue;
-        }
-        let Some(t) = world.tile(px, py) else { continue };
-        if !t.active() || t.inactive() {
-            continue;
-        }
-        let num4 = conveyor_direction(t.kind);
-        if num4 == 0 {
-            continue;
-        }
-        // `:4262-4293`: the belt's top line (lineStart→lineEnd, the physical
-        // surface) and its offset twin (lineStart2→lineEnd2, 8 px up on a
-        // half brick).
-        let mut ls = [0.0f32; 2];
-        let mut ls2 = [0.0f32; 2];
-        let mut le = [0.0f32; 2];
-        let mut le2 = [0.0f32; 2];
-        ls[0] = (px * 16) as f32;
-        ls2[0] = ls[0];
-        le[0] = (px * 16 + 16) as f32;
-        le2[0] = le[0];
-        let top = (py * 16) as f32;
-        let bot = (py * 16 + 16) as f32;
-        match t.slope() {
-            1 => {
-                ls2[1] = top;
-                le2[1] = bot;
-                le[1] = bot;
-                ls[1] = bot;
+    CONVEYOR_EDGE_TILES.with(|cell| {
+        let mut edges = cell.borrow_mut();
+        edges.clear();
+        get_entity_edge_tiles(&mut *edges, pos, width, height, false, false, true, true);
+        let vector = 0.0001f32;
+        for &(px, py) in edges.iter() {
+            // `:4248`: out of world, or the cart rides over the belt.
+            if !world.in_bounds(px, py) || (on_track && py < num3) {
+                continue;
             }
-            2 => {
-                le2[1] = top;
-                ls2[1] = bot;
-                le[1] = bot;
-                ls[1] = bot;
+            let Some(t) = world.tile(px, py) else { continue };
+            if !t.active() || t.inactive() {
+                continue;
             }
-            3 => {
-                le[1] = top;
-                ls2[1] = top;
-                le2[1] = top;
-                ls[1] = bot;
+            let num4 = conveyor_direction(t.kind);
+            if num4 == 0 {
+                continue;
             }
-            4 => {
-                ls[1] = top;
-                ls2[1] = top;
-                le2[1] = top;
-                le[1] = bot;
-            }
-            _ => {
-                if t.half_brick() {
-                    ls2[1] = top + 8.0;
-                    le2[1] = top + 8.0;
-                } else {
+            // `:4262-4293`: the belt's top line (lineStart→lineEnd, the physical
+            // surface) and its offset twin (lineStart2→lineEnd2, 8 px up on a
+            // half brick).
+            let mut ls = [0.0f32; 2];
+            let mut ls2 = [0.0f32; 2];
+            let mut le = [0.0f32; 2];
+            let mut le2 = [0.0f32; 2];
+            ls[0] = (px * 16) as f32;
+            ls2[0] = ls[0];
+            le[0] = (px * 16 + 16) as f32;
+            le2[0] = le[0];
+            let top = (py * 16) as f32;
+            let bot = (py * 16 + 16) as f32;
+            match t.slope() {
+                1 => {
+                    ls2[1] = top;
+                    le2[1] = bot;
+                    le[1] = bot;
+                    ls[1] = bot;
+                }
+                2 => {
+                    le2[1] = top;
+                    ls2[1] = bot;
+                    le[1] = bot;
+                    ls[1] = bot;
+                }
+                3 => {
+                    le[1] = top;
                     ls2[1] = top;
                     le2[1] = top;
+                    ls[1] = bot;
                 }
-                ls[1] = bot;
-                le[1] = bot;
+                4 => {
+                    ls[1] = top;
+                    ls2[1] = top;
+                    le2[1] = top;
+                    le[1] = bot;
+                }
+                _ => {
+                    if t.half_brick() {
+                        ls2[1] = top + 8.0;
+                        le2[1] = top + 8.0;
+                    } else {
+                        ls2[1] = top;
+                        le2[1] = top;
+                    }
+                    ls[1] = bot;
+                    le[1] = bot;
+                }
+            }
+            let mut num5 = 0i32;
+            let aabb_pos = [pos[0] - vector, pos[1] - vector];
+            let aabb_dim = [width as f32 + vector * 2.0, height as f32 + vector * 2.0];
+            if !((t.kind as usize) < td::TILE_COUNT && td::SET_PLATFORMS.has(t.kind))
+                && check_aabb_v_line_collision2(aabb_pos, aabb_dim, ls, le)
+            {
+                num5 -= 1;
+            }
+            if check_aabb_v_line_collision2(aabb_pos, aabb_dim, ls2, le2) {
+                num5 += 1;
+            }
+            if num5 != 0 {
+                num += num4 * num5 * grav_dir as i32;
+                // `:4307-4314`: the slope sides also push along the tile edge
+                // (`leftSlope` = 2|4, `rightSlope` = 1|3).
+                let s = t.slope();
+                if s == 2 || s == 4 {
+                    num2 += grav_dir as i32 * -num4;
+                }
+                if s == 1 || s == 3 {
+                    num2 -= grav_dir as i32 * -num4;
+                }
             }
         }
-        let mut num5 = 0i32;
-        let aabb_pos = [pos[0] - vector, pos[1] - vector];
-        let aabb_dim = [width as f32 + vector * 2.0, height as f32 + vector * 2.0];
-        if !((t.kind as usize) < td::TILE_COUNT && td::SET_PLATFORMS.has(t.kind))
-            && check_aabb_v_line_collision2(aabb_pos, aabb_dim, ls, le)
-        {
-            num5 -= 1;
-        }
-        if check_aabb_v_line_collision2(aabb_pos, aabb_dim, ls2, le2) {
-            num5 += 1;
-        }
-        if num5 != 0 {
-            num += num4 * num5 * grav_dir as i32;
-            // `:4307-4314`: the slope sides also push along the tile edge
-            // (`leftSlope` = 2|4, `rightSlope` = 1|3).
-            let s = t.slope();
-            if s == 2 || s == 4 {
-                num2 += grav_dir as i32 * -num4;
-            }
-            if s == 1 || s == 3 {
-                num2 -= grav_dir as i32 * -num4;
-            }
-        }
-    }
-    (num, num2)
+        (num, num2)
+    })
 }
 
 /// The movement half of `Collision.StepConveyorBelt` (`Collision.cs:4322-4348`):
@@ -4424,5 +4438,43 @@ mod tests {
         put(&mut w, 10, 20, 1);
         let stone = tile_collision(&w, [140.0, 324.0], vel, 16.0, 20.0, false, false);
         assert_eq!(stone.vel[0], 4.0, "tileSolid[1] stays true");
+    }
+
+    /// C0739 — the conveyor contact/edge scratch lists are thread-local and
+    /// reused (C# `Collision.contacts` / `_cacheForConveyorBelts`), not fresh
+    /// `Vec`s per call on the item/player tick paths.
+    #[test]
+    fn a5_c0739_conveyor_scratch_buffers_are_reused() {
+        let (w, h) = (crate::item::SIZE as i32, crate::item::SIZE as i32);
+        let mut wd = world();
+        put(&mut wd, 10, 20, 421);
+        put(&mut wd, 11, 20, 421);
+        let mut pos = [160.0f32, 320.0 - h as f32];
+        let mut vel = [0.0f32, 0.0f32];
+        apply_conveyor_belt_movement_to_velocity(&wd, &mut pos, &mut vel, w, h);
+        let cap1 = CONVEYOR_CONTACTS.with(|c| c.borrow().capacity());
+        assert!(cap1 > 0, "the contact scratch buffer was filled");
+        let mut pos2 = [160.0f32, 320.0 - h as f32];
+        let mut vel2 = [0.0f32, 0.0f32];
+        apply_conveyor_belt_movement_to_velocity(&wd, &mut pos2, &mut vel2, w, h);
+        let cap2 = CONVEYOR_CONTACTS.with(|c| c.borrow().capacity());
+        assert_eq!(cap1, cap2, "the same call shape reuses the buffer");
+
+        let mut pp = [160.0f32, 320.0 - 42.0];
+        step_conveyor_belt_player(&wd, &mut pp, 20, 42, 1.0, 0.0, false, false, false);
+        let ecap1 = CONVEYOR_EDGE_TILES.with(|c| c.borrow().capacity());
+        assert!(ecap1 > 0, "the edge-tile scratch buffer was filled");
+        let mut pp2 = [160.0f32, 320.0 - 42.0];
+        step_conveyor_belt_player(&wd, &mut pp2, 20, 42, 1.0, 0.0, false, false, false);
+        let ecap2 = CONVEYOR_EDGE_TILES.with(|c| c.borrow().capacity());
+        assert_eq!(ecap1, ecap2, "the player belt path reuses the edge buffer");
+        assert_eq!(pp, pp2, "both calls move identically");
+
+        const SRC: &str = include_str!("collision.rs");
+        let prod = SRC.split("#[cfg(test)]").next().expect("production half");
+        assert!(!prod.contains("let mut contacts: Vec<TileContact> = Vec::new()"));
+        assert!(!prod.contains("let mut p = Vec::new()"));
+        assert!(prod.contains("CONVEYOR_CONTACTS.with"));
+        assert!(prod.contains("CONVEYOR_EDGE_TILES.with"));
     }
 }

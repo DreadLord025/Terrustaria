@@ -1007,10 +1007,13 @@ fn layer_of_table() -> &'static [u8; ITEM_COUNT] {
                 // classifies it (`Item.Sort`, `Item.cs:41107-41115`): the
                 // 1803-1807 key moulds become 1533-1537 and the
                 // `ItemID.Sets.Deprecated` ids (`ItemID.cs:1098`) are turned
-                // to air (type 0). C# therefore indexes
-                // `_layerIndexForItemType[1803..1807]` / `[deprecated]` at
-                // its default 0, never under a filter hit of the raw id.
-                if matches!(t, 1803..=1807) || DEPRECATED_ITEMS.contains(&(t as u16)) {
+                // to air (type 0). 226 is `SetDefaults`' 226 -> 227 redirect
+                // (`Item.cs:3747-3749`): C# records the claim under 227 and
+                // leaves `_layerIndexForItemType[226]` at its default 0.
+                // C# therefore indexes `_layerIndexForItemType[1803..1807]` /
+                // `[deprecated]` / `[226]` at its default 0, never under a
+                // filter hit of the raw id.
+                if matches!(t, 226 | 1803..=1807) || DEPRECATED_ITEMS.contains(&(t as u16)) {
                     continue;
                 }
                 let s = ItemSlot {
@@ -1442,20 +1445,29 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
 /// (a no-op). `Item.IsAir` (`type <= 0`) still reads them air, so the quirk is
 /// invisible; the port deliberately stops at the first match, the same
 /// decision as `crate::item::do_coins` (`item.rs:1087-1094`).
-fn do_coins(inv: &mut InvView<'_>, i: usize) {
+fn do_coins(inv: &mut InvView<'_>, i: usize, mut favorites: Option<&mut Vec<usize>>) {
     let s = *inv.get(i);
     if s.count != 100 || !(71..=73).contains(&s.kind) {
         return;
     }
     let kind = s.kind + 1;
     inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: 1, prefix: 0 });
+    // `SetDefaults(type + 1)` runs `ResetStats`, clearing `favorited`
+    // (`Item.cs:41237`); prune the positional set (A5 C0755).
+    if let Some(fav) = favorites.as_mut() {
+        fav.retain(|&f| f != i);
+    }
     for j in 0..54 {
         let jk = inv.get(j).kind;
         if jk == kind && j != i && inv.get(j).count < def(jk).max_stack {
             let n = inv.get(j).count + 1;
             inv.set(j, ItemSlot { kind: jk, name: crate::registry::name(jk), count: n, prefix: 0 });
             inv.set(i, EMPTY_SLOT);
-            do_coins(inv, j);
+            // `TurnToAir` -> `SetDefaults(0)` -> `ResetStats` `favorited = false`.
+            if let Some(fav) = favorites.as_mut() {
+                fav.retain(|&f| f != i);
+            }
+            do_coins(inv, j, favorites.as_deref_mut());
             break;
         }
     }
@@ -1504,7 +1516,7 @@ fn deposit_coin_overflow(
             inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: s.count + moved, prefix: 0 });
             left -= moved;
             on_fill(kind, moved, false); // `:39889` PopupText RegularItemPickup
-            do_coins(inv, i);
+            do_coins(inv, i, favorites.as_deref_mut());
         }
     }
     if left == 0 {
@@ -1522,7 +1534,7 @@ fn deposit_coin_overflow(
             // calls `DoCoins(i)` when `!settings.NoCoinMerge`
             // (`Player.cs:39957-39960`); `PickupItemFromWorld` leaves
             // `NoCoinMerge` false (`GetItemSettings.cs:13`).
-            do_coins(inv, i);
+            do_coins(inv, i, favorites.as_deref_mut());
             return 0;
         }
     }
@@ -1941,6 +1953,33 @@ mod tests {
         }
     }
 
+    /// A5 C0755 - coin tier conversion during the `SortCoins` overflow tail
+    /// runs `DoCoins` -> `SetDefaults(type + 1)` / `TurnToAir`, whose
+    /// `ResetStats` clears `favorited` (`Item.cs:41237`): the converted slot
+    /// must be pruned from the positional `favorites` set.
+    #[test]
+    fn a5_c0755_deposit_coin_overflow_prunes_converted_slot_favorite() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        coins[0] = slot(71, 99); // coin row 0 = wire slot 50
+        let mut favorites = vec![50usize];
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut on_fill = |_: u16, _: u32, _: bool| {};
+        {
+            let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+            let left = deposit_coin_overflow(
+                &mut inv, 71, 1, None, false, &mut audio, &mut rng,
+                Some(&mut favorites), &mut on_fill,
+            );
+            assert_eq!(left, 0, "the copper unit merged into the 99 stack");
+            assert_eq!(inv.get(50).kind, 72, "the 100 stack rolled over to silver");
+            assert_eq!(inv.get(50).count, 1);
+        }
+        assert!(favorites.is_empty(), "converted slot lost its favorite bit");
+    }
+
     /// c5904/c5905/c5899 — the empty-slot fill mirrors
     /// `GetItem_FillEmptyInventorySlot`'s `inventory[i].type != 0` gate
     /// (`Player.cs:39943`): a phantom slot (kind > 0, count == 0) is NOT
@@ -2212,6 +2251,15 @@ mod tests {
         assert_eq!(sorting_layer_index(6160), 0);
     }
 
+    /// A5 C0753 - `Item.netDefaults(226)` redirects to type 227
+    /// (`Item.cs:3747-3749`), so `SetupWhiteLists` never stores 226 in
+    /// `_layerIndexForItemType` (its default 0) while 227 keeps its layer.
+    #[test]
+    fn a5_c0753_sorting_layer_226_redirect_keeps_default_zero() {
+        assert_eq!(sorting_layer_index(226), 0, "226 redirected to 227; default 0");
+        assert_eq!(sorting_layer_index(227), 29, "the canonical 227 is Potions - Life");
+    }
+
     /// `Player.DoCoins` (`Player.cs:39635-39651`): a 100-coin slot upgrades to
     /// one of the next tier and merges into the first roomy slot of that tier
     /// below 54 (recursing when that slot hits 100), and the source turns air.
@@ -2226,7 +2274,7 @@ mod tests {
         grid[5] = slot(72, 99); // fills to 100 silver -> 1 gold
         grid[7] = slot(73, 10); // 11 gold
         let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
-        do_coins(&mut inv, 3);
+        do_coins(&mut inv, 3, None);
         assert!(is_empty(inv.get(3)), "the upgraded source turned air");
         assert!(is_empty(inv.get(5)), "the filled silver slot rolled over to air");
         assert_eq!(inv.get(7).kind, 73);

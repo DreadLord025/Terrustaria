@@ -9,7 +9,7 @@
 //! from the spawn, the open-sky scan) then the 5-phase ore stamp.
 
 use crate::tile::FLAG_ACTIVE;
-use crate::tiledata::{SET_BASIC_CHEST, SET_CLOUDS, SET_PLATFORMS, TILE_SOLID};
+use crate::tiledata::{SET_BASIC_CHEST, SET_CLOUDS, SET_PLATFORMS};
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 
@@ -54,10 +54,13 @@ fn destroyed_for_meteors(kind: u16) -> bool {
     DESTROYED_FOR_METEORS.contains(&kind)
 }
 
-/// The landing-row test (`:6251`): active, `tileSolid`, and not a platform.
+/// The landing-row test (`:6251`): active, live `tileSolid` (`C0660`:
+/// `Main.tileSolid[type]` reads `World::tile_solid_live`, so the 484/659
+/// live-false slots are honoured), and not a platform.
 fn landing_solid(w: &World, x: i32, y: i32) -> bool {
-    w.tile(x, y)
-        .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind) && !SET_PLATFORMS.has(t.kind))
+    w.tile(x, y).is_some_and(|t| {
+        t.active() && w.tile_solid_live(t.kind) && !SET_PLATFORMS.has(t.kind)
+    })
 }
 
 /// `WorldGen.InWorld(x, y, 2)` (`:6246`/`:6261`): the two-tile border margin.
@@ -212,7 +215,9 @@ fn meteor_stamp(
             let dx = (i - x).abs() as f32;
             let dy = (j - y).abs() as f32;
             if (dx * dx + dy * dy).sqrt() < num as f32 * 0.9 + rng.next_range(-4, 5) as f32 {
-                let solid = world.tile(x, y).is_some_and(|t| TILE_SOLID.has(t.kind));
+                let solid = world
+                    .tile(x, y)
+                    .is_some_and(|t| world.tile_solid_live(t.kind));
                 if let Some(t) = world.tile_mut(x, y) {
                     if !solid {
                         t.flags &= !FLAG_ACTIVE;
@@ -1087,5 +1092,58 @@ mod tests {
         let mut rng = UnifiedRandom::new(9);
         assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
         assert!(!crate::edit::generating_or_loading_frame());
+    }
+
+    /// C0660 — the meteor landing scan and phase-1 solidity read live
+    /// `Main.tileSolid` (`WorldGen.cs:6251`/`:6381`): with the 484/659
+    /// live-false slots the landing scan rejects those kinds and an all-484
+    /// crater ground is deactivated before the type-37 write (inactive
+    /// type-37, no active meteorite), while the boot-solid slot stamps ore.
+    #[test]
+    fn a5_c0660_meteor_solidity_reads_live_tile_solid() {
+        let mut probe = World::new("probe".into(), 40, 40);
+        for (y, kind) in [(5, 484u16), (7, 659u16), (9, 1u16)] {
+            let i = probe.index(10, y);
+            probe.tiles[i].kind = kind;
+            probe.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        probe.tile_solid_484 = false;
+        probe.tile_solid_659 = false;
+        assert!(!landing_solid(&probe, 10, 5), "live tileSolid[484] = false");
+        assert!(!landing_solid(&probe, 10, 7), "live tileSolid[659] = false");
+        assert!(landing_solid(&probe, 10, 9), "dirt is a landing surface");
+        probe.tile_solid_484 = true;
+        assert!(landing_solid(&probe, 10, 5), "boot-solid 484 lands");
+
+        let all_484 = |solid: bool| {
+            let mut w = World::new("t".into(), 400, 400);
+            for x in 0..w.width {
+                for y in 120..w.height {
+                    let i = w.index(x, y);
+                    w.tiles[i] = crate::tile::Tile {
+                        kind: 484,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            w.world_surface = 120.0;
+            w.tile_solid_484 = solid;
+            let mut rng = UnifiedRandom::new(9);
+            assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == METEORITE)
+                .count()
+        };
+        assert_eq!(
+            all_484(false),
+            0,
+            "live-false 484 deactivates the crater cells (inactive type-37)"
+        );
+        assert!(
+            all_484(true) > 100,
+            "boot-solid 484 stamps the active ore body"
+        );
     }
 }

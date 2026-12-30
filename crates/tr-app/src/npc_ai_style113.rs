@@ -74,10 +74,13 @@
 //!
 //! ## The collision box
 //!
-//! `GetTileCollisionParameters` (`NPC.cs:94090-94102`): the balloon's
-//! box extends DOWN over the string — `num = (int)(44 + 20*ai[1])`;
-//! `Y += num; height += num`; the width re-centres to
-//! `(int)(6 + 26*ai[1])`. [`balloon_collision_box`] ports it, and
+//! `GetTileCollisionParameters` (`NPC.cs:94090-94102`, trailing
+//! re-anchor `:94160-94163`): the balloon's box extends DOWN over the
+//! string — `num = (int)(44 + 20*ai[1])`; `Y += num; height += num`;
+//! the width re-centres to `(int)(6 + 26*ai[1])`. The trailing
+//! `if (cHeight != height) cPosition.Y += height - cHeight` restores
+//! the top to `y`, so the final box is `y .. y + height + num`.
+//! [`balloon_collision_box`] ports it, and
 //! `Npc::integrate_flyer_collision` applies it (type 594) so
 //! `collideX`/`collideY` are measured on the string box.
 //!
@@ -351,14 +354,20 @@ fn pop(npc: &mut Npc, env: &mut Style113Env<'_>, out: &mut Style113Outcome) {
 }
 
 /// `NPC.GetTileCollisionParameters`'s 594 arm
-/// (`NPC.cs:94090-94102`): the string-extended collision box.
+/// (`NPC.cs:94090-94102`, trailing re-anchor `:94160-94163`): the
+/// string-extended collision box (the `height - cHeight` Y re-anchor
+/// restores the top to `y`).
 pub fn balloon_collision_box(x: f32, y: f32, w: i32, h: i32, ai1: f32) -> (f32, f32, i32, i32) {
     let num = (44.0 + 20.0 * ai1) as i32;
-    let cy = y + num as f32;
+    let mut cy = y + num as f32;
     let ch = h + num;
     let cw = (6.0 + 26.0 * ai1) as i32;
     // `cPosition.X += cWidth / 2` reads the OLD width (the C# order).
     let cx = x + (w / 2) as f32 - (cw / 2) as f32;
+    // `if (cHeight != height) cPosition.Y += height - cHeight;` (`:94160-94163`).
+    if ch != h {
+        cy += h as f32 - ch as f32;
+    }
     (cx, cy, cw, ch)
 }
 
@@ -1047,19 +1056,35 @@ mod tests {
         assert_eq!(vel, Vec2::new(n.vx, n.vy));
     }
 
-    /// `NPC.cs:94090-94102` — the string-extended collision box.
+    /// `NPC.cs:94090-94102` + `:94160-94163` — the string-extended
+    /// collision box, re-anchored to `y`.
     #[test]
     fn w4_d33_s113_the_collision_box() {
-        // ai1 = 1: num = 64, width = 32.
+        // ai1 = 1: num = 64, width = 32; top stays at y, height = 20 + 64.
         let (x, y, w, h) = balloon_collision_box(100.0, 100.0, 20, 20, 1.0);
-        assert_eq!((y, h), (164.0, 84));
+        assert_eq!((y, h), (100.0, 84));
         assert_eq!(w, 32);
         assert_eq!(x, 100.0 + 10.0 - 16.0);
         // ai1 = 0.5: num = 54, width = 19.
         let (x, y, w, h) = balloon_collision_box(100.0, 100.0, 20, 20, 0.5);
-        assert_eq!((y, h), (154.0, 74));
+        assert_eq!((y, h), (100.0, 74));
         assert_eq!(w, 19);
         assert_eq!(x, 100.0 + 10.0 - 9.0);
+    }
+
+    /// AUDIT-5 C0037: the 594 collision box keeps its top at `y`
+    /// (the `cHeight != height` re-anchor) and extends `num` below.
+    #[test]
+    fn a5_c0037_balloon_collision_box_reanchors_y() {
+        // y=100, h=40, ai1=1 -> num=64: C# ends at cPosition.Y=100, cHeight=104;
+        // cPosition.X = x + w/2 - cw/2 = 10 + 20 - 16 = 14.
+        assert_eq!(balloon_collision_box(10.0, 100.0, 40, 40, 1.0), (14.0, 100.0, 32, 104));
+        // ai1=0 -> num=44, cw=6: top unchanged, height +44.
+        assert_eq!(balloon_collision_box(10.0, 250.5, 40, 40, 0.0), (10.0 + 20.0 - 3.0, 250.5, 6, 84));
+        // General: bottom = y + h + num, top = y.
+        let (_, cy, _, ch) = balloon_collision_box(0.0, 33.0, 20, 20, 0.75);
+        assert_eq!(cy, 33.0);
+        assert_eq!(ch, 20 + 59);
     }
 
     /// `:48631-48643` — the free-drift collide pop (no slave): the

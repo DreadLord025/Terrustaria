@@ -66,13 +66,14 @@ impl TileAnimator {
         *self = Self::new();
     }
 
-    /// G6 key input (S1-G-1f wiring): a hash of every animator value that
-    /// rides the world instance range's pixels — the animation rows
-    /// (`draw_data`/`case_draw_data`'s `tile_frame`), the tick counters
-    /// (slice B's `counter`, e.g. cases 453/456/489/493) and the weather-vane
-    /// bob (`CaseInputs::weather_vane_bobframe`). Compared bit-exactly by
-    /// `WorldFrameKey::tile_anim`; two frames with different animator state
-    /// must not share a cached world range. FNV-1a over the raw `i32`
+    /// G6 key input (S1-G-1f wiring; AUDIT-5 C0144): a hash of the animator
+    /// values that actually change the world range's pixels — every animation
+    /// row (`draw_data`/`case_draw_data`'s `tile_frame`) and ONLY the tick
+    /// counters that slice B draws from (453/456/485/489/493/507/508), plus
+    /// the weather-vane bob (`CaseInputs::weather_vane_bobframe`). The other
+    /// 747 `tileFrameCounter[]` entries merely pace the rows (C# increments
+    /// them every tick, Main.cs:18798-19584) and must not invalidate the
+    /// cached world range on every tick. FNV-1a over the raw `i32`
     /// little-endian bytes — deterministic, order-sensitive, no RNG.
     pub fn anim_key(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325u64;
@@ -85,8 +86,10 @@ impl TileAnimator {
         for &v in &self.tile_frame {
             feed(v);
         }
-        for &v in &self.tile_frame_counter {
-            feed(v);
+        // Slice-B kinds whose `case_draw_data` reads `Main.tileFrameCounter[kind]`
+        // as the draw phase (`drawdata_cases_b.rs`: 453/456/485/489/493/507/508).
+        for &k in &[453usize, 456, 485, 489, 493, 507, 508] {
+            feed(self.tile_frame_counter[k]);
         }
         feed(self.weather_vane_bobframe);
         h
@@ -571,6 +574,48 @@ mod tests {
         a.reset();
         assert_eq!(fresh, a.anim_key(), "reset restores the fresh key");
         assert_eq!(a.animation_row(12), 0);
+    }
+
+    /// AUDIT-5 C0144 — per-tick churn of pacing-only counters (torches,
+    /// furnaces, campfires...) must not change `anim_key`; the rows and the
+    /// slice-B draw counters (453/456/485/489/493/507/508) and bobframe do.
+    #[test]
+    fn a5_c0144_anim_key_skips_pixel_irrelevant_counters() {
+        let base = TileAnimator::new();
+        let k0 = base.anim_key();
+        let mut pacing = base.clone();
+        for k in [12usize, 17, 215, 270, 271, 581, 490, 491, 597] {
+            pacing.tile_frame_counter[k] += 1;
+        }
+        assert_eq!(
+            pacing.anim_key(),
+            k0,
+            "counters that only pace tile_frame must not invalidate the world range"
+        );
+        let mut row = base.clone();
+        row.tile_frame[12] = 1;
+        assert_ne!(row.anim_key(), k0, "a drawn animation row rides the key");
+        for k in [453usize, 456, 485, 489, 493, 507, 508] {
+            let mut c = base.clone();
+            c.tile_frame_counter[k] += 1;
+            assert_ne!(
+                c.anim_key(),
+                k0,
+                "counter {k} is read by case_draw_data and must ride the key"
+            );
+        }
+        let mut bob = base.clone();
+        bob.weather_vane_bobframe += 1;
+        assert_ne!(bob.anim_key(), k0, "the weather-vane bob rides the key");
+        // A real tick with wind 0 advances rows every tick for some kinds, but
+        // a second tick's counter-only churn on a pacing kind keeps the key.
+        let mut a = TileAnimator::new();
+        let mut r = UnifiedRandom::new(7);
+        tick_n(&mut a, 3, 0.0, &mut r);
+        let mut b = a.clone();
+        let before = a.anim_key();
+        b.tile_frame_counter[12] = (b.tile_frame_counter[12] + 1) % 6;
+        assert_eq!(b.anim_key(), before, "hellforge counter alone is not a pixel input");
     }
 
     /// Fresh state matches the process-boot zeroing: all rows/counters zero

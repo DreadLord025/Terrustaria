@@ -2321,6 +2321,15 @@ pub fn hair_button_scrolled(l: &Layout, scroll: f32, i: usize) -> [f32; 4] {
     hair_button(hair_scrolled_grid(l, scroll), i)
 }
 
+/// C0972 — `UIList` is a `UIElement` child of the menu: `GetElementAt`
+/// (`UIElement.cs:330-347`) only descends into the list when the pointer is
+/// inside the list's own rect, so a scrolled button rect that spills past the
+/// list viewport never receives `MouseOver`/`_hovered` (`UIList.cs:103-107,
+/// 179-186`).
+fn hair_button_hovered(list_hit: bool, mouse: Vec2, rect: [f32; 4]) -> bool {
+    list_hit && in_rect(mouse, rect)
+}
+
 /// The pre-draw half of the C# `UIScrollbar` interaction (`UIScrollbar.cs:
 /// 127-151`) for the hairstyle bar: `LeftMouseDown`/`LeftMouseUp` run in
 /// `UserInterface.Update` before `UIList.DrawSelf`, so a track press's jump
@@ -4408,9 +4417,11 @@ pub fn hover_element(l: &Layout, category: usize, mouse: Vec2) -> Option<u32> {
 /// Clothing category's centered 26x34 `UIImageFramed` layer stack
 /// (`UICharacterCreation.cs:751-761`) and the Voice play button's corner
 /// `UIText` number (`:492-503`). `UIElement.GetElementAt` (`UIElement.cs:
-/// 327-338`) returns the child first, so crossing child↔button re-fires the
-/// parent's `MouseOver` 12 (`UIColoredImageButton.cs:99-104`); the children
-/// have no `MouseOver` sound, so these ids tick 0.
+/// 327-338`) returns the child first, so entering the child or crossing
+/// child↔button re-fires the parent's `MouseOver` 12 (`UIColoredImageButton.cs:
+/// 99-104`; `UIElement.MouseOver` bubbles to `Parent.MouseOver`,
+/// `UIElement.cs:516-527`), and C0971 makes these ids tick 1 via
+/// [`hover_tick_count`].
 pub const HOVER_CLOTHING_CHILD: u32 = 360;
 pub const HOVER_VOICE_NUMBER_CHILD: u32 = 361;
 
@@ -4562,13 +4573,13 @@ pub fn hover_element_scrolled_with_voice(
 /// so a hair button ticks TWICE on the enter frame. The App's edge latch
 /// (`front_hover_tick`, `app/loop.rs`) plays this count for `hit - 1000` (the
 /// CharCreation id base); the name plate's id 400 sits outside 20..233 so the
-/// range check never miscounts it. A08-0291: the silent child targets
-/// ([`HOVER_CLOTHING_CHILD`]/[`HOVER_VOICE_NUMBER_CHILD`]) tick 0 — the C#
-/// child elements have no `MouseOver` sound, they only re-arm the parent.
+/// range check never miscounts it. C0971: the child targets
+/// ([`HOVER_CLOTHING_CHILD`]/[`HOVER_VOICE_NUMBER_CHILD`]) tick 1 too —
+/// `UIElement.MouseOver` bubbles to `Parent.MouseOver` (`UIElement.cs:516-527`),
+/// so the parent `UIColoredImageButton.MouseOver` (`UIColoredImageButton.cs:
+/// 99-104`) raises its single `PlaySound(12)` on every target change.
 pub fn hover_tick_count(id: u32) -> u32 {
-    if id == HOVER_CLOTHING_CHILD || id == HOVER_VOICE_NUMBER_CHILD {
-        0
-    } else if (20..20 + HAIRSTYLES.len() as u32).contains(&id) {
+    if (20..20 + HAIRSTYLES.len() as u32).contains(&id) {
         2
     } else {
         1
@@ -5623,6 +5634,10 @@ fn draw_hairstyles_menu(
     // stagger: button `i` draws its head once the counter has passed `i`.
     state.hair_content_frame = state.hair_content_frame.saturating_add(1);
     let content_frame = state.hair_content_frame;
+    // C0972 — the list rect gates the hover state like `GetElementAt`
+    // (`UIElement.cs:330-347`): a scrolled button spilling past the list
+    // viewport must not draw its hovered/highlight frame outside the list.
+    let list_hit = in_rect(mouse, l.hair_list);
     for (i, hair) in HAIRSTYLES.iter().enumerate() {
         let rect = hair_button(grid, i);
         // A08-0293 — indexed from the pre-resolved hair table.
@@ -5634,7 +5649,7 @@ fn draw_hairstyles_menu(
             lookups,
             rect,
             state.draft.hair == *hair,
-            in_rect(mouse, rect),
+            hair_button_hovered(list_hit, mouse, rect),
             hair_head_visible(content_frame, i),
             &head_assets,
             &colors,
@@ -8328,7 +8343,7 @@ mod tests {
         assert_eq!(hover_element(&l, 0, centre), Some(HOVER_CLOTHING_CHILD));
         let ring = Vec2::new(b[0] + 2.0, b[1] + 2.0);
         assert_eq!(hover_element(&l, 0, ring), Some(1));
-        assert_eq!(hover_tick_count(HOVER_CLOTHING_CHILD), 0);
+        assert_eq!(hover_tick_count(HOVER_CLOTHING_CHILD), 1);
         assert_eq!(hover_tick_count(1), 1);
         // Every other category button has no child: center is the button id.
         let hair_cat = l.categories[2];
@@ -8353,7 +8368,7 @@ mod tests {
             hover_element_scrolled_with_voice(&l, 1, body, 0.0, Some(child)),
             Some(352)
         );
-        assert_eq!(hover_tick_count(HOVER_VOICE_NUMBER_CHILD), 0);
+        assert_eq!(hover_tick_count(HOVER_VOICE_NUMBER_CHILD), 1);
         assert_eq!(hover_tick_count(352), 1);
     }
 
@@ -8490,5 +8505,72 @@ mod tests {
         // Empty/default lookups never panic (doc contract).
         let empty = variant_preview_parts(&assets::Lookups::default(), 0, 0);
         assert!(empty.head.is_none() && empty.hair.is_none());
+    }
+
+    /// C0971 — child targets inside the Clothing / Voice `UIColoredImageButton`s
+    /// bubble `MouseOver` to the parent (`UIElement.cs:516-527`,
+    /// `UIColoredImageButton.cs:99-104`), so each ticks ONE Menu_Tick (12) when
+    /// entered or crossed parent<->child, exactly like the parent button.
+    #[test]
+    fn a5_c0971_child_hover_targets_tick_the_parent_menu_tick() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let l = layout(SCREEN, 0.0);
+        let b = l.categories[1];
+        let centre = Vec2::new(b[0] + b[2] * 0.5, b[1] + b[3] * 0.5);
+        assert_eq!(hover_element(&l, 0, centre), Some(HOVER_CLOTHING_CHILD));
+        assert_eq!(hover_tick_count(HOVER_CLOTHING_CHILD), 1);
+        assert_eq!(hover_tick_count(HOVER_CLOTHING_CHILD), hover_tick_count(1));
+        let body = Vec2::new(l.voice_button[0] + 5.0, l.voice_button[1] + 5.0);
+        assert_eq!(
+            hover_element_scrolled_with_voice(
+                &l,
+                1,
+                body,
+                0.0,
+                Some(voice_number_rect(l.voice_button, 9.0))
+            ),
+            Some(352)
+        );
+        let child = voice_number_rect(l.voice_button, 9.0);
+        let inside = Vec2::new(child[0] + child[2] * 0.5, child[1] + child[3] * 0.5);
+        assert_eq!(
+            hover_element_scrolled_with_voice(&l, 1, inside, 0.0, Some(child)),
+            Some(HOVER_VOICE_NUMBER_CHILD)
+        );
+        assert_eq!(hover_tick_count(HOVER_VOICE_NUMBER_CHILD), 1);
+        assert_eq!(hover_tick_count(HOVER_VOICE_NUMBER_CHILD), hover_tick_count(352));
+        // Hair buttons keep their double tick; everything else ticks once.
+        assert_eq!(hover_tick_count(20), 2);
+        assert_eq!(hover_tick_count(232), 2);
+        assert_eq!(hover_tick_count(400), 1);
+    }
+
+    /// C0972 — the hair grid's hover state is gated by the list's outer rect:
+    /// a scrolled button that straddles/passes the list viewport must not draw
+    /// hovered for a pointer outside `l.hair_list` (`UIList.cs:103-107,179-186`;
+    /// `UIElement.cs:330-358`), while a point inside both still hovers.
+    #[test]
+    fn a5_c0972_hair_button_hover_is_gated_by_the_list_rect() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let l = layout(SCREEN, 0.0);
+        let list_bottom = l.hair_list[1] + l.hair_list[3];
+        let rect = hair_button_scrolled(&l, 0.0, 30);
+        let p_out = Vec2::new(rect[0] + rect[2] * 0.5, list_bottom + 1.0);
+        assert!(in_rect(p_out, rect), "the clipped button rect contains the point");
+        assert!(!in_rect(p_out, l.hair_list), "the point is outside the list");
+        assert!(
+            !hair_button_hovered(in_rect(p_out, l.hair_list), p_out, rect),
+            "a button outside the list viewport is not hovered"
+        );
+        // The button's visible strip inside the list still hovers.
+        let p_in = Vec2::new(rect[0] + rect[2] * 0.5, list_bottom - 1.0);
+        assert!(in_rect(p_in, rect));
+        assert!(in_rect(p_in, l.hair_list));
+        assert!(hair_button_hovered(in_rect(p_in, l.hair_list), p_in, rect));
+        // A regular in-list button behaves the same way.
+        let row0 = hair_button_scrolled(&l, 0.0, 0);
+        let centre = Vec2::new(row0[0] + row0[2] * 0.5, row0[1] + row0[3] * 0.5);
+        assert!(hair_button_hovered(in_rect(centre, l.hair_list), centre, row0));
+        assert!(!hair_button_hovered(false, centre, row0));
     }
 }

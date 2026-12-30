@@ -99,6 +99,56 @@ pub(crate) fn local_player_has_pending_inventory_actions(app: &App) -> bool {
     app.fake_cursor.item_type() != 0
 }
 
+/// `Player.IsStackingItems` (`Player.cs:23267-23290`): any armed
+/// `inventoryChestStack[i]` whose slot still holds a non-air item (the stale
+/// flags on emptied slots clear themselves), or `disableVoidBag >= 0`. The
+/// `inventory[58]` slot is the port's `mouse_item` (`Player.inventory[58]`
+/// mirrors `Main.mouseItem`, `Player.cs:5125`).
+pub(crate) fn local_player_is_stacking_items(app: &mut App) -> bool {
+    let App {
+        player,
+        inventory,
+        equip,
+        mouse_item,
+        ..
+    } = app;
+    let Some(p) = player.as_mut() else {
+        return false;
+    };
+    let mut stacking = false;
+    for i in 0..p.inventory_chest_stack.len() {
+        if !p.inventory_chest_stack[i] {
+            continue;
+        }
+        let item = match i {
+            0..=49 => inventory.get(i).copied(),
+            50..=53 => equip.coins.get(i - 50).copied(),
+            54..=57 => equip.ammo.get(i - 54).copied(),
+            58 => Some(*mouse_item),
+            _ => None,
+        };
+        // `inventory[i].type != 0 && inventory[i].stack != 0`
+        if item.is_some_and(|s| s.kind != 0 && s.count != 0) {
+            stacking = true;
+            break;
+        }
+        p.inventory_chest_stack[i] = false;
+    }
+    if !stacking && p.disable_void_bag >= 0 {
+        stacking = true;
+    }
+    stacking
+}
+
+/// `Player.HasLockedInventory` (`Player.cs:23258-23265`):
+/// `IsStackingItems() || Main.LocalPlayerHasPendingInventoryActions()`.
+pub(crate) fn local_player_has_locked_inventory(app: &mut App) -> bool {
+    if local_player_is_stacking_items(app) {
+        return true;
+    }
+    local_player_has_pending_inventory_actions(app)
+}
+
 /// `ItemSlot.LeftClick`'s action-0 movement (`ItemSlot.cs:886-990`) — the
 /// one copy behind the inventory grid (context 0) and the chest grid
 /// (context 3, `PickItemMovementAction` `:1480-1482`'s action 0): take into
@@ -3439,47 +3489,51 @@ impl App {
         } else {
             ui::crafting::filter_hit(screen, pointer)
         };
-        if !ignore_mouse_interface && (self.ui_left_press || self.ui_right_press) {
-            // `ui::crafting`'s encoded element: left 0 = the magnifier, 102 =
-            // the box panel, 1 = cancel, `2 + i` = filter tab `i`; right 100 =
-            // the box's right-click arm, 101 = a right press the bar swallows
-            // (the magnifier has no right handler). Left and right keep
-            // separate `InputPointerCache`s (`UserInterface.cs:220-221`).
-            if self.ui_right_press {
-                let target = if search_box_hit {
-                    Some(100)
-                } else if search_button_hit {
-                    Some(101)
-                } else {
-                    None
-                };
-                if let Some(t) = target {
-                    ui::crafting::set_last_down_right(Some(t));
-                    // The element's `MouseDownEvent` consumed the press
-                    // (`:236-245`): the recipe cells never see it.
-                    self.ui_left_press = false;
-                    self.ui_right_press = false;
-                    return true;
-                }
+        // `ui::crafting`'s encoded element: left 0 = the magnifier, 102 = the
+        // box panel, 1 = cancel, `2 + i` = filter tab `i`; right 100 = the
+        // box's right-click arm, 101 = a right press the bar swallows (the
+        // magnifier has no right handler). `UserInterface.Update`
+        // (`UserInterface.cs:220-221`) runs `HandleClick` for LeftMouse and
+        // RightMouse INDEPENDENTLY: a simultaneous LMB+RMB press records both
+        // buttons' `LastDown` (each button keeps its own `InputPointerCache`);
+        // one never swallows the other.
+        let mut press_consumed = false;
+        if !ignore_mouse_interface && self.ui_left_press {
+            let target = if cancel_hit {
+                Some(1)
+            } else if search_box_hit {
+                Some(102)
+            } else if search_button_hit {
+                Some(0)
             } else {
-                let target = if cancel_hit {
-                    Some(1)
-                } else if search_box_hit {
-                    Some(102)
-                } else if search_button_hit {
-                    Some(0)
-                } else {
-                    filter_hit.map(|i| 2 + i as u16)
-                };
-                if let Some(t) = target {
-                    ui::crafting::set_last_down(Some(t));
-                    // The element's `MouseDownEvent` consumed the press
-                    // (`:236-245`): the recipe cells never see it.
-                    self.ui_left_press = false;
-                    self.ui_right_press = false;
-                    return true;
-                }
+                filter_hit.map(|i| 2 + i as u16)
+            };
+            if let Some(t) = target {
+                ui::crafting::set_last_down(Some(t));
+                // The element's `MouseDownEvent` consumed the left press
+                // (`:236-245`): the recipe cells never see it.
+                self.ui_left_press = false;
+                press_consumed = true;
             }
+        }
+        if !ignore_mouse_interface && self.ui_right_press {
+            let target = if search_box_hit {
+                Some(100)
+            } else if search_button_hit {
+                Some(101)
+            } else {
+                None
+            };
+            if let Some(t) = target {
+                ui::crafting::set_last_down_right(Some(t));
+                // The element's `MouseDownEvent` consumed the right press
+                // (`:236-245`): the recipe cells never see it.
+                self.ui_right_press = false;
+                press_consumed = true;
+            }
+        }
+        if press_consumed {
+            return true;
         }
         // The release half of `HandleClick` (`UI/UserInterface.cs:247-256`):
         // `ClickEvent` → `OnLeftClick`/`RightClick` only while the pointer is
@@ -3958,16 +4012,13 @@ impl App {
         // `UsingOrReusingItem` (`Player.cs:4055-4065`) is the same summary
         // `ignoring_mouse_interface` builds (`swing`/`reuse_delay`/
         // `pending_item_reuse`/`channel`); `IsLockedFromCrafting` →
-        // `IsStackingItems` (`Player.cs:23267-23290`) is `disable_void_bag >= 0`
-        // here (`inventoryChestStack` is the unported net slot-lock).
+        // `IsStackingItems` (`Player.cs:23267-23290`): the armed
+        // `inventoryChestStack` flags (stale ones cleared) or `disableVoidBag >= 0`.
         let using_or_reusing = self.swing > 0.0
             || self.reuse_delay > 0.0
             || self.pending_item_reuse
             || self.player.as_ref().is_some_and(|p| p.channel);
-        let locked_from_crafting = self
-            .player
-            .as_ref()
-            .is_some_and(|p| p.disable_void_bag >= 0);
+        let locked_from_crafting = local_player_is_stacking_items(self);
         let flag3 = !using_or_reusing && !locked_from_crafting && !self.prevent_craft_click;
         let flag4 = (self.current_recipe_being_crafted != -1
             && self.current_recipe_being_crafted != idx as i32)
@@ -6086,11 +6137,12 @@ impl App {
         let my_player = self.local_id as u8;
         let is_client = self.is_client();
         let cursor_world = self.camera;
-        let plays_cue = crate::loadout::apply(
+        let plays_cue = crate::loadout::apply_with_mouse(
             loadout,
             &mut player,
             &mut self.inventory,
             &mut self.equip,
+            &mut self.mouse_item,
             &mut self.world,
             &mut self.projectiles,
             my_player,
@@ -10245,7 +10297,13 @@ impl App {
                     self.cursor_override = CURSOR_TO_CHEST;
                 }
             }
-            return;
+            // The research menu only replaces the ctx-0/1/2 arm (`ItemSlot.cs:
+            // 645-658`, an `if / else if` chain): a hovered ctx-1/2 cell stays
+            // null, while a ctx-3/4/32 cell (`:664-671`) is dispatched
+            // independently and still lights the shift-take below.
+            if self.slot_at_mouse().is_some() || self.coin_ammo_at_mouse().is_some() {
+                return;
+            }
         }
         // `Main.InReforgeMenu`'s ctx-0 arm (`ItemSlot.cs:666-672`): a
         // prefixable item lights the transfer-to-reforge cursor (9). The
@@ -10726,18 +10784,16 @@ impl App {
     /// `Player.QuickStackAllChests` (`Player.cs:23353-23360`) then
     /// `SoundEngine.PlaySound(12)` (`:42946`). The `HasLockedInventory` gate
     /// (`Player.cs:23258-23265`) is `IsStackingItems() || pending actions`;
-    /// the port's `inventoryChestStack`/`disableVoidBag` have no state (the
-    /// net slot-lock is unported), and `LocalPlayerHasPendingInventoryActions`
-    /// (`Main.cs:43731-43738`) reads `FakeCursorItem` (the GAMEPAD cursor, not
-    /// `Main.mouseItem`) and the unported `CraftingRequests.HasPendingRequests`
-    /// — so the gate is false in single-player and a held cursor stack does
-    /// NOT block the button (a13/a13-064). W4-g21 batch 3, host 62.
+    /// `LocalPlayerHasPendingInventoryActions` (`Main.cs:43731-43738`) reads
+    /// `FakeCursorItem` (the GAMEPAD cursor, not `Main.mouseItem`) and the
+    /// unported `CraftingRequests.HasPendingRequests` — so a held cursor stack
+    /// does NOT block the button (a13/a13-064), while an armed net slot-lock /
+    /// `disableVoidBag` does. W4-g21 batch 3, host 62.
     fn quick_stack_all_click(&mut self) {
-        // `Player.HasLockedInventory` → `LocalPlayerHasPendingInventoryActions`
-        // (`Player.cs:23258-23265`, `Main.cs:43731-43738`): false with only a
-        // held mouse item; only an armed `FakeCursorItem` (banner claim) trips
-        // it (a13/a13-064).
-        if local_player_has_pending_inventory_actions(self) {
+        // `Player.HasLockedInventory` (`Player.cs:23258-23265`): the
+        // `IsStackingItems()` half (armed `inventoryChestStack` / `disableVoidBag`,
+        // stale flags cleared) plus the pending-action half.
+        if local_player_has_locked_inventory(self) {
             return;
         }
         let smart = self.settings.stack_to_chests_mode == 1;
@@ -10781,6 +10837,22 @@ impl App {
                 &fav,
             );
             let slots: Vec<i16> = src.iter().map(|s| s.slot_id as i16).collect();
+            // `QuickStacking.cs:292-297`: `player.LockNetSlot(slotId)` arms each
+            // source slot BEFORE the `SendData(5)` — a bank4 slot (`>= Bank4_0`)
+            // sets `disableVoidBag = slot - Bank4_0`, an inventory slot arms
+            // `inventoryChestStack[slot]`. The server's slot-5 self echo lands
+            // only while `HasLockedInventory` holds (`MessageBuffer.cs:438-441`)
+            // and clears the lock (`:457-473`).
+            if let Some(p) = self.player.as_mut() {
+                for &slot in &slots {
+                    let id = slot as usize;
+                    if id >= crate::quick_stack::BANK4_0 {
+                        p.lock_net_slot((id - crate::quick_stack::BANK4_0) as i32);
+                    } else {
+                        p.lock_inventory_net_slot(id);
+                    }
+                }
+            }
             // `NetMessage.cs:205-209`: the `SendData(5)` writer clears an
             // empty live slot via `SetDefaults(0)` before encoding; mirror
             // the side effect on the live store first (AUDIT 4 c6981).
@@ -11096,13 +11168,14 @@ impl App {
     /// `ItemSorting.SortInventory` (`ItemSorting.cs:1560-1571`) then
     /// `SoundEngine.PlaySound(12)` (`:42985`). The `HasLockedInventory` gate is
     /// the quick-stack one (`Player.cs:23258-23265`: `IsStackingItems()` ||
-    /// pending actions, false in single-player — a held `Main.mouseItem` is
-    /// not `FakeCursorItem`, a13/a13-064); the Coin Gun 905 suppresses the
-    /// coin consolidation. W4-g21 batch 3, host 64.
+    /// pending actions — a held `Main.mouseItem` is not `FakeCursorItem`,
+    /// a13/a13-064); the Coin Gun 905 suppresses the coin consolidation.
+    /// W4-g21 batch 3, host 64.
     fn sort_inventory_click(&mut self) {
-        // `ItemSorting.SortInventory`'s `HasLockedInventory` gate (see
-        // `quick_stack_all_click`; a held `Main.mouseItem` does not trip it).
-        if local_player_has_pending_inventory_actions(self) {
+        // `ItemSorting.SortInventory`'s `HasLockedInventory` gate
+        // (`ItemSorting.cs:1560-1571`; see `quick_stack_all_click`; a held
+        // `Main.mouseItem` does not trip it).
+        if local_player_has_locked_inventory(self) {
             return;
         }
         let has_coin_gun = self.inventory.iter().chain(self.equip.coins.iter()).chain(self.equip.ammo.iter())
@@ -18837,6 +18910,189 @@ mod tests {
         assert_eq!(app.audio.played_count(), before, "the title strip never cues");
         ui::crafting::set_search_focused(false);
     }
+
+    /// C0171/C0173 — `Player.HasLockedInventory` (`Player.cs:23258-23265`) is
+    /// `IsStackingItems() || Main.LocalPlayerHasPendingInventoryActions()`:
+    /// an armed `inventoryChestStack` flag on a non-air slot or
+    /// `disableVoidBag >= 0` blocks Quick Stack All and Sort Inventory
+    /// (`ItemSorting.cs:1560-1571`, `Player.cs:23353-23360`); a stale flag on
+    /// an air slot clears itself and does NOT block.
+    #[test]
+    fn a5_c0171_quick_stack_and_sort_gate_on_is_stacking_items() {
+        let quick_stack_world = || {
+            let mut app = inv_app();
+            app.world_chests.push(WorldChest {
+                tile: (20, 10),
+                slots: vec![slot(9, 9900), EMPTY_SLOT],
+                name: String::new(),
+                max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+                ..Default::default()
+            });
+            if let Some(p) = app.player.as_mut() {
+                p.x = 20.0 * 16.0;
+                p.y = 10.0 * 16.0;
+            }
+            app.world = tr_core::World::new("c0171".into(), 260, 200);
+            place_tile_chest(&mut app, 20, 10);
+            app.inventory[10] = slot(9, 50);
+            app
+        };
+        // Armed inventory slot lock (slot 10 holds wood): Quick Stack All refuses.
+        let mut app = quick_stack_world();
+        app.player.as_mut().unwrap().inventory_chest_stack[10] = true;
+        app.mouse_pos = Vec2::new(505.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[10].count, 50, "a locked inventory blocks Quick Stack");
+        assert_eq!(app.world_chests[0].slots[0].count, 9900, "nothing quick-stacked");
+        assert_eq!(app.audio.played_count(), before, "no 12 cue while locked");
+        // Sort Inventory refuses too.
+        app.inventory[11] = slot(2, 30);
+        app.inventory[12] = slot(9, 20);
+        app.mouse_pos = Vec2::new(540.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.audio.played_count(), before, "no sort 12 cue while locked");
+        assert_eq!(app.inventory[11].kind, 2, "the grid was not re-sorted");
+        // `disableVoidBag >= 0` is the other IsStackingItems half.
+        app.player.as_mut().unwrap().inventory_chest_stack[10] = false;
+        app.player.as_mut().unwrap().disable_void_bag = 0;
+        app.mouse_pos = Vec2::new(540.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.audio.played_count(), before, "the void-bag lock blocks Sort too");
+        assert_eq!(app.inventory[11].kind, 2, "still unsorted");
+        // Quick Stack All refuses under the void-bag lock as well.
+        app.mouse_pos = Vec2::new(505.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[10].count, 50, "the void-bag lock blocks Quick Stack");
+        assert_eq!(app.audio.played_count(), before, "no 12 cue under the void-bag lock");
+        // Stale lock on an AIR slot: IsStackingItems clears it and the sort runs.
+        app.player.as_mut().unwrap().disable_void_bag = -1;
+        app.player.as_mut().unwrap().inventory_chest_stack[40] = true; // slot 40 is air
+        app.mouse_pos = Vec2::new(540.0, 250.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert!(
+            !app.player.as_ref().unwrap().inventory_chest_stack[40],
+            "the stale air-slot flag cleared itself"
+        );
+        assert_eq!(app.inventory[10].kind, 2, "the Dirt Block sorted first");
+        assert_eq!(app.inventory[10].count, 30);
+    }
+
+    /// C0172 — `QuickStacking.cs:292-297`: the MP client's quick-stack arms
+    /// `player.LockNetSlot(slotId)` for every packed source slot before the
+    /// slot-5 sends: inventory slots set `inventoryChestStack[slot]`, bank4
+    /// slots set `disableVoidBag = slot - Bank4_0`.
+    #[test]
+    fn a5_c0172_client_quick_stack_locks_sent_slots() {
+        let _server = crate::net::Server::start(0, String::new()).expect("test server");
+        let addr = _server.addr().to_string();
+        let mut app = inv_app();
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.net = NetRole::Client(crate::net::Client::connect(&addr).expect("test client"));
+        app.inventory[0] = slot(4131, 1); // Void Bag -> bank4 is a source
+        app.inventory[10] = slot(9, 50);
+        if let Some(p) = app.player.as_mut() {
+            p.void_vault_enabled = true;
+            p.banks[3][2] = slot(9, 30);
+        }
+        app.quick_stack_all_click();
+        let p = app.player.as_ref().unwrap();
+        assert!(
+            p.inventory_chest_stack[10],
+            "the sent inventory slot armed inventoryChestStack before SendData(5)"
+        );
+        assert_eq!(
+            p.disable_void_bag, 2,
+            "the sent bank4 slot armed disableVoidBag = slot - Bank4_0"
+        );
+        assert_eq!(app.inventory[10].count, 50, "the client must not mutate locally");
+    }
+
+    /// C0174 (part) — `ItemSlot.GetAlternateClickAction` (`ItemSlot.cs:645-671`):
+    /// the research menu only owns the ctx-0/1/2 cell arm; the ctx-3/4/32
+    /// shift-take still lights `TransferFromChest` while the research tab is up.
+    #[test]
+    fn a5_c0174_research_cursor_does_not_swallow_chest_shift_take() {
+        let mut app = chest_app(vec![slot(9, 5)]);
+        app.journey.enabled = true;
+        app.journey.category = ui::journey::CATEGORY_RESEARCH;
+        app.keys.insert(KeyCode::ShiftLeft);
+        // Over the open chest's first cell (ctx 3): the shift-take still lights.
+        app.mouse_pos = CHEST_SLOT_0;
+        app.cursor_override = -1;
+        app.evaluate_cursor_override();
+        assert_eq!(
+            app.cursor_override, CURSOR_FROM_CHEST,
+            "research tab must not swallow the ctx-3 shift-take"
+        );
+        // Over the inventory grid (ctx 0): the research arm still lights the
+        // sacrifice-transfer cursor for a non-favorited stack.
+        app.inventory[0] = slot(9, 5);
+        app.mouse_pos = Vec2::new(20.0 + 28.0, 20.0 + 28.0);
+        app.cursor_override = -1;
+        app.evaluate_cursor_override();
+        assert_eq!(app.cursor_override, CURSOR_TO_CHEST, "ctx-0 research arm intact");
+        // An empty ctx-0 cell answers null (the research chain never falls
+        // through to the chest/trash tail).
+        app.inventory[0] = EMPTY_SLOT;
+        app.cursor_override = -1;
+        app.evaluate_cursor_override();
+        assert_eq!(app.cursor_override, -1, "empty grid cell lights nothing");
+    }
+
+    /// C0174 (part) — `UserInterface.Update` (`UserInterface.cs:220-221`) runs
+    /// `HandleClick` independently for LeftMouse and RightMouse: a simultaneous
+    /// LMB+RMB press on the crafting search box records BOTH buttons' LastDown
+    /// (`UserInterface.cs:234-259`) and consumes both presses.
+    #[test]
+    fn a5_c0174_simultaneous_left_right_press_keeps_left_click() {
+        let mut app = inv_app();
+        app.crafting_open = true;
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+        ui::crafting::set_last_down(None);
+        ui::crafting::set_last_down_right(None);
+        // Prime the panel transition/hover latches off every widget.
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.handle_crafting_clicks();
+        ui::crafting::set_last_down(None);
+        ui::crafting::set_last_down_right(None);
+        let (sw, sh) = app.hud_screen_size();
+        let l = ui::crafting::layout(
+            Vec2::new(sw, sh),
+            ui::crafting::title_width_for(&app.lookups, app.craft_filter.as_ref()),
+            false,
+        );
+        let box_center = Vec2::new(
+            l.search_box[0] + l.search_box[2] * 0.5,
+            l.search_box[1] + l.search_box[3] * 0.5,
+        );
+        app.mouse_pos = box_center * app.hud_ui_scale();
+        app.ui_left_press = true;
+        app.ui_right_press = true;
+        assert!(app.handle_crafting_clicks(), "the search box consumed both presses");
+        assert_eq!(
+            ui::crafting::take_last_down(),
+            Some(102),
+            "the left press recorded the box panel despite the right press"
+        );
+        assert_eq!(
+            ui::crafting::take_last_down_right(),
+            Some(100),
+            "the right press recorded the box right-click arm"
+        );
+        assert!(!app.ui_left_press && !app.ui_right_press, "both presses consumed");
+        ui::crafting::set_last_down(None);
+        ui::crafting::set_last_down_right(None);
+    }
 }
 
 #[cfg(test)]
@@ -18934,6 +19190,66 @@ mod s1_h_7_tests {
         // the cursor (`Main.mouseItem`), not the inventory grid.
         assert_eq!(app.mouse_item.kind, 8, "the focused click crafted");
         assert_eq!(app.mouse_item.count, 3, "one craft = three torches");
+    }
+
+    /// C0173 — `Player.IsLockedFromCrafting` (`Player.cs:23267-23290`) is the
+    /// full `IsStackingItems()`: an armed `inventoryChestStack` flag on a
+    /// non-air slot OR `disableVoidBag >= 0` refuses the craft (`flag3` at
+    /// `Main.cs:43399`); the old gate read only `disableVoidBag`.
+    #[test]
+    fn a5_c0173_crafting_lock_uses_is_stacking_items() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        let mouse = torch_mouse(&app);
+        app.mouse_pos = mouse;
+        // Focus the TORCH recipe (the select click).
+        app.focus_recipe = 1;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks());
+        app.mine_down = false;
+        app.handle_crafting_clicks();
+        // Armed inventory lock on slot 0 (wood is non-air).
+        app.stack_split = 0;
+        app.player.as_mut().unwrap().inventory_chest_stack[0] = true;
+        app.mine_down = true;
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks());
+        assert_eq!(app.mouse_item.kind, 0, "inventoryChestStack lock blocks the craft");
+        assert!(
+            app.player.as_ref().unwrap().inventory_chest_stack[0],
+            "the live lock stays set"
+        );
+        // `disableVoidBag >= 0` blocks too.
+        app.player.as_mut().unwrap().inventory_chest_stack[0] = false;
+        app.player.as_mut().unwrap().disable_void_bag = 0;
+        app.mine_down = false;
+        app.handle_crafting_clicks();
+        app.stack_split = 0;
+        app.mine_down = true;
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks());
+        assert_eq!(app.mouse_item.kind, 0, "disableVoidBag lock blocks the craft");
+        // Clearing the lock lets the focused press craft.
+        app.player.as_mut().unwrap().disable_void_bag = -1;
+        app.mine_down = false;
+        app.handle_crafting_clicks();
+        app.stack_split = 0;
+        app.mine_down = true;
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks());
+        assert_eq!(app.mouse_item.kind, 8, "the focused press crafts once unlocked");
     }
 
     /// Task 10 — the crafting search is live: the magnifier/box toggles

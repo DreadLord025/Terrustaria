@@ -92,22 +92,39 @@ pub fn update_contents(
     raw: &[usize],
     new_fits: &[(usize, bool)],
 ) {
+    // C0528: `_recipeListLookup[num]` (`NewCraftingUI.cs:604-605`) is an O(1)
+    // recipe-index → entry-position lookup. `recipes` persists across calls,
+    // so index it once per call instead of scanning it for every `raw` item
+    // (the old `recipes.iter().position` was O(R·A) each frame).
+    let mut lookup: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::with_capacity(recipes.len() + raw.len());
+    for (pos, e) in recipes.iter().enumerate() {
+        lookup.insert(e.index, pos);
+    }
+    // First verdict per recipe wins, matching the old `new_fits.iter().find`.
+    let mut fits: std::collections::HashMap<usize, bool> =
+        std::collections::HashMap::with_capacity(new_fits.len());
+    for &(idx, fit) in new_fits {
+        fits.entry(idx).or_insert(fit);
+    }
     for e in recipes.iter_mut() {
         e.available_index = -1;
     }
     for (i, &r) in raw.iter().enumerate() {
-        let pos = match recipes.iter().position(|e| e.index == r) {
+        let pos = match lookup.get(&r).copied() {
             Some(p) => p,
             None => {
+                let p = recipes.len();
                 recipes.push(RecipeEntry::new(r));
-                if new_fits
-                    .iter()
-                    .find(|(idx, _)| *idx == r)
-                    .is_some_and(|(_, fit)| *fit)
-                {
+                lookup.insert(r, p);
+                if fits.get(&r).copied().unwrap_or(false) {
+                    // C0980: `recipeEntry.gridIndex = _filteredRecipes.Count`
+                    // (`NewCraftingUI.cs:612`) — the shown-list index at
+                    // insertion; non-fitting entries keep the ctor's -1.
+                    recipes[p].grid_index = filtered.len() as i32;
                     filtered.push(r);
                 }
-                recipes.len() - 1
+                p
             }
         };
         recipes[pos].available_index = i as i32;
@@ -315,5 +332,124 @@ mod tests {
             slot_tint(&e),
             [160.0 / 255.0, 160.0 / 255.0, 160.0 / 255.0, 1.0]
         );
+    }
+
+    /// C0528 (`NewCraftingUI.cs:604-605`): `UpdateContents` resolves each raw
+    /// recipe through the `_recipeListLookup[num]` index instead of a linear
+    /// `recipes.iter().position` scan per element (O(R·A) per frame).
+    #[test]
+    fn a5_c0528_update_contents_uses_lookup_table() {
+        let prod = include_str!("crafting_grid.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        let body_at = prod
+            .find("pub fn update_contents(")
+            .expect("update_contents present");
+        let body = &prod[body_at..];
+        let body: String = body
+            .lines()
+            .take_while(|line| *line != "}")
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !body.contains("recipes.iter().position(|e| e.index == r)"),
+            "no per-raw linear scan over recipes"
+        );
+        assert!(
+            body.contains("lookup.get(&r)"),
+            "uses the index → position lookup"
+        );
+        assert!(
+            body.contains("fits.get(&r)"),
+            "new_fits lookup is O(1) too"
+        );
+
+        // Behavioural parity: persistent entries stay (as unavailable when
+        // lapsed), new entries append in first-seen order, only fits-true
+        // new entries join `filtered`, duplicate raw entries restamp.
+        let mut recipes = Vec::new();
+        let mut filtered = Vec::new();
+        update_contents(
+            &mut recipes,
+            &mut filtered,
+            &[7, 3, 12, 5],
+            &[(7, true), (3, false), (12, true), (5, true)],
+        );
+        assert_eq!(
+            recipes.iter().map(|e| (e.index, e.available_index)).collect::<Vec<_>>(),
+            vec![(7, 0), (3, 1), (12, 2), (5, 3)]
+        );
+        assert_eq!(filtered, vec![7, 12, 5]);
+
+        // Second call: 12 and 5 lapse (stay, -1), 7/3 restamp, 99 is new.
+        // Duplicate verdict rows keep the first verdict (false → not shown).
+        update_contents(
+            &mut recipes,
+            &mut filtered,
+            &[3, 7, 99, 7],
+            &[(99, false), (99, true)],
+        );
+        assert_eq!(
+            recipes.iter().map(|e| (e.index, e.available_index, e.available())).collect::<Vec<_>>(),
+            vec![
+                (7, 3, true),
+                (3, 0, true),
+                (12, -1, false),
+                (5, -1, false),
+                (99, 2, true),
+            ]
+        );
+        assert_eq!(filtered, vec![7, 12, 5], "99's first verdict is false");
+
+        // A later call marks 99 newly fitted and appends it to the grid list.
+        update_contents(&mut recipes, &mut filtered, &[99], &[]);
+        assert_eq!(filtered, vec![7, 12, 5], "no new entry, no new filter add");
+        assert_eq!(recipes[4].available_index, 0);
+        assert_eq!(recipes[0].available_index, -1);
+    }
+
+    /// C0980 — `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:610-614`)
+    /// stamps `recipeEntry.gridIndex = _filteredRecipes.Count` when a newly
+    /// seen recipe passes FitsFilter and joins the shown list; entries that
+    /// do not fit keep the `RecipeEntry` ctor's -1 (`:30`).
+    #[test]
+    fn a5_c0980_update_contents_stamps_grid_index_on_filtered_insert() {
+        let mut recipes = Vec::new();
+        let mut filtered = Vec::new();
+        update_contents(
+            &mut recipes,
+            &mut filtered,
+            &[7, 3, 12, 5],
+            &[(7, true), (3, false), (12, true), (5, true)],
+        );
+        assert_eq!(
+            recipes
+                .iter()
+                .map(|e| (e.index, e.grid_index))
+                .collect::<Vec<_>>(),
+            vec![(7, 0), (3, -1), (12, 1), (5, 2)],
+            "filtered inserts stamp grid_index; non-fitting keep -1"
+        );
+        assert_eq!(filtered, vec![7, 12, 5]);
+
+        // Existing entries keep their original grid_index across updates; a
+        // newly fitting entry takes the current filtered length.
+        update_contents(&mut recipes, &mut filtered, &[99, 7], &[(99, true)]);
+        assert_eq!(
+            recipes.iter().find(|e| e.index == 99).unwrap().grid_index,
+            3,
+            "gridIndex = _filteredRecipes.Count before the append"
+        );
+        assert_eq!(
+            recipes.iter().find(|e| e.index == 7).unwrap().grid_index,
+            0
+        );
+        assert_eq!(
+            recipes.iter().find(|e| e.index == 3).unwrap().grid_index,
+            -1,
+            "an entry that never fitted stays -1"
+        );
+        assert_eq!(filtered, vec![7, 12, 5, 99]);
     }
 }

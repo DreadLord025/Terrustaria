@@ -313,11 +313,12 @@ impl WaterfallManager {
                     _ => {}
                 }
 
-                // `WaterfallManager.TrySparkling(num13, num14, num17, color5)`
-                // (`WaterfallManager.cs:679-682`) — the raw `Lighting.GetColor`
-                // before `StylizeColor`, 50+ steps into the fall.
+                // `WaterfallManager.cs:678-682`: `Lighting.GetColor` is
+                // evaluated ONCE and reused for both `TrySparkling` (k > 50)
+                // and `StylizeColor` (C1099/C1100 — the raw light is a pure
+                // function, so the second lookup was a duplicate).
+                let raw = light_tint(light, style, num13, num14, time);
                 if k > 50 {
-                    let raw = light_tint(light, style, num13, num14, time);
                     try_sparkling(
                         sparkle_rng,
                         num13,
@@ -345,7 +346,7 @@ impl WaterfallManager {
                 let mut color5 = stylize_color(
                     alpha,
                     num12,
-                    light_tint(light, style, num13, num14, time),
+                    raw,
                     self.disco_r,
                     self.disco_g,
                     self.disco_b,
@@ -1320,5 +1321,39 @@ mod tests {
             expected.next_range(0, 20000),
             "the cull must consume only the gate roll"
         );
+    }
+
+    /// C1099 / C1100: the per-cell raw light (`Lighting.GetColor`,
+    /// `WaterfallManager.cs:678`) is evaluated once per cell and reused for
+    /// both `TrySparkling` and `StylizeColor` — not twice for k > 50.
+    #[test]
+    fn a5_c1099_waterfall_light_lookup_is_hoisted_once() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let at = src
+            .find("pub(super) fn draw_waterfall")
+            .expect("draw_waterfall");
+        let end = src[at..]
+            .find("\nfn rain_frames")
+            .map(|i| at + i)
+            .expect("rain_frames follows draw_waterfall");
+        let body = &src[at..end];
+        let start = body
+            .find("let mut num34 = -1i32;")
+            .expect("the retile block head");
+        let finish = body
+            .find("let alpha = get_alpha(")
+            .expect("the alpha/stylize call");
+        let cell = &body[start..finish];
+        assert_eq!(
+            cell.matches("light_tint(light, style, num13, num14, time)")
+                .count(),
+            1,
+            "the per-cell light_tint must be computed once (C1099/C1100)"
+        );
+        let raw = cell
+            .find("let raw = light_tint(light, style, num13, num14, time);")
+            .expect("the hoisted raw light");
+        let sparkle = cell.find("if k > 50 {").expect("the k > 50 block");
+        assert!(raw < sparkle, "light_tint sits before the k > 50 block");
     }
 }

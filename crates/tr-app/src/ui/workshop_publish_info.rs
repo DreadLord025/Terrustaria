@@ -1229,22 +1229,43 @@ fn draw_form_button(
     );
 }
 
+/// `ChatManager.GetStringSize` (`ChatManager.cs:191-200`) over the wrapped
+/// rows at `scale`: each non-empty row `i` contributes
+/// `i * lh + MeasureString(row).Y * scale` (the per-line glyph
+/// `Padding.Height` floor, `DynamicSpriteFont.cs:311`), and the block height
+/// is the max over rows (`UIText.cs:179-183`). C1000.
+fn wrapped_text_height(
+    lookups: &assets::Lookups,
+    rows: &[&str],
+    scale: f32,
+    lh: f32,
+) -> f32 {
+    rows.iter().enumerate().fold(0.0f32, |acc, (i, line)| {
+        let row_h = if line.is_empty() {
+            0.0
+        } else {
+            crate::ui::text_wrap::measure_string(lookups.ui_font.as_ref(), line).1 * scale
+        };
+        acc.max(i as f32 * lh + row_h)
+    })
+}
+
 /// The VAlign-1 wrapped `UIText`'s inner top (`UIText.cs:179-190` +
 /// `UIElement.cs:321-326`): `InternalSetText` adds `WrappedTextBottomPadding`
-/// (ctor default 20, `UIText.cs:87`) * scale to the laid-out block and sets
-/// `MinHeight = _textSize.Y + PaddingTop + PaddingBottom` (`:190`); a
-/// `Height (0, 1)` box clamps up to that minimum (`UIElement.cs:321-322`)
-/// and the VAlign-1 alignment (`:326`) puts its bottom at the parent's
-/// bottom, so a taller-than-parent block grows UP. Returns the box top plus
-/// PaddingTop (the `DrawSelf` pen origin before the small-font lift).
+/// (ctor default 20, `UIText.cs:87`) * scale to the measured `_textSize.Y`
+/// ([`wrapped_text_height`]) and sets `MinHeight = _textSize.Y + PaddingTop +
+/// PaddingBottom` (`:190`); a `Height (0, 1)` box clamps up to that minimum
+/// (`UIElement.cs:321-322`) and the VAlign-1 alignment (`:326`) puts its
+/// bottom at the parent's bottom, so a taller-than-parent block grows UP.
+/// Returns the box top plus PaddingTop (the `DrawSelf` pen origin before the
+/// small-font lift).
 fn wrapped_bottom_y0(
     rect: [f32; 4],
     padding: [f32; 4],
     scale: f32,
-    lines: usize,
-    lh: f32,
+    text_h: f32,
 ) -> f32 {
-    let box_h = (lines as f32 * lh + 20.0 * scale + padding[1] + padding[3]).max(rect[3]);
+    let box_h = (text_h + 20.0 * scale + padding[1] + padding[3]).max(rect[3]);
     rect[1] + rect[3] - box_h + padding[1]
 }
 
@@ -1296,7 +1317,8 @@ fn draw_wrapped(
     let x = inner[0] + (inner[2] - max_w) * 0.5;
     let lh = text::line_height(lookups) * scale;
     let y0 = if bottom_anchor {
-        wrapped_bottom_y0(rect, padding, scale, rows.len(), lh)
+        let text_h = wrapped_text_height(lookups, &rows, scale, lh);
+        wrapped_bottom_y0(rect, padding, scale, text_h)
     } else {
         inner[1]
     };
@@ -2204,13 +2226,64 @@ mod tests {
         let plate = [512.0, 726.0, 576.0, 64.0];
         let padding = [4.0, 4.0, 4.0, 0.0];
         let lh = 29.0 * 0.85;
-        let y0 = wrapped_bottom_y0(plate, padding, 0.85, 2, lh);
+        // Two standard 29 px rows measure 2 * lh (no Padding.Height floor above
+        // LineSpacing on the stock Mouse_Text font).
+        let y0 = wrapped_bottom_y0(plate, padding, 0.85, 2.0 * lh);
         assert!((y0 - 723.7).abs() < 1e-3, "y0 = {y0}");
         let pen = y0 - 2.0 * 0.85;
         assert!((pen - 722.0).abs() < 1e-3, "first-line pen = {pen}");
         // One line (24.65 + 21 = 45.65 < 64) keeps the parent height: the
         // box stays 64 tall, y0 = 726 + 4.
-        assert_eq!(wrapped_bottom_y0(plate, padding, 0.85, 1, lh), 730.0);
+        assert_eq!(wrapped_bottom_y0(plate, padding, 0.85, lh), 730.0);
+    }
+
+    /// C1000 — `ChatManager.GetStringSize` (`ChatManager.cs:191-200`) uses
+    /// each row's `MeasureString(row).Y` (including the glyph `Padding.Height`
+    /// floor, `DynamicSpriteFont.cs:311`) as `max(i*LineSpacing*scale +
+    /// MeasureString(row).Y*scale)`, not `lines * LineSpacing`. When the last
+    /// (or any) row measures taller than LineSpacing, the VAlign-1 block grows
+    /// up further than the old `lines * lh` formula.
+    #[test]
+    fn a5_c1000_wrapped_bottom_uses_measured_row_heights() {
+        use crate::assets::{FontGlyph, UiFont};
+        let mut font = UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        // 'a' has Padding.Height 60 > LineSpacing 16; 'b' is a normal 12 px
+        // glyph (still floored to LineSpacing 16).
+        for (c, pad_h) in [('a', 60.0f32), ('b', 0.0f32)] {
+            font.glyphs.insert(
+                c,
+                FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad: [0.0, 0.0, 0.0, pad_h],
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(font);
+        let scale = 0.85;
+        let lh = text::line_height(&lookups) * scale;
+        // Row 0 "a": 0*16 + 60 = 60 (scaled 51). Row 1 "b": 16 + 16 = 32
+        // (scaled 27.2). GetStringSize max = 60 * 0.85 = 51, NOT 2*lh = 27.2
+        // and NOT lh + MeasureString(last).Y = 27.2.
+        let rows = ["a", "b"];
+        let text_h = wrapped_text_height(&lookups, &rows, scale, lh);
+        assert!((text_h - 60.0 * scale).abs() < 1e-3, "text_h = {text_h}");
+        let plate = [512.0, 726.0, 576.0, 64.0];
+        let padding = [4.0, 4.0, 4.0, 0.0];
+        let y0 = wrapped_bottom_y0(plate, padding, scale, text_h);
+        let expected = 726.0 + 64.0 - (text_h + 20.0 * scale + 4.0) + 4.0;
+        assert!((y0 - expected).abs() < 1e-3, "y0 = {y0}, expected = {expected}");
+        let old_y0 = wrapped_bottom_y0(plate, padding, scale, rows.len() as f32 * lh);
+        assert!(old_y0 - y0 > 6.0, "old formula is short by {} px", old_y0 - y0);
     }
 
     /// c2612 — `UIElement.GetElementAt` (`UIElement.cs:330-358`) only descends

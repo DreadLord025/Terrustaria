@@ -2780,10 +2780,13 @@ impl Wiring {
     /// launch (`Wiring.cs:1492` — W4-f11 census, the port used to drop it).
     fn launch_rocket(&mut self, world: &mut World, i: i32, j: i32) {
         let frame_y = world.tile_frame_y(i, j);
-        // `:62163-62168`: the variant band and the anchor adjustment.
-        let mut num2 = frame_y as i32 / 40;
+        // `:62159-62165`: the variant band and the anchor adjustment. The C#
+        // starts `num2 = 0` and subtracts 40 while `num >= 40`, so a negative
+        // `frameY` (crafted/corrupt .wld) yields variant 0 (type 167), not a
+        // negative quotient (C1105).
+        let mut num = frame_y as i32;
+        let mut num2 = 0i32;
         let mut y = j;
-        let mut num = frame_y as i32 % 40;
         while num >= 40 {
             num -= 40;
             num2 += 1;
@@ -8992,6 +8995,24 @@ mod device_tests {
             !shifted.tile(10, 19).unwrap().active() && !shifted.tile(10, 20).unwrap().active(),
             "both adjusted anchor tiles deactivate"
         );
+    }
+
+    #[test]
+    fn a5_c1105_launch_rocket_negative_frame_y_yields_variant_zero() {
+        // C1105 / `WorldGen.LaunchRocket` (`WorldGen.cs:62759-62774`):
+        // `num2 = 0; while (num >= 40) { num -= 40; num2++; }` — a negative
+        // frameY never enters the loop, so num2 stays 0 and the rocket is 167.
+        for frame_y in [-1i16, -40, -41, i16::MIN] {
+            let (mut wiring, mut w) = rig(216, 0, frame_y);
+            let shots = trip(&mut wiring, &mut w);
+            assert_eq!(shots.len(), 1, "frameY {frame_y} fires once");
+            assert_eq!(
+                shots[0].kind, 167,
+                "frameY {frame_y}: negative frameY must not wrap the variant"
+            );
+            assert_eq!(shots[0].y, (20 * 16 + 6) as f32, "frameY {frame_y}: no anchor shift");
+            assert_eq!(shots[0].damage, 150);
+        }
     }
 
     #[test]

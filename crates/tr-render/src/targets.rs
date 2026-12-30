@@ -245,10 +245,6 @@ impl WorldSceneLayerTarget {
         offscreen_range: i32,
         render: impl FnOnce(&wgpu::TextureView, LayerCamera),
     ) {
-        // WorldSceneLayerTarget.cs:49-52 — the size override comes FIRST,
-        // the position rounds against the overridden size.
-        let (camera, position) =
-            layer_camera_override(camera_center, self.size(), offscreen_range);
         // WorldSceneLayerTarget.cs:55-56 — SetRenderTarget + Clear(Transparent).
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("layer-clear"),
@@ -272,6 +268,23 @@ impl WorldSceneLayerTarget {
             });
         }
         queue.submit(Some(encoder.finish()));
+        self.update_content_cleared(camera_center, offscreen_range, render);
+    }
+
+    /// C0675 (AUDIT-5) — `UpdateContent` (`WorldSceneLayerTarget.cs:49-58`)
+    /// when the transparent clear was already recorded in the frame's shared
+    /// clear encoder (`clear_targets_batched`): same camera override, position
+    /// record and render callback, with NO per-layer encoder/submit.
+    fn update_content_cleared(
+        &mut self,
+        camera_center: [f32; 2],
+        offscreen_range: i32,
+        render: impl FnOnce(&wgpu::TextureView, LayerCamera),
+    ) {
+        // WorldSceneLayerTarget.cs:49-52 — the size override comes FIRST,
+        // the position rounds against the overridden size.
+        let (camera, position) =
+            layer_camera_override(camera_center, self.size(), offscreen_range);
         // WorldSceneLayerTarget.cs:57-58
         self.position = position;
         render(&self.view, camera);
@@ -529,6 +542,196 @@ pub fn render_to_targets_tile2_first(
     );
 }
 
+/// All seven world layers in `SceneLayer` declaration order (index = `as usize`).
+const ALL_LAYERS: [SceneLayer; 7] = [
+    SceneLayer::Water,
+    SceneLayer::BackWater,
+    SceneLayer::Tile,
+    SceneLayer::Tile2,
+    SceneLayer::Wall,
+    SceneLayer::Background,
+    SceneLayer::BackgroundSwap,
+];
+
+/// One execution step of `render_to_targets_ordered`. The plan is computed
+/// once with simulated layer positions (C# `IsPartiallyOffscreen` reads the
+/// live `_position` that each `UpdateContent` writes) and then replayed, so
+/// every layer's transparent clear can be submitted in one batch up front
+/// (C0675) without changing the callback order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetStep {
+    Render(SceneLayer),
+    ApplyBackgroundSwap,
+    MarkBackgroundSwapPending,
+}
+
+/// The physical target slot backing `layer` at a point where the background
+/// pair has been swapped `swapped` times relative to the frame start.
+fn physical_layer(layer: SceneLayer, swapped: bool) -> usize {
+    match layer {
+        SceneLayer::Background if swapped => SceneLayer::BackgroundSwap as usize,
+        SceneLayer::BackgroundSwap if swapped => SceneLayer::Background as usize,
+        other => other as usize,
+    }
+}
+
+/// C0675 (AUDIT-5) — pure simulation of `RenderToTargets`
+/// (`Main.cs:58886-58936`): returns the exact `update`/swap/mark steps the
+/// executor runs, updating simulated positions the way `UpdateContent` does
+/// (`WorldSceneLayerTarget.cs:57`) so every `IsPartiallyOffscreen` test sees
+/// the same target it would see live. The real family is not touched.
+#[allow(clippy::too_many_arguments)]
+fn plan_target_steps(
+    family: &RenderTargetFamily,
+    render: bool,
+    render_now: bool,
+    render_count: i32,
+    camera_center: [f32; 2],
+    camera_scaled_size: [f32; 2],
+    tile2_first: bool,
+) -> Vec<TargetStep> {
+    // Main.cs:58888-58891
+    if !render {
+        return Vec::new();
+    }
+    let osr = family.layout.offscreen_range;
+    let mut pos: [[f32; 2]; 7] =
+        std::array::from_fn(|i| family.layer(ALL_LAYERS[i]).position());
+    let size: [[f32; 2]; 7] = std::array::from_fn(|i| {
+        let (w, h) = family.layer(ALL_LAYERS[i]).size();
+        [w as f32, h as f32]
+    });
+    let mut pending = family.background_swap_pending();
+    let mut steps: Vec<TargetStep> = Vec::new();
+    let render_pos = |layer: SceneLayer| -> [f32; 2] {
+        layer_camera_override(camera_center, family.layer(layer).size(), osr).1
+    };
+    let offscreen = |pos: &[[f32; 2]; 7], layer: SceneLayer| -> bool {
+        let i = layer as usize;
+        is_partially_offscreen(pos[i], size[i], camera_center, camera_scaled_size)
+    };
+    let update = |pos: &mut [[f32; 2]; 7],
+                  steps: &mut Vec<TargetStep>,
+                  layer: SceneLayer| {
+        pos[layer as usize] = render_pos(layer);
+        steps.push(TargetStep::Render(layer));
+    };
+    let apply_swap = |pos: &mut [[f32; 2]; 7],
+                      pending: &mut bool,
+                      steps: &mut Vec<TargetStep>| {
+        if *pending {
+            pos.swap(
+                SceneLayer::Background as usize,
+                SceneLayer::BackgroundSwap as usize,
+            );
+            *pending = false;
+        }
+        steps.push(TargetStep::ApplyBackgroundSwap);
+    };
+    let mark_pending = |pending: &mut bool, steps: &mut Vec<TargetStep>| {
+        *pending = true;
+        steps.push(TargetStep::MarkBackgroundSwapPending);
+    };
+    // Main.cs:58892-58907 — the else-if chain, verbatim (the `renderNow`
+    // re-tests are unreachable when the first arm ran; kept like the C#).
+    if render_now || render_count == 1 {
+        update(&mut pos, &mut steps, SceneLayer::Water);
+    } else if render_now || render_count == 2 {
+        update(&mut pos, &mut steps, SceneLayer::BackWater);
+        update(&mut pos, &mut steps, SceneLayer::BackgroundSwap);
+        // Main.cs:58900 — backgroundTargetSwapPending = true.
+        mark_pending(&mut pending, &mut steps);
+    } else if render_now || render_count == 3 {
+        // Main.cs:59685 — RenderWallsAndBlacks applies the pending swap first.
+        apply_swap(&mut pos, &mut pending, &mut steps);
+        update(&mut pos, &mut steps, SceneLayer::Wall);
+        if tile2_first {
+            update(&mut pos, &mut steps, SceneLayer::Tile2);
+            update(&mut pos, &mut steps, SceneLayer::Tile);
+        } else {
+            update(&mut pos, &mut steps, SceneLayer::Tile);
+            update(&mut pos, &mut steps, SceneLayer::Tile2);
+        }
+    }
+    // Main.cs:58908-58935 — the partial-offscreen re-render order.
+    if tile2_first {
+        if offscreen(&pos, SceneLayer::Tile2) {
+            update(&mut pos, &mut steps, SceneLayer::Tile2);
+        }
+        if offscreen(&pos, SceneLayer::Tile) {
+            update(&mut pos, &mut steps, SceneLayer::Tile);
+        }
+    } else {
+        if offscreen(&pos, SceneLayer::Tile) {
+            update(&mut pos, &mut steps, SceneLayer::Tile);
+        }
+        if offscreen(&pos, SceneLayer::Tile2) {
+            update(&mut pos, &mut steps, SceneLayer::Tile2);
+        }
+    }
+    if offscreen(&pos, SceneLayer::BackWater) {
+        update(&mut pos, &mut steps, SceneLayer::BackWater);
+    }
+    if offscreen(&pos, SceneLayer::Background) {
+        // Main.cs:58922-58926 — ApplyPendingBackgroundTargetSwap, then RE-CHECK.
+        apply_swap(&mut pos, &mut pending, &mut steps);
+        if offscreen(&pos, SceneLayer::Background) {
+            update(&mut pos, &mut steps, SceneLayer::Background);
+        }
+    }
+    if offscreen(&pos, SceneLayer::Wall) {
+        // Main.cs:59685 again — the callback's own apply-before-render.
+        apply_swap(&mut pos, &mut pending, &mut steps);
+        update(&mut pos, &mut steps, SceneLayer::Wall);
+    }
+    if offscreen(&pos, SceneLayer::Water) {
+        update(&mut pos, &mut steps, SceneLayer::Water);
+    }
+    steps
+}
+
+/// C0675 (AUDIT-5) — submit the transparent clears of several layer targets
+/// in ONE `CommandEncoder` + ONE `queue.submit` (the C# `GraphicsDevice.Clear`
+/// calls sit inside the frame's single batch, `WorldSceneLayerTarget.cs:55-56`).
+/// `keys` are PHYSICAL target slots at frame start (see [`physical_layer`]).
+fn clear_targets_batched(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    family: &RenderTargetFamily,
+    keys: &[usize],
+) {
+    if keys.is_empty() {
+        return;
+    }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("layer-clears"),
+    });
+    for &key in keys {
+        let view = match key {
+            k if k == SceneLayer::Background as usize => family.background.view(),
+            k if k == SceneLayer::BackgroundSwap as usize => family.background_swap.view(),
+            k => family.layer(ALL_LAYERS[k]).view(),
+        };
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("layer-clear-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+    queue.submit(Some(encoder.finish()));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_to_targets_ordered(
     family: &mut RenderTargetFamily,
@@ -542,77 +745,74 @@ fn render_to_targets_ordered(
     tile2_first: bool,
     mut render_layer: impl FnMut(SceneLayer, &wgpu::TextureView, LayerCamera),
 ) {
-    // Main.cs:58888-58891
-    if !render {
+    let steps = plan_target_steps(
+        family,
+        render,
+        render_now,
+        render_count,
+        camera_center,
+        camera_scaled_size,
+        tile2_first,
+    );
+    if steps.is_empty() {
         return;
     }
+    // C0675 (AUDIT-5): count renders per PHYSICAL target slot (background /
+    // backgroundSwap can exchange targets via ApplyBackgroundSwap). A target
+    // rendered exactly once gets its transparent clear batched into one
+    // encoder+submit up front; a repeated target keeps the per-update clear.
+    let mut counts = [0u8; 7];
+    let mut step_keys: Vec<Option<usize>> = Vec::with_capacity(steps.len());
+    let mut swapped = false;
+    let mut pending = family.background_swap_pending();
+    for step in &steps {
+        match *step {
+            TargetStep::Render(layer) => {
+                let key = physical_layer(layer, swapped);
+                counts[key] = counts[key].saturating_add(1);
+                step_keys.push(Some(key));
+            }
+            TargetStep::ApplyBackgroundSwap => {
+                if pending {
+                    swapped = !swapped;
+                    pending = false;
+                }
+                step_keys.push(None);
+            }
+            TargetStep::MarkBackgroundSwapPending => {
+                pending = true;
+                step_keys.push(None);
+            }
+        }
+    }
+    let mut batch_keys: Vec<usize> = Vec::new();
+    for key in step_keys.iter().flatten() {
+        if counts[*key] == 1 && !batch_keys.contains(key) {
+            batch_keys.push(*key);
+        }
+    }
+    clear_targets_batched(device, queue, family, &batch_keys);
     let osr = family.layout.offscreen_range;
-    let offscreen = |f: &RenderTargetFamily, layer: SceneLayer| {
-        f.layer(layer)
-            .is_partially_offscreen(camera_center, camera_scaled_size)
-    };
-    // One `layerTarget.UpdateContent(callback)` — clear + position record +
-    // the render callback against the layer view.
-    let mut update = |f: &mut RenderTargetFamily, layer: SceneLayer| {
-        f.layer_mut(layer)
-            .update_content(device, queue, camera_center, osr, |view, cam| {
-                render_layer(layer, view, cam);
-            });
-    };
-    // Main.cs:58892-58907 — the else-if chain, verbatim (the `renderNow`
-    // re-tests are unreachable when the first arm ran; kept like the C#).
-    if render_now || render_count == 1 {
-        update(family, SceneLayer::Water);
-    } else if render_now || render_count == 2 {
-        update(family, SceneLayer::BackWater);
-        update(family, SceneLayer::BackgroundSwap);
-        // Main.cs:58900 — backgroundTargetSwapPending = true.
-        family.mark_background_swap_pending();
-    } else if render_now || render_count == 3 {
-        // Main.cs:59685 — RenderWallsAndBlacks applies the pending swap first.
-        family.apply_pending_background_target_swap();
-        update(family, SceneLayer::Wall);
-        if tile2_first {
-            update(family, SceneLayer::Tile2);
-            update(family, SceneLayer::Tile);
-        } else {
-            update(family, SceneLayer::Tile);
-            update(family, SceneLayer::Tile2);
+    for (step, key) in steps.iter().copied().zip(step_keys) {
+        match step {
+            TargetStep::Render(layer) => {
+                let batched = key.is_some_and(|k| counts[k] == 1);
+                let target = family.layer_mut(layer);
+                if batched {
+                    // Cleared in `clear_targets_batched`: record position and
+                    // run the callback without another encoder/submit.
+                    target.update_content_cleared(camera_center, osr, |view, cam| {
+                        render_layer(layer, view, cam);
+                    });
+                } else {
+                    target.update_content(device, queue, camera_center, osr, |view, cam| {
+                        render_layer(layer, view, cam);
+                    });
+                }
+            }
+            TargetStep::ApplyBackgroundSwap => family.apply_pending_background_target_swap(),
+            TargetStep::MarkBackgroundSwapPending => family.mark_background_swap_pending(),
         }
-    }
-    // Main.cs:58908-58935 — the partial-offscreen re-render order.
-    if tile2_first {
-        if offscreen(family, SceneLayer::Tile2) {
-            update(family, SceneLayer::Tile2);
-        }
-        if offscreen(family, SceneLayer::Tile) {
-            update(family, SceneLayer::Tile);
-        }
-    } else {
-        if offscreen(family, SceneLayer::Tile) {
-            update(family, SceneLayer::Tile);
-        }
-        if offscreen(family, SceneLayer::Tile2) {
-            update(family, SceneLayer::Tile2);
-        }
-    }
-    if offscreen(family, SceneLayer::BackWater) {
-        update(family, SceneLayer::BackWater);
-    }
-    if offscreen(family, SceneLayer::Background) {
-        // Main.cs:58922-58926 — ApplyPendingBackgroundTargetSwap, then RE-CHECK.
-        family.apply_pending_background_target_swap();
-        if offscreen(family, SceneLayer::Background) {
-            update(family, SceneLayer::Background);
-        }
-    }
-    if offscreen(family, SceneLayer::Wall) {
-        // Main.cs:59685 again — the callback's own apply-before-render.
-        family.apply_pending_background_target_swap();
-        update(family, SceneLayer::Wall);
-    }
-    if offscreen(family, SceneLayer::Water) {
-        update(family, SceneLayer::Water);
     }
 }
 
@@ -1700,5 +1900,99 @@ mod tests {
         assert_eq!(f.water.position(), [0.0, 0.0]);
         assert_eq!(f.layout.layer_size, (2048, 648));
         assert_eq!(f.layout.offscreen_range, 174);
+    }
+
+    /// C0675 (AUDIT-5): on the TR_LAYER_TARGETS executor each layer's clear
+    /// shares ONE CommandEncoder/queue.submit per frame (`clear_targets_batched`)
+    /// instead of a separate `layer-clear` submit per `UpdateContent`; the
+    /// per-layer render callback runs against the pre-cleared target via
+    /// `update_content_cleared` (LoadOp::Load inside the renderer).
+    #[test]
+    fn a5_c0675_layer_clears_are_batched_into_one_submit() {
+        let src = include_str!("targets.rs").replace("\r\n", "\n");
+        let start = src
+            .find("fn clear_targets_batched(")
+            .expect("clear_targets_batched exists");
+        let rest = &src[start..];
+        let end = rest.find("\n}\n").expect("clear_targets_batched end");
+        let body = &rest[..end];
+        assert_eq!(
+            body.matches("create_command_encoder(").count(),
+            1,
+            "all batched clears share one encoder"
+        );
+        assert_eq!(
+            body.matches("queue.submit(").count(),
+            1,
+            "all batched clears share one submit"
+        );
+        let ordered_at = src
+            .find("fn render_to_targets_ordered(")
+            .expect("render_to_targets_ordered exists");
+        let ordered_rest = &src[ordered_at..];
+        let ordered_end = ordered_rest.find("\n}\n").expect("ordered end");
+        let ordered = &ordered_rest[..ordered_end];
+        assert!(ordered.contains("clear_targets_batched("));
+        assert!(ordered.contains("update_content_cleared("));
+        // GPU proof: a red-painted water target comes back transparent after
+        // the executor's callback (which itself draws nothing) because the
+        // batched clear ran.
+        let Some((device, queue)) = crate::test_gpu::headless() else {
+            return;
+        };
+        let mut f = RenderTargetFamily::init(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            (1280, 720),
+            true,
+            false,
+            RENDER_TARGET_MAX_HIDEF,
+        );
+        {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("fill-red"),
+                });
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("fill-red-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: f.water.view(),
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            queue.submit(Some(encoder.finish()));
+        }
+        let painted = crate::test_gpu::read_texture(&device, &queue, f.water.texture(), (1, 1), 4);
+        assert_ne!(painted[0], 0, "water target seeded red");
+        let mut seen = Vec::new();
+        render_to_targets(
+            &mut f,
+            &device,
+            &queue,
+            true,
+            false,
+            1,
+            [100000.0, 100000.0],
+            [1280.0, 720.0],
+            |layer, _view, _cam| seen.push(layer),
+        );
+        assert!(seen.contains(&SceneLayer::Water));
+        let px = crate::test_gpu::read_texture(&device, &queue, f.water.texture(), (1, 1), 4);
+        assert_eq!(
+            px,
+            vec![0, 0, 0, 0],
+            "the batched clear ran before the layer callback"
+        );
     }
 }

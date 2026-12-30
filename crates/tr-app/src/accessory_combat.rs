@@ -203,6 +203,26 @@ pub(crate) fn set_sky_stone_flag(equipped: &[u16], day_time: bool, eclipse: bool
         || (equipped.contains(&900) && (!day_time || eclipse))
 }
 
+impl Player {
+    /// A5-C0159 — the C# `UpdateEquips` runs
+    /// `ApplyEquipFunctional(m, GetEffectiveArmor(m))` over the gated slots
+    /// 3..9 (`Player.cs:13025-13035`), so `skyStoneEffects` arms from a
+    /// favorited (shared) loadout stone sitting in an air live slot — the
+    /// same `GetEffectiveArmor` source `apply_equip_functional` and
+    /// `apply_defense_accessories` already read. CROSS_FILE:
+    /// `player.rs::update_equips` still fills `sky_stones` from raw
+    /// `self.equipped[slot]`; it must call this method instead.
+    pub(crate) fn sky_stone_flag(&self, day_time: bool, eclipse: bool) -> bool {
+        let mut kinds = [0u16; 7];
+        for slot in 3..10 {
+            if self.is_item_slot_unlocked_and_usable(slot) {
+                kinds[slot - 3] = self.get_effective_armor(slot).0.kind;
+            }
+        }
+        set_sky_stone_flag(&kinds, day_time, eclipse)
+    }
+}
+
 /// The `UpdateEquips` sky-stone bundle (`Player.cs:13075-13089`):
 /// `lifeRegen += 2` (the port's `accessory_life_regen` fold runs it in
 /// `player.rs` — this fn applies only the stat halves), `statDefense
@@ -462,6 +482,50 @@ mod tests {
         assert!(set_sky_stone_flag(&moon, false, false));
         assert!(set_sky_stone_flag(&moon, true, true));
         assert!(!set_sky_stone_flag(&[0u16], false, false));
+    }
+
+    /// A5-C0159 — `Player.cs:13025-13035` (`ApplyEquipFunctional(m,
+    /// GetEffectiveArmor(m))`): a favorited shared loadout Celestial
+    /// Stone/Shell/Sun/Moon Stone in an air live slot arms `skyStoneEffects`
+    /// in the gated functional slots 3..9; an unshared stored item does not,
+    /// and a non-stone shared item does not.
+    #[test]
+    fn a5_c0159_sky_stone_flag_reads_effective_shared_armor() {
+        let slot = |kind: u16| crate::item::ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: 1,
+            prefix: 0,
+        };
+        let mut p = fresh();
+        assert!(!p.sky_stone_flag(true, false), "no stone equipped");
+        // Shared Celestial Stone in slot 5, live `equipped[5]` stays air.
+        p.loadouts[1].armor[5] = slot(1865);
+        p.loadouts[1].set_shared(5, true);
+        assert_eq!(p.equipped[5], 0, "live slot is air");
+        assert_eq!(p.get_effective_armor(5).0.kind, 1865);
+        assert!(p.sky_stone_flag(true, false));
+        assert!(p.sky_stone_flag(false, false));
+        // Unshared: the raw live slot wins and is empty.
+        p.loadouts[1].set_shared(5, false);
+        assert!(!p.sky_stone_flag(true, false));
+        // Shared Sun Stone: day only; shared Moon Stone: night/eclipse only.
+        p.loadouts[1].armor[6] = slot(899);
+        p.loadouts[1].set_shared(6, true);
+        assert!(p.sky_stone_flag(true, false));
+        assert!(!p.sky_stone_flag(false, true));
+        p.loadouts[1].armor[6] = slot(900);
+        assert!(!p.sky_stone_flag(true, false));
+        assert!(p.sky_stone_flag(false, false));
+        assert!(p.sky_stone_flag(true, true));
+        // Gated slot 9 (master mode only) stays ignored while locked.
+        p.loadouts[1].armor[6] = crate::item::EMPTY_SLOT;
+        p.loadouts[1].set_shared(6, false);
+        p.loadouts[1].armor[9] = slot(1865);
+        p.loadouts[1].set_shared(9, true);
+        assert!(!p.sky_stone_flag(true, false));
+        p.buffs.master_mode = true;
+        assert!(p.sky_stone_flag(true, false));
     }
 
     #[test]

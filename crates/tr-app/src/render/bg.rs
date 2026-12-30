@@ -1275,6 +1275,7 @@ pub(crate) fn draw_background(
             global_brightness,
             frame,
             off_screen_range,
+            draw_to_screen,
         );
         return;
     }
@@ -1676,15 +1677,28 @@ fn draw_background_dirt_background(
                             let c = light.get(wx, wy);
                             // `Main.cs:54921-55108` (A07-0051): corner path under
                             // `!drawToScreen`, the 9-/4-slice arms otherwise.
-                            let tile_active =
-                                world.tile(wx, wy).is_some_and(|t| t.active());
+                            // C0921: the tile lookup and WallLightAt live only
+                            // in the `drawToScreen` else-branch (and
+                            // WallLightAt is short-circuited on !active), as
+                            // in the C#; the default corner path reads neither.
+                            let (tile_active, wall_light) = if draw_to_screen {
+                                let active = world.tile(wx, wy).is_some_and(|t| t.active());
+                                let wall = if active {
+                                    false
+                                } else {
+                                    wall_light_at(world, wx, wy, show_invisible_walls)
+                                };
+                                (active, wall)
+                            } else {
+                                (false, false)
+                            };
                             let light_mode = dirt_cell_light(
                                 draw_to_screen,
                                 shimmer_alpha,
                                 c,
                                 bg_brightness,
                                 tile_active,
-                                wall_light_at(world, wx, wy, show_invisible_walls),
+                                wall_light,
                                 old.transition,
                                 q1,
                                 q2,
@@ -3361,6 +3375,81 @@ pub(crate) fn draw_bg_layer_shifted(
     }
 }
 
+/// Stack-backed list of the tiled background quads (C0434): `draw_tiled`
+/// emits `bgLoops` copies for every surface layer every frame, so the common
+/// case (2..45 copies, e.g. the 48 px sky sheet at 1920 logical px = 42) must
+/// not touch the heap. Up to 64 quads live inline; a sheet narrow enough to
+/// need more spills to a `Vec`. Keeps the `len`/`index`/iteration surface of
+/// the `Vec` it replaced (the `sky.rs`/bg.rs layout tests index it).
+pub(crate) struct TiledQuads {
+    inline: [([f32; 2], [f32; 2]); 64],
+    len: usize,
+    spill: Vec<([f32; 2], [f32; 2])>,
+}
+
+impl TiledQuads {
+    fn new() -> Self {
+        Self {
+            inline: [([0.0; 2], [0.0; 2]); 64],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, quad: ([f32; 2], [f32; 2])) {
+        if self.len < self.inline.len() {
+            self.inline[self.len] = quad;
+            self.len += 1;
+        } else {
+            self.spill.push(quad);
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len + self.spill.len()
+    }
+
+    fn get(&self, i: usize) -> Option<&([f32; 2], [f32; 2])> {
+        if i < self.len {
+            self.inline.get(i)
+        } else {
+            self.spill.get(i - self.len)
+        }
+    }
+}
+
+impl std::ops::Index<usize> for TiledQuads {
+    type Output = ([f32; 2], [f32; 2]);
+    fn index(&self, i: usize) -> &Self::Output {
+        self.get(i).expect("tiled quad index out of range")
+    }
+}
+
+pub(crate) struct TiledQuadsIter<'a> {
+    quads: &'a TiledQuads,
+    next: usize,
+}
+
+impl Iterator for TiledQuadsIter<'_> {
+    type Item = ([f32; 2], [f32; 2]);
+    fn next(&mut self) -> Option<Self::Item> {
+        let quad = *self.quads.get(self.next)?;
+        self.next += 1;
+        Some(quad)
+    }
+}
+
+impl<'a> IntoIterator for &'a TiledQuads {
+    type Item = ([f32; 2], [f32; 2]);
+    type IntoIter = TiledQuadsIter<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        TiledQuadsIter {
+            quads: self,
+            next: 0,
+        }
+    }
+}
+
 /// Device-space quad layout of [`draw_tiled`]: each tiled copy's
 /// `(top-left, size)` in draw order, both already multiplied by `zoom`
 /// (`BackgroundViewMatrix`, `Main.cs:63738-63739`). Pure and split out so the
@@ -3386,15 +3475,16 @@ pub(crate) fn tiled_device_quads(
     extra: u8,
     float_stride: bool,
     phase_width: Option<f32>,
-) -> Vec<([f32; 2], [f32; 2])> {
+) -> TiledQuads {
+    let mut out = TiledQuads::new();
     let sw = tex_w * scale;
     let sh = tex_h * scale;
     if sw <= 0.0 {
-        return Vec::new();
+        return out;
     }
     let stride = tiled_stride(tex_w, scale, float_stride, phase_width);
     if stride <= 0.0 {
-        return Vec::new();
+        return out;
     }
     let logical_left = camera.x - screen.x * 0.5 / zoom;
     // C# `screenWidth` (`PlayerInput.cs:2579-2586`: `(int)(orig * (1f / zoom))`).
@@ -3407,15 +3497,14 @@ pub(crate) fn tiled_device_quads(
     let start = tiled_start_x_f64(logical_left, parallax, stride, half, x_shift);
     let stride_i = stride as i32;
     if stride_i <= 0 {
-        return Vec::new();
+        return out;
     }
     let loops = logical_w / stride_i + 2 + i32::from(extra);
-    (0..loops)
-        .map(|i| {
-            let x = start + stride * i as f32;
-            ([x * zoom, top * zoom], [sw * zoom, sh * zoom])
-        })
-        .collect()
+    for i in 0..loops {
+        let x = start + stride * i as f32;
+        out.push(([x * zoom, top * zoom], [sw * zoom, sh * zoom]));
+    }
+    out
 }
 
 /// The tiling loop of `DrawSurfaceBG_DrawBackMountainsLayer` /
@@ -3489,7 +3578,7 @@ fn draw_tiled(
     // The device-space layout (`* zoom` on both the top-left and the size) is
     // the pure [`tiled_device_quads`] helper (also asserted behaviourally in
     // `sky.rs` at 2560x1440 / bg_zoom 171/128).
-    for (pos, size) in tiled_device_quads(
+    for (pos, size) in &tiled_device_quads(
         camera,
         zoom,
         screen,
@@ -3773,23 +3862,38 @@ fn push_flat_sheet(
 /// strip sampling the LAST source column (`sheet_w - 1 .. sheet_w`) stretched
 /// over the remainder, exactly what PointClamp repeats. `frac0`/`frac1` are
 /// the piece's bounds within the original 16-px quad (corner-colour lerp).
-fn old_corner_x_pieces(sx: f32, sheet_w: f32) -> Vec<(f32, f32, f32, f32, f32, f32)> {
-    let mut out = Vec::with_capacity(2);
+/// C0435: the legacy dirt loop calls this per lit cell per frame, so the
+/// pieces live in a fixed 2-slot array `(pieces, count)` — no heap Vec.
+fn old_corner_x_pieces(
+    sx: f32,
+    sheet_w: f32,
+) -> ([(f32, f32, f32, f32, f32, f32); 2], usize) {
+    let mut out = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 2];
     if sheet_w <= 0.0 {
-        return out;
+        return (out, 0);
     }
     let frac = |v: f32| (v - sx) / 16.0;
     let x0 = sx.max(0.0);
     let x1 = (sx + 16.0).min(sheet_w);
+    let mut n = 0usize;
     if x1 > x0 {
         let (f0, f1) = (frac(x0), frac(x1));
-        out.push((16.0 * f0, 16.0 * (f1 - f0), x0, x1, f0, f1));
+        out[n] = (16.0 * f0, 16.0 * (f1 - f0), x0, x1, f0, f1);
+        n += 1;
     }
     if sx + 16.0 > sheet_w {
         let f0 = frac(sheet_w.max(sx));
-        out.push((16.0 * f0, 16.0 * (1.0 - f0), sheet_w - 1.0, sheet_w, f0, 1.0));
+        out[n] = (
+            16.0 * f0,
+            16.0 * (1.0 - f0),
+            sheet_w - 1.0,
+            sheet_w,
+            f0,
+            1.0,
+        );
+        n += 1;
     }
-    out
+    (out, n)
 }
 
 /// One corner-lit 16x16 legacy dirt cell (`Lighting.GetCornerColors` quad,
@@ -3825,7 +3929,8 @@ fn old_push_corners(
             a[3] + (b[3] - a[3]) * t,
         ]
     };
-    for (dx, dw, x0, x1, f0, f1) in old_corner_x_pieces(sx, tex.w) {
+    let (pieces, n) = old_corner_x_pieces(sx, tex.w);
+    for &(dx, dw, x0, x1, f0, f1) in &pieces[..n] {
         // A07-0133: `OldDrawBackground`'s `tileBatch` pass → PointClamp.
         r.push_back_sprite_corners_point_clamp(
             [wpos[0] + dx, wpos[1]],
@@ -3877,13 +3982,50 @@ fn old_push_quad(
     );
 }
 
+/// The legacy dirt cell's `drawToScreen` mode (`Main.cs:55945-56125`):
+/// `!drawToScreen` is the corner gradient; under `drawToScreen` the 9-slice
+/// arm requires `over(q1) && !tile.active() && WallLightAt &&
+/// ugBackTransition == 0` (with the C# `try/catch` dropping an out-of-world
+/// 3×3 neighbour to the flat cell), the 4-slice arm `over(q2) &&
+/// ugBackTransition == 0` (no activity/wall gate), else the biome-tinted flat
+/// cell. No `NotRetro` gate: `drawToScreen` already implies it.
+fn old_dirt_cell_mode(
+    draw_to_screen: bool,
+    own: [i32; 3],
+    tile_active: bool,
+    wall_light: bool,
+    transition: f32,
+    neighbours_in_world: bool,
+    q1: i32,
+    q2: i32,
+) -> CaveLight {
+    if !draw_to_screen {
+        return CaveLight::Corners;
+    }
+    let over = |q: i32| {
+        own[0] > q || own[1] as f64 > q as f64 * 1.1 || own[2] as f64 > q as f64 * 1.2
+    };
+    if over(q1) && !tile_active && wall_light && transition == 0.0 {
+        return if neighbours_in_world {
+            CaveLight::Slice9
+        } else {
+            CaveLight::Flat
+        };
+    }
+    if over(q2) && transition == 0.0 {
+        CaveLight::Slice4
+    } else {
+        CaveLight::Flat
+    }
+}
+
 /// `Main.OldDrawBackground` (`Main.cs:55582-56634`): the legacy pre-1.4
 /// underground backdrop the C# draws when the "Backgrounds" setting is off
-/// (`Main.cs:54266-54270`). Faithful to the `!drawToScreen` arm the port
-/// renders: legacy 6-slot style table, biome (`blood/evil/holy`) multipliers,
-/// corner-lit dirt sheet (plus its `ugBackTransition` overlay loop), flat
-/// surface/rock-band/transition/magma-transition rows, 9-/4-slice rock and
-/// magma fields.
+/// (`Main.cs:54266-54270`). Legacy 6-slot style table, biome (`blood/evil/holy`)
+/// multipliers, corner-lit dirt sheet (`!drawToScreen`) or the `drawToScreen`
+/// 9-/4-slice + biome-tinted flat dirt cell (`:55950-56125`), the
+/// `ugBackTransition` overlay loop, flat surface/rock-band/transition/
+/// magma-transition rows, 9-/4-slice rock and magma fields.
 #[allow(clippy::too_many_arguments)]
 fn old_draw_background(
     r: &mut SpriteRenderer,
@@ -3900,6 +4042,10 @@ fn old_draw_background(
     global_brightness: f32,
     magma_bg_frame: usize,
     off_screen_range: f32,
+    // `Main.drawToScreen` (`Main.cs:63436-63443`): Retro/Trippy lighting at
+    // 1x zoom. The C# `OldDrawBackground` dirt loop switches to the 9-/4-slice
+    // arms and biome-tinted flat cells under it (`:55945-56125`).
+    draw_to_screen: bool,
 ) {
     let Some(dirt) = sky.underground.as_ref() else {
         return;
@@ -4088,30 +4234,166 @@ fn old_draw_background(
                             let sx = 16.0 * k as f32 + pro.jitter + 16.0;
                             let sy = 16.0 * l as f32;
                             if light_any_nonzero(c, bg_brightness) {
-                                let corners = light.corner4(tx, ty);
-                                let vc = |v: [f32; 3]| {
-                                    [
-                                        lit_byte(v[0], bg_brightness) as f32 / 255.0,
-                                        lit_byte(v[1], bg_brightness) as f32 / 255.0,
-                                        lit_byte(v[2], bg_brightness) as f32 / 255.0,
-                                        1.0,
-                                    ]
-                                };
-                                old_push_corners(
-                                    r,
-                                    camera,
-                                    screen,
-                                    dtex,
-                                    [cell_x + pro.jitter, cell_y],
-                                    sx,
-                                    sy,
-                                    [
-                                        vc(corners[0]),
-                                        vc(corners[1]),
-                                        vc(corners[2]),
-                                        vc(corners[3]),
-                                    ],
+                                // `color3` = the `Lighting.GetColor` byte triple.
+                                let own = [
+                                    lit_byte(c[0], bg_brightness),
+                                    lit_byte(c[1], bg_brightness),
+                                    lit_byte(c[2], bg_brightness),
+                                ];
+                                let tile_active = world
+                                    .tile(tx, ty)
+                                    .is_some_and(|tl| tl.active());
+                                // The C# `try/catch` (`:55954-56019`): an
+                                // out-of-world 3×3 neighbour throws in the
+                                // slice switch, the catch falls back to the
+                                // flat biome-tinted whole cell.
+                                let neighbours_in_world = !draw_to_screen
+                                    || (in_world_0(world, tx - 1, ty - 1)
+                                        && in_world_0(world, tx, ty - 1)
+                                        && in_world_0(world, tx + 1, ty - 1)
+                                        && in_world_0(world, tx - 1, ty)
+                                        && in_world_0(world, tx + 1, ty)
+                                        && in_world_0(world, tx - 1, ty + 1)
+                                        && in_world_0(world, tx, ty + 1)
+                                        && in_world_0(world, tx + 1, ty + 1));
+                                let mode = old_dirt_cell_mode(
+                                    draw_to_screen,
+                                    own,
+                                    tile_active,
+                                    draw_to_screen
+                                        && wall_light_at(world, tx, ty, show_invisible_walls),
+                                    t,
+                                    neighbours_in_world,
+                                    q1,
+                                    q2,
                                 );
+                                let pos = [cell_x + pro.jitter, cell_y];
+                                match mode {
+                                    CaveLight::Corners => {
+                                        let corners = light.corner4(tx, ty);
+                                        let vc = |v: [f32; 3]| {
+                                            [
+                                                lit_byte(v[0], bg_brightness) as f32 / 255.0,
+                                                lit_byte(v[1], bg_brightness) as f32 / 255.0,
+                                                lit_byte(v[2], bg_brightness) as f32 / 255.0,
+                                                1.0,
+                                            ]
+                                        };
+                                        old_push_corners(
+                                            r,
+                                            camera,
+                                            screen,
+                                            dtex,
+                                            pos,
+                                            sx,
+                                            sy,
+                                            [
+                                                vc(corners[0]),
+                                                vc(corners[1]),
+                                                vc(corners[2]),
+                                                vc(corners[3]),
+                                            ],
+                                        );
+                                    }
+                                    CaveLight::Slice9 => {
+                                        // `:55954-56019`: GetColor9Slice + 9
+                                        // sub-quads; `ugBackTransition == 0`
+                                        // so the inner overlay arm is dead.
+                                        let slices = light.slice9_raw(tx, ty);
+                                        for (m, slice) in slices.iter().enumerate() {
+                                            let (ox, oy, w, h, dx, dy) = nine_slice_layout(m);
+                                            let nact = world
+                                                .tile(tx + dx, ty + dy)
+                                                .is_some_and(|tl| tl.active());
+                                            let tint = slice9_sub_quad_tint(
+                                                m,
+                                                nact,
+                                                own,
+                                                [
+                                                    lit_byte_slice(slice[0], bg_brightness),
+                                                    lit_byte_slice(slice[1], bg_brightness),
+                                                    lit_byte_slice(slice[2], bg_brightness),
+                                                ],
+                                            );
+                                            old_push_quad(
+                                                r,
+                                                camera,
+                                                screen,
+                                                dtex,
+                                                [pos[0] + ox, pos[1] + oy],
+                                                sx + ox,
+                                                sy + oy,
+                                                w,
+                                                h,
+                                                tint,
+                                                mul,
+                                            );
+                                        }
+                                    }
+                                    CaveLight::Slice4 => {
+                                        // `:56020-56082`: GetColor4Slice, four
+                                        // 8×8 quadrants (no activity/wall gate).
+                                        let slices = light.quad4_raw(tx, ty);
+                                        for (n, slice) in slices.iter().enumerate() {
+                                            let [ox, oy] = FOUR_SLICE_OFFSETS[n];
+                                            let tint = slice_sub_quad_tint(
+                                                own,
+                                                [
+                                                    lit_byte_slice(slice[0], bg_brightness),
+                                                    lit_byte_slice(slice[1], bg_brightness),
+                                                    lit_byte_slice(slice[2], bg_brightness),
+                                                ],
+                                            );
+                                            old_push_quad(
+                                                r,
+                                                camera,
+                                                screen,
+                                                dtex,
+                                                [pos[0] + ox, pos[1] + oy],
+                                                sx + ox,
+                                                sy + oy,
+                                                8.0,
+                                                8.0,
+                                                tint,
+                                                mul,
+                                            );
+                                        }
+                                    }
+                                    CaveLight::Flat => {
+                                        // `:56083-56125`: flat cell with
+                                        // `color3 *= num6/num5/num4`, plus the
+                                        // per-cell old-sheet overlay while
+                                        // `ugBackTransition > 0` (every channel
+                                        // incl. alpha scaled by the transition).
+                                        let color = old_tinted(c, bg_brightness, mul);
+                                        push_flat_sheet(
+                                            r,
+                                            camera,
+                                            screen,
+                                            dtex,
+                                            pos,
+                                            sx,
+                                            sy,
+                                            16.0,
+                                            16.0,
+                                            color,
+                                        );
+                                        if t > 0.0 && let Some(ot) = old_tex[1] {
+                                            push_flat_sheet(
+                                                r,
+                                                camera,
+                                                screen,
+                                                ot,
+                                                pos,
+                                                sx,
+                                                sy,
+                                                16.0,
+                                                16.0,
+                                                old_scale_color(color, t),
+                                            );
+                                        }
+                                    }
+                                }
                             } else {
                                 push_flat_sheet(
                                     r,
@@ -4308,9 +4590,9 @@ fn old_draw_background(
                                         nact,
                                         own,
                                         [
-                                            lit_byte(slice[0], bg_brightness),
-                                            lit_byte(slice[1], bg_brightness),
-                                            lit_byte(slice[2], bg_brightness),
+                                            lit_byte_slice(slice[0], bg_brightness),
+                                            lit_byte_slice(slice[1], bg_brightness),
+                                            lit_byte_slice(slice[2], bg_brightness),
                                         ],
                                     );
                                     old_push_quad(
@@ -4335,9 +4617,9 @@ fn old_draw_background(
                                     let tint = slice_sub_quad_tint(
                                         own,
                                         [
-                                            lit_byte(slice[0], bg_brightness),
-                                            lit_byte(slice[1], bg_brightness),
-                                            lit_byte(slice[2], bg_brightness),
+                                            lit_byte_slice(slice[0], bg_brightness),
+                                            lit_byte_slice(slice[1], bg_brightness),
+                                            lit_byte_slice(slice[2], bg_brightness),
                                         ],
                                     );
                                     old_push_quad(
@@ -4508,9 +4790,9 @@ fn old_draw_background(
                                         nact,
                                         own,
                                         [
-                                            lit_byte(slice[0], bg_brightness),
-                                            lit_byte(slice[1], bg_brightness),
-                                            lit_byte(slice[2], bg_brightness),
+                                            lit_byte_slice(slice[0], bg_brightness),
+                                            lit_byte_slice(slice[1], bg_brightness),
+                                            lit_byte_slice(slice[2], bg_brightness),
                                         ],
                                     );
                                     old_push_quad(
@@ -4535,9 +4817,9 @@ fn old_draw_background(
                                     let tint = slice_sub_quad_tint(
                                         own,
                                         [
-                                            lit_byte(slice[0], bg_brightness),
-                                            lit_byte(slice[1], bg_brightness),
-                                            lit_byte(slice[2], bg_brightness),
+                                            lit_byte_slice(slice[0], bg_brightness),
+                                            lit_byte_slice(slice[1], bg_brightness),
+                                            lit_byte_slice(slice[2], bg_brightness),
                                         ],
                                     );
                                     old_push_quad(
@@ -4620,6 +4902,173 @@ mod old_bg_tests {
         let s = old_scale_color(t, 0.5);
         assert_eq!(s[0], 114.0 / 255.0);
         assert_eq!(s[3], 127.0 / 255.0);
+    }
+
+    #[test]
+    fn a5_c0433_old_dirt_draw_to_screen_mode_matches_csharp() {
+        // `Main.cs:55945-56125`: !drawToScreen always corners; drawToScreen:
+        // 9-slice when over(q1) && !active && WallLight && transition==0 and
+        // the 3x3 neighbour box is in-world (the C# try/catch fallback drops
+        // an out-of-world neighbour to flat), 4-slice when over(q2) &&
+        // transition==0, else flat.
+        let bright = [214, 214, 214]; // 0.7 * 1.2 * 255 > q1=140
+        let dim = [91, 91, 91]; // > q2=40, < q1
+        let dark = [30, 30, 30]; // < q2
+        assert_eq!(
+            old_dirt_cell_mode(false, bright, false, true, 0.0, true, 140, 40),
+            CaveLight::Corners
+        );
+        assert_eq!(
+            old_dirt_cell_mode(true, bright, false, true, 0.0, true, 140, 40),
+            CaveLight::Slice9
+        );
+        // 9-slice needs inactive tile, wall light, transition 0, in-world box.
+        assert_eq!(
+            old_dirt_cell_mode(true, bright, true, true, 0.0, true, 140, 40),
+            CaveLight::Slice4
+        );
+        assert_eq!(
+            old_dirt_cell_mode(true, bright, false, false, 0.0, true, 140, 40),
+            CaveLight::Slice4
+        );
+        assert_eq!(
+            old_dirt_cell_mode(true, bright, false, true, 0.25, true, 140, 40),
+            CaveLight::Flat
+        );
+        // The C# try/catch (out-of-world neighbour) drops the 9-slice arm to
+        // the flat whole cell, not the 4-slice arm.
+        assert_eq!(
+            old_dirt_cell_mode(true, bright, false, true, 0.0, false, 140, 40),
+            CaveLight::Flat
+        );
+        // 4-slice has no activity/wall-light gate.
+        assert_eq!(
+            old_dirt_cell_mode(true, dim, true, false, 0.0, true, 140, 40),
+            CaveLight::Slice4
+        );
+        assert_eq!(
+            old_dirt_cell_mode(true, dim, true, false, 0.25, true, 140, 40),
+            CaveLight::Flat
+        );
+        assert_eq!(
+            old_dirt_cell_mode(true, dark, false, true, 0.0, true, 140, 40),
+            CaveLight::Flat
+        );
+        // Structural: the live old dirt loop receives draw_to_screen from
+        // `draw_background` and selects via `old_dirt_cell_mode`.
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod old_bg_tests").unwrap()];
+        let a = code.find("fn old_draw_background(").unwrap();
+        let rest = &code[a..];
+        let old_fn = &rest[..rest.find("\n}\n").unwrap()];
+        assert!(old_fn.contains("draw_to_screen: bool,"));
+        assert!(old_fn.contains("old_dirt_cell_mode("));
+        assert!(old_fn.contains("old_push_quad("));
+        assert!(old_fn.contains("old_scale_color(color, t)"));
+        let draw_fn = {
+            let a = code.find("pub(crate) fn draw_background(").unwrap();
+            &code[a..]
+        };
+        let call = &draw_fn[draw_fn.find("old_draw_background(").unwrap()..];
+        let call = &call[..call.find(");").unwrap()];
+        assert!(call.contains("draw_to_screen,"));
+    }
+
+    #[test]
+    fn a5_c0434_tiled_device_quads_is_stack_backed() {
+        // `draw_tiled` pushes `bgLoops` copies per surface layer per frame;
+        // the layout helper must not return a heap Vec (C0434). The inline
+        // 64-quad buffer covers the real 48 px sky sheet (42 copies at 1920).
+        let screen = Vec2::new(2560.0, 1440.0);
+        let bg_zoom = 171.0 / 128.0;
+        let quads = tiled_device_quads(
+            Vec2::new(1000.0, 0.0),
+            bg_zoom,
+            screen,
+            48.0,
+            300.0,
+            1.0,
+            0.0,
+            50.0,
+            0.0,
+            0,
+            false,
+            None,
+        );
+        assert_eq!(quads.len(), 41);
+        assert!(quads.spill.is_empty(), "41 copies stay inline");
+        assert!((quads[0].0[0] - (-24.0 * bg_zoom)).abs() < 1e-3);
+        // A narrow sheet (>64 copies) spills without changing indices.
+        let narrow = tiled_device_quads(
+            Vec2::ZERO,
+            1.0,
+            Vec2::new(4000.0, 100.0),
+            10.0,
+            10.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            50,
+            false,
+            None,
+        );
+        assert!(narrow.len() > 64);
+        assert!(!narrow.spill.is_empty());
+        assert_eq!(narrow.len(), narrow.len());
+        let iterated: Vec<_> = (&narrow).into_iter().collect();
+        assert_eq!(iterated.len(), narrow.len());
+        for (i, q) in iterated.iter().enumerate() {
+            assert_eq!(*q, narrow[i]);
+        }
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod underground_bg_tests").unwrap()];
+        let a = code.find("pub(crate) fn tiled_device_quads(").unwrap();
+        let rest = &code[a..];
+        let body = &rest[..rest.find("\n}\n").unwrap()];
+        assert!(!body.contains("Vec::new()"), "no heap Vec in the layout");
+        assert!(body.contains("TiledQuads::new()"));
+    }
+
+    #[test]
+    fn a5_c0435_old_corner_x_pieces_is_heap_free() {
+        // Per-cell call in the legacy dirt loop: fixed 2-slot array, no Vec.
+        let (pieces, n) = old_corner_x_pieces(116.0, 128.0);
+        assert_eq!(n, 2);
+        assert_eq!(pieces[0], (0.0, 12.0, 116.0, 128.0, 0.0, 0.75));
+        assert_eq!(pieces[1], (12.0, 4.0, 127.0, 128.0, 0.75, 1.0));
+        let (_, empty) = old_corner_x_pieces(0.0, 0.0);
+        assert_eq!(empty, 0);
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod old_bg_tests").unwrap()];
+        let a = code.find("fn old_corner_x_pieces(").unwrap();
+        let rest = &code[a..];
+        let body = &rest[..rest.find("\n}\n").unwrap()];
+        assert!(!body.contains("Vec"), "no heap allocation");
+        assert!(body.contains("; 2]"), "fixed 2-slot array");
+    }
+
+    /// C0923 — `Lighting.cs:260-262` / `:396-398`: `GetColor9Slice` and
+    /// `GetColor4Slice` compute `(int)(255f * c * GlobalBrightness)`
+    /// (left-associative), so the old background's slice bytes must use
+    /// `lit_byte_slice`, not `GetColor`'s `lit_byte`.
+    #[test]
+    fn a5_c0923_old_slices_use_left_assoc_lit_byte_slice() {
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod old_bg_tests").unwrap()];
+        let start = code.find("fn old_draw_background(").unwrap();
+        let rest = &code[start..];
+        let body = &rest[..rest.find("\n}\n").unwrap()];
+        assert!(
+            !body.contains("lit_byte(slice["),
+            "old rock/magma/dirt slices must not use GetColor grouping"
+        );
+        assert!(body.contains("lit_byte_slice(slice[0], bg_brightness)"));
+        assert!(body.contains("lit_byte_slice(slice[1], bg_brightness)"));
+        assert!(body.contains("lit_byte_slice(slice[2], bg_brightness)"));
+        // Sample pair where the two groupings truncate differently.
+        assert_eq!(lit_byte_slice(0.31795245, 0.32067934), 25);
+        assert_eq!(lit_byte(0.31795245, 0.32067934), 26);
     }
 }
 
@@ -5416,11 +5865,11 @@ mod underground_bg_tests {
         // Other sub-quads average only while their neighbour tile is inactive.
         assert_eq!(slice9_sub_quad_tint(1, false, own, slice), [25, 0, 0]);
         assert_eq!(slice9_sub_quad_tint(1, true, own, slice), own);
-        // Source guard: all three 9-slice loops (modern rock/magma + legacy
+        // Source guard: all four 9-slice loops (modern rock/magma + legacy
         // rock/magma) route through the helper (scan the non-test code only).
         let src = include_str!("bg.rs").replace("\r\n", "\n");
         let code = &src[..src.find("mod underground_bg_tests").unwrap()];
-        assert_eq!(code.matches("let tint = slice9_sub_quad_tint(").count(), 3);
+        assert_eq!(code.matches("let tint = slice9_sub_quad_tint(").count(), 4);
     }
 
     /// A07-0052 / `Main.cs:55948` + `TileBatch.cs:199`: the legacy corner quad
@@ -5429,28 +5878,32 @@ mod underground_bg_tests {
     /// quad to a full in-sheet tile).
     #[test]
     fn a07_0052_old_push_corners_splits_pointclamp_overhang() {
+        let pieces = |sx: f32, sheet_w: f32| {
+            let (a, n) = old_corner_x_pieces(sx, sheet_w);
+            a[..n].to_vec()
+        };
         // `Background_2` is 128 px wide = 8 columns; k = 6/7 with jitter -8..8
         // gives sx = 112..136.
         // k=5, jitter=4: sx = 100, 100..116 fits -> one full-width piece.
-        let full = old_corner_x_pieces(100.0, 128.0);
+        let full = pieces(100.0, 128.0);
         assert_eq!(full, vec![(0.0, 16.0, 100.0, 116.0, 0.0, 1.0)]);
         // k=6, jitter=0: sx = 112, 112..128 ends exactly on the sheet edge.
         assert_eq!(
-            old_corner_x_pieces(112.0, 128.0),
+            pieces(112.0, 128.0),
             vec![(0.0, 16.0, 112.0, 128.0, 0.0, 1.0)]
         );
         // k=6, jitter=4: sx = 116 -> 12 px in-sheet + a 4 px strip of col 127.
-        let split = old_corner_x_pieces(116.0, 128.0);
+        let split = pieces(116.0, 128.0);
         assert_eq!(split.len(), 2);
         assert_eq!(split[0], (0.0, 12.0, 116.0, 128.0, 0.0, 0.75));
         assert_eq!(split[1], (12.0, 4.0, 127.0, 128.0, 0.75, 1.0));
         // k=7, jitter=-4: sx = 124 -> 4 px in-sheet + 12 px strip of col 127.
-        let split = old_corner_x_pieces(124.0, 128.0);
+        let split = pieces(124.0, 128.0);
         assert_eq!(split[0], (0.0, 4.0, 124.0, 128.0, 0.0, 0.25));
         assert_eq!(split[1], (4.0, 12.0, 127.0, 128.0, 0.25, 1.0));
         // k=7, jitter=4: sx = 132 -> fully past the edge, the whole quad is the
         // last column (old clamp moved it to 112..128, a full wrong tile).
-        let past = old_corner_x_pieces(132.0, 128.0);
+        let past = pieces(132.0, 128.0);
         assert_eq!(past, vec![(0.0, 16.0, 127.0, 128.0, 0.0, 1.0)]);
         // No clamp-to-(w-16) source survives in old_push_corners.
         let src = include_str!("bg.rs").replace("\r\n", "\n");
@@ -5530,6 +5983,31 @@ mod underground_bg_tests {
         assert!(code.contains("old.fade(1, dirt_tex.h)"));
         let sky = include_str!("sky.rs").replace("\r\n", "\n");
         assert!(sky.contains("let draw_to_screen = r.draw_to_screen();"));
+    }
+
+    /// C0921 — `Main.cs:54923-54931`: in the default `!drawToScreen` dirt
+    /// path the C# runs only `GetCornerColors`; the tile lookup and
+    /// `WallLightAt` live in the `drawToScreen` else-branch (and the wall
+    /// probe is short-circuited on an active centre tile).
+    #[test]
+    fn a5_c0921_dirt_cell_lookups_gated_on_draw_to_screen() {
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod old_bg_tests").unwrap()];
+        let start = code.find("let (tile_active, wall_light) = if draw_to_screen {")
+            .expect("gated lookup block");
+        let rest = &code[start..];
+        let end = rest.find("let light_mode = dirt_cell_light(").expect("light_mode call");
+        let block = &rest[..end];
+        assert!(block.contains("world.tile(wx, wy)"));
+        assert!(block.contains("wall_light_at(world, wx, wy, show_invisible_walls)"));
+        // The old eager form (lookups before dirt_cell_light) must be gone.
+        assert!(!block.contains("let tile_active =\n                                world.tile"));
+        // Behaviour unchanged: !drawToScreen is always Corners for a lit cell.
+        let bright = [0.7f32; 3];
+        assert_eq!(
+            dirt_cell_light(false, 0.0, bright, 1.2, false, false, 0.0, 140, 40),
+            CaveLight::Corners
+        );
     }
 }
 

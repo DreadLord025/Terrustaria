@@ -25,7 +25,7 @@ use crate::tile_light::{self, FastRandom};
 use crate::world::World;
 use rayon::prelude::*;
 
-use blur::{mask_of, Mask, DEFAULT_WATER_DECAY};
+use blur::{Mask, DEFAULT_WATER_DECAY};
 use params::LightKey;
 pub use params::{LightMode, LightParams, LightStyle, GLOBAL_BRIGHTNESS};
 
@@ -168,25 +168,6 @@ impl Default for LightMap {
     }
 }
 
-/// B2: a cheap, `HashMap`-iteration-order-independent hash of the light-relevant
-/// world "extras" (`Tile.wallColor` / `invisibleBlock` / `invisibleWall` /
-/// `fullbrightWall`, `World::extras`). The four setters mutate only that map
-/// (they also bump `World::revision` now), but the revision is shared with every
-/// unrelated tile edit, so folding the extras in keeps the D2 key exact without
-/// over-invalidating; `LightingEngine.cs:118-136` has no cache — every
-/// `ProcessScan` re-seeds. The common empty map hashes to 0.
-fn extras_cache_key(world: &World) -> u64 {
-    let mut h = 0u64;
-    for (&idx, &byte) in &world.extras {
-        // Commutative per-entry mix: independent of iteration order.
-        let entry = (idx as u64)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add((byte as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
-        h = h.wrapping_add(entry);
-    }
-    h
-}
-
 impl LightMap {
     pub fn new() -> Self {
         Self {
@@ -282,6 +263,8 @@ impl LightMap {
     /// `visible_*` export rect is therefore cleared to `Rectangle.Empty`
     /// (`LightingEngine.cs:242`) so a stale rect from an earlier Color-mode
     /// `compute_into` can never be read as the legacy frame's visible area.
+    /// C0639: returns the previously stored `colors` buffer so the legacy
+    /// engine can reuse it as its scratch next frame (no per-frame allocation).
     pub(super) fn present_legacy(
         &mut self,
         x0: i32,
@@ -290,6 +273,34 @@ impl LightMap {
         h: i32,
         colors: Vec<[f32; 3]>,
         lit_tiles: u32,
+    ) -> Vec<[f32; 3]> {
+        self.x0 = x0;
+        self.y0 = y0;
+        self.w = w;
+        self.h = h;
+        self.visible_x0 = 0;
+        self.visible_y0 = 0;
+        self.visible_w = 0;
+        self.visible_h = 0;
+        let old = std::mem::replace(&mut self.colors, colors);
+        self.lit_tiles = lit_tiles;
+        self.cache_key = None;
+        self.generation = self.generation.wrapping_add(1);
+        old
+    }
+
+    /// C0639: [`Self::present_legacy`] variant for the legacy per-frame
+    /// `present_into`: writes the colours into the EXISTING `self.colors`
+    /// buffer (`clear` keeps the capacity) instead of swapping in a freshly
+    /// allocated `Vec` every frame; `fill` pushes exactly `w * h` row-major
+    /// cells and returns the lit count.
+    pub(super) fn present_legacy_reuse(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        w: i32,
+        h: i32,
+        fill: impl FnOnce(&mut Vec<[f32; 3]>) -> u32,
     ) {
         self.x0 = x0;
         self.y0 = y0;
@@ -299,8 +310,8 @@ impl LightMap {
         self.visible_y0 = 0;
         self.visible_w = 0;
         self.visible_h = 0;
-        self.colors = colors;
-        self.lit_tiles = lit_tiles;
+        self.colors.clear();
+        self.lit_tiles = fill(&mut self.colors);
         self.cache_key = None;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -555,12 +566,12 @@ impl LightMap {
         };
         let params = &effective;
         let mut key = params.key(world.revision);
-        // B2: the wall-paint / Echo / Glow setters mutate only `World::extras`
-        // and now also bump `revision`; the fold stays as an exact
-        // discriminator (revision is shared with unrelated tile edits).
-        // `lights` is only ever compared for equality, so its exact meaning is
-        // free here.
-        key.lights = lights_key.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ extras_cache_key(world);
+        // C0641: the extras (wall paint / Echo / Glow) are folded into
+        // `world.revision` by `World::set_extras_at` (every extras setter bumps
+        // it), so the D2 key stays exact without walking `world.extras` on
+        // every compute. `lights` is only ever compared for equality, so its
+        // exact meaning is free here.
+        key.lights = lights_key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         // The caller's visible rect (INCLUSIVE tile bounds, the C# `Rectangle`
         // shape), clamped to the world. Consumers mirroring `LightingEngine`'s
         // `area` export (`:249-276`) read this, not the padded compute rect.
@@ -735,16 +746,25 @@ fn seed_row_range(
             colors_row[lx] = [0.0; 3];
             continue;
         }
-        let tile = &world.tiles[row + x as usize];
-        mask_row[lx] = mask_of(
+        let idx = row + x as usize;
+        let tile = &world.tiles[idx];
+        // C0643: one `World.extras` probe per seeded cell (none when the map
+        // is empty) instead of 4 SipHash lookups: `invisible_block` /
+        // `invisible_wall` / `wall_paint` in `seed` plus the `invisible_block`
+        // probe inside `blur::mask_of`.
+        let extra = if world.extras.is_empty() {
+            0
+        } else {
+            world.extras_at(idx)
+        };
+        let (inv, wall_paint) = decode_extras(extra);
+        mask_row[lx] = mask_of_with_invisible(
             tile,
-            x,
-            y,
+            inv.block,
             params.draw_invisible_walls,
-            world,
             params.day_time,
         );
-        let c = seed(world, tile, x, y, params);
+        let c = seed(world, tile, x, y, inv, wall_paint, params);
         if c[0] > 0.0 || c[1] > 0.0 || c[2] > 0.0 {
             lit += 1;
         }
@@ -753,15 +773,59 @@ fn seed_row_range(
     lit
 }
 
+/// C0643: split one `World.extras` byte into the Echo bits and the wall
+/// paint (`Tile.cs:335-343,528-548`; `World::wall_paint`,
+/// `World::invisible_block` and `World::invisible_wall` read these fields).
+#[inline]
+fn decode_extras(byte: u8) -> (tile_light::InvisibleBits, u8) {
+    (
+        tile_light::InvisibleBits {
+            block: byte & 0x20 != 0,
+            wall: byte & 0x40 != 0,
+        },
+        byte & 0x1f,
+    )
+}
+
+/// C0643: `blur::mask_of`'s body with the `invisibleBlock` bit supplied by
+/// the caller, so seeding does not probe the sparse `World.extras` map again.
+fn mask_of_with_invisible(
+    tile: &Tile,
+    invisible_block: bool,
+    draw_invisible: bool,
+    day_time: bool,
+) -> Mask {
+    if tile_light::light_blocked(tile, invisible_block, draw_invisible, day_time)
+        && tile.kind != 131
+        && !tile.inactive()
+        && tile.slope() == 0
+    {
+        if crate::tiledata::SET_CRACKED_BRICKS.has(tile.kind) {
+            return Mask::CrackedBricks;
+        }
+        return Mask::Solid;
+    }
+    if tile.liquid > 128 && tile.liquid_kind() != LiquidKind::Lava {
+        return match tile.liquid_kind() {
+            LiquidKind::Honey => Mask::Honey,
+            _ => Mask::Water,
+        };
+    }
+    Mask::Air
+}
+
 /// `TileLightScanner.GetTileLight` (`TileLightScanner.cs:89`): surface/hell ambient,
 /// walls, the self-lit tile types and liquids, each taking the maximum.
-fn seed(world: &World, tile: &Tile, x: i32, y: i32, p: &LightParams) -> [f32; 3] {
+fn seed(
+    world: &World,
+    tile: &Tile,
+    x: i32,
+    y: i32,
+    inv: tile_light::InvisibleBits,
+    wall_paint: u8,
+    p: &LightParams,
+) -> [f32; 3] {
     let mut c = [0.0f32; 3];
-    // The Echo bits off `World.extras` (vanilla: the `Tile` header flags).
-    let inv = tile_light::InvisibleBits {
-        block: world.invisible_block(x, y),
-        wall: world.invisible_wall(x, y),
-    };
     // `TileLightScanner._random.WithModifier(x, y)` (`TileLightScanner.cs:93`): one
     // stream per tile.
     let mut rng = FastRandom::new(p.rng_seed).with_modifier(x, y);
@@ -775,7 +839,7 @@ fn seed(world: &World, tile: &Tile, x: i32, y: i32, p: &LightParams) -> [f32; 3]
     } else if y > world.height - 200 {
         tile_light::apply_hell_light(world, tile, x, y, p, inv, &mut c);
     }
-    tile_light::apply_wall_light(tile, world.wall_paint(x, y), inv, &mut rng, p, &mut c);
+    tile_light::apply_wall_light(tile, wall_paint, inv, &mut rng, p, &mut c);
     if tile.active() {
         tile_light::apply_tile_light(world, tile, x, y, &mut rng, p, &mut c);
     }
@@ -1622,5 +1686,66 @@ mod tests {
         // Without a Scan snapshot the same params seed a black-sky map.
         let dark = LightMap::compute(&w, 24, 6, 34, 10, &blur_frame);
         assert_eq!(dark.get(25, 6), [0.0; 3], "the Blur frame's own sky is black");
+    }
+
+    // ---- AUDIT-5 fix7: C0641 revision cache key / C0643 single extras probe ----
+
+    /// C0641: the light cache key follows `world.revision`, which every
+    /// extras setter bumps (`World::set_extras_at`) — no per-compute walk over
+    /// `world.extras`, yet an extras edit still invalidates the cache.
+    #[test]
+    fn a5_c0641_light_cache_key_tracks_world_revision() {
+        let mut w = World::new("t".into(), 64, 100);
+        w.world_surface = 10.0;
+        let params = LightParams::default();
+        let mut map = LightMap::new();
+        map.compute_into(&w, 20, 4, 30, 8, &params);
+        let gen1 = map.generation;
+        map.compute_into(&w, 20, 4, 30, 8, &params);
+        assert_eq!(map.generation, gen1, "same params + same revision is a cache hit");
+        w.set_wall_paint(25, 6, 4);
+        map.compute_into(&w, 20, 4, 30, 8, &params);
+        assert_eq!(
+            map.generation,
+            gen1.wrapping_add(1),
+            "extras edit bumps world.revision and invalidates the cache"
+        );
+        let key = map.cache_key;
+        assert!(key.is_some());
+        map.compute_into(&w, 20, 4, 30, 8, &params);
+        assert_eq!(map.cache_key, key);
+        assert_eq!(map.generation, gen1.wrapping_add(1));
+    }
+
+    /// C0643: one extras byte decodes to the same Echo/wall-paint bits the
+    /// `World` accessors expose, and the seeded mask helper agrees with
+    /// `blur::mask_of` for hidden/shown invisible blocks.
+    #[test]
+    fn a5_c0643_extras_byte_decode_and_mask_parity() {
+        let mut w = World::new("t".into(), 16, 16);
+        let i = w.index(4, 4);
+        for byte in [0u8, 0x1f, 0x20, 0x40, 0x60, 0x85, 0xff] {
+            w.set_extras_at(i, byte);
+            let (inv, paint) = decode_extras(byte);
+            assert_eq!(inv.block, w.invisible_block(4, 4), "block bit {byte:#x}");
+            assert_eq!(inv.wall, w.invisible_wall(4, 4), "wall bit {byte:#x}");
+            assert_eq!(paint, w.wall_paint(4, 4), "wall paint {byte:#x}");
+        }
+        w.set_extras_at(i, 0);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        for (hidden, draw) in [(false, false), (false, true), (true, false), (true, true)] {
+            w.set_invisible_block(4, 4, hidden);
+            let t = w.tiles[i];
+            let (inv, _) = decode_extras(w.extras_at(i));
+            assert_eq!(
+                mask_of_with_invisible(&t, inv.block, draw, true),
+                blur::mask_of(&t, 4, 4, draw, &w, true),
+                "hidden={hidden} draw={draw}"
+            );
+        }
     }
 }

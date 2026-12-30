@@ -24,10 +24,10 @@ use tr_render::{Atlas, SpriteRenderer};
 /// `Default` is hand-written: the two 50-entry mount arrays exceed the
 /// `[T; N]: Default` bound for N > 32.
 ///
-/// `Clone` is what the per-variant draw needs: `draw_player` clones the base
-/// set and swaps the 13 `Players[skinVar, part]` sheets for a non-zero
-/// `skinVariant` (`PlayerDrawLayers.cs:1187`; the variant chain resolves
-/// through `ui::char_creation::variant_player_assets`).
+/// `Clone` is what the per-variant cache needs: `draw_player` merges the 15
+/// `Players[skinVar, part]` sheets once per `(base set, skinVariant)` from the
+/// pre-cached `Lookups::player_sheets` (`PlayerDrawLayers.cs:1187`; A5
+/// C0085/C0086).
 #[derive(Clone)]
 pub(crate) struct PlayerAssets {
     pub(crate) head: Option<BgTex>,
@@ -5587,6 +5587,145 @@ pub(crate) fn push_layers_fx(
     quads
 }
 
+/// A5 C0085/C0086 — the per-variant `TextureAssets.Players[skinVariant, part]`
+/// sheets `draw_player` overlays on the base `Player_0_*` set, read straight
+/// from the pre-cached `Lookups::player_sheets` table (the C# direct array
+/// index `TextureAssets.Players[drawinfo.skinVar, 3]`,
+/// `PlayerDrawLayers.cs:1187`, `skinVar = drawPlayer.skinVariant`,
+/// `PlayerDrawSet.cs:372`). Order matches the body-part fields of
+/// [`PlayerAssets`]: `Players[variant, part]` ids `0..=13` then the eyelid
+/// `15` (`PlayerTextureID`). `None` = the atlas did not pack the variant
+/// sheet; the caller keeps the base `Player_0_*` art (the atlas packs only
+/// variant 0, so that fallback is the documented stand-in rather than an
+/// invisible body).
+const VARIANT_PART_IDS: [usize; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15];
+
+fn variant_body_parts(lookups: &assets::Lookups, variant: i32) -> [Option<BgTex>; 15] {
+    let sheets = lookups.player_sheets.get(variant.clamp(0, 11) as usize);
+    VARIANT_PART_IDS.map(|part| sheets.and_then(|s| s.get(part).copied().flatten()))
+}
+
+/// Merge [`variant_body_parts`] over a clone of the base set, keeping the base
+/// sheet for every part the variant atlas did not pack (`.or`). The torso
+/// keeps the base's 80x224 crop (the two columns `torso_cell` reaches —
+/// `make_player_assets`), mapped onto the variant sheet's uv rect.
+fn merge_variant_assets(base: &PlayerAssets, p: [Option<BgTex>; 15]) -> PlayerAssets {
+    let mut m = base.clone();
+    m.head = p[0].or(m.head);
+    m.eye_whites = p[1].or(m.eye_whites);
+    m.eyes = p[2].or(m.eyes);
+    m.torso = crop_sheet(p[3], 0.0, 0.0, 80.0, 224.0).or(m.torso);
+    m.torso_undershirt = p[4].or(m.torso_undershirt);
+    m.undershirt = p[5].or(m.undershirt);
+    m.shirt = p[6].or(m.shirt);
+    m.arm = p[7].or(m.arm);
+    m.under_arm = p[8].or(m.under_arm);
+    m.arm_hand = p[9].or(m.arm_hand);
+    m.legs = p[10].or(m.legs);
+    m.pants = p[11].or(m.pants);
+    m.shoes = p[12].or(m.shoes);
+    m.arm_shirt = p[13].or(m.arm_shirt);
+    // `Players[skinVar, 15]` (eyelid) — `PlayerDataInitializer.CopyVariant`
+    // (`:35-41`); omitting it drew the default `Player_0_15` under female/doll
+    // bodies.
+    m.eyelid = p[14].or(m.eyelid);
+    m
+}
+
+/// Identity of one base [`PlayerAssets`] set for the variant cache: the
+/// base's 15 fallback body sheets plus the address/length of the tables the
+/// one-time merge clones. A different base set reusing an old address (tests)
+/// misses the cache instead of serving stale sheets; in the live app the base
+/// is built once and every variant merges exactly once.
+#[derive(PartialEq)]
+struct VariantBaseKey {
+    addr: usize,
+    base_parts: [Option<BgTex>; 15],
+    tables: [(usize, usize); 8],
+    item_flames_len: usize,
+}
+
+fn variant_base_key(a: &PlayerAssets) -> VariantBaseKey {
+    let table = |v: &[Option<BgTex>]| (v.as_ptr() as usize, v.len());
+    VariantBaseKey {
+        addr: a as *const PlayerAssets as usize,
+        base_parts: [
+            a.head,
+            a.eye_whites,
+            a.eyes,
+            a.torso,
+            a.torso_undershirt,
+            a.undershirt,
+            a.shirt,
+            a.arm,
+            a.under_arm,
+            a.arm_hand,
+            a.legs,
+            a.pants,
+            a.shoes,
+            a.arm_shirt,
+            a.eyelid,
+        ],
+        tables: [
+            table(&a.hair_styles),
+            table(&a.hair_alt_styles),
+            table(&a.wings),
+            table(&a.armor_head),
+            table(&a.armor_body),
+            table(&a.armor_legs),
+            table(&a.armor_body_legacy),
+            table(&a.female_body),
+        ],
+        item_flames_len: a.item_flames.len(),
+    }
+}
+
+struct VariantAssetsEntry {
+    key: VariantBaseKey,
+    variant: u8,
+    assets: PlayerAssets,
+}
+
+const VARIANT_ASSET_CACHE_CAP: usize = 12;
+
+thread_local! {
+    /// A5 C0085/C0086 — merged `PlayerAssets` per `(base set, skin variant)`,
+    /// built lazily from the pre-cached `Lookups::player_sheets` on the first
+    /// frame a variant draws. Replaces the old per-frame
+    /// `variant_player_assets` rebuild (~860 `format!` + hash lookups) and the
+    /// deep `assets.clone()` for every non-zero `skin_variant` player.
+    static VARIANT_ASSET_CACHE: std::cell::RefCell<Vec<VariantAssetsEntry>> =
+        std::cell::RefCell::new(Vec::new());
+}
+
+/// Cache slot for `base` + `variant` (clamped 0..=11 like the sheet lookup),
+/// building and storing the merged set on a miss.
+fn variant_assets_slot(
+    cache: &mut Vec<VariantAssetsEntry>,
+    base: &PlayerAssets,
+    lookups: &assets::Lookups,
+    variant: u8,
+) -> usize {
+    let variant = variant.min(11);
+    let key = variant_base_key(base);
+    if let Some(idx) = cache
+        .iter()
+        .position(|e| e.variant == variant && e.key == key)
+    {
+        return idx;
+    }
+    let parts = variant_body_parts(lookups, variant as i32);
+    if cache.len() >= VARIANT_ASSET_CACHE_CAP {
+        cache.remove(0);
+    }
+    cache.push(VariantAssetsEntry {
+        key,
+        variant,
+        assets: merge_variant_assets(base, parts),
+    });
+    cache.len() - 1
+}
+
 /// The starter player through the pure layer builders (`assemble_layers`):
 /// `LegacyPlayerRenderer`'s layer order with the held item in its
 /// `weaponDrawOrder` slot (`PlayerDrawSet.cs:358`). `held` carries the selected
@@ -5622,52 +5761,27 @@ pub(crate) fn draw_player(
     // `PlayerDrawLayers` reads `TextureAssets.Players[drawinfo.skinVar, part]`
     // for every body part (`PlayerDrawLayers.cs:1187` and the part arms),
     // with `skinVar = drawPlayer.skinVariant` (`PlayerDrawSet.cs:372`). The
-    // port resolved only `Player_0_*`, so every style rendered as the default
-    // male body. `ui::char_creation::variant_player_assets` is the draw-time
-    // `PlayerDataInitializer` CopyVariant resolver; merge its part sheets over
-    // the base set (armor/accessory/mount slots stay the shared tables).
-    let variant_assets;
-    let assets: &PlayerAssets = if player.skin_variant != 0 {
-        let v = crate::ui::char_creation::variant_player_assets(
-            r,
-            player.skin_variant as i32,
-            player.hair,
-        );
-        let mut m = assets.clone();
-        // A variant sheet the atlas did not pack keeps the base `Player_0_*`
-        // art (the C# would draw the variant file; the atlas wave packs only
-        // variant 0, so the fallback is the documented stand-in rather than
-        // an invisible body).
-        m.head = v.head.or(m.head);
-        m.eye_whites = v.eye_whites.or(m.eye_whites);
-        m.eyes = v.eyes.or(m.eyes);
-        // The base `torso` is the 80x224 crop (the two columns `torso_cell`
-        // reaches — `make_player_assets`); the variant sheet needs the same
-        // pixel crop, mapped onto ITS uv rect.
-        m.torso = crop_sheet(v.torso, 0.0, 0.0, 80.0, 224.0).or(m.torso);
-        m.torso_undershirt = v.torso_undershirt.or(m.torso_undershirt);
-        m.undershirt = v.undershirt.or(m.undershirt);
-        m.shirt = v.shirt.or(m.shirt);
-        m.arm = v.arm.or(m.arm);
-        m.under_arm = v.under_arm.or(m.under_arm);
-        m.arm_shirt = v.arm_shirt.or(m.arm_shirt);
-        // `Players[skinVar, 9]` (ArmHand) and `[skinVar, 15]` (eyelid) are
-        // copied by `PlayerDataInitializer.CopyVariant` (`:35-41`); omitting
-        // them drew the default `Player_0_9/15` under female/doll bodies.
-        m.arm_hand = v.arm_hand.or(m.arm_hand);
-        m.eyelid = v.eyelid.or(m.eyelid);
-        m.legs = v.legs.or(m.legs);
-        m.pants = v.pants.or(m.pants);
-        m.shoes = v.shoes.or(m.shoes);
-        variant_assets = m;
-        &variant_assets
+    // port's base set resolves only `Player_0_*`, so a non-zero variant overlays
+    // its 15 part sheets on top. A5 C0085/C0086: resolve them from the
+    // pre-cached `Lookups::player_sheets` table and cache the merged set once
+    // per `(base, variant)` — the old code rebuilt `variant_player_assets`
+    // (~860 `format!` + hash lookups) and deep-cloned the whole `PlayerAssets`
+    // every frame for every non-zero `skin_variant` player.
+    let mut layers = if player.skin_variant != 0 {
+        VARIANT_ASSET_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let idx = variant_assets_slot(&mut cache, assets, lookups, player.skin_variant);
+            player_draw_layers(
+                &cache[idx].assets, lookups, player, held, armor, light, style, anim_time,
+                local_misc_counter, mouse_text_color, world, liquid_color,
+            )
+        })
     } else {
-        assets
+        player_draw_layers(
+            assets, lookups, player, held, armor, light, style, anim_time, local_misc_counter,
+            mouse_text_color, world, liquid_color,
+        )
     };
-    let mut layers = player_draw_layers(
-        assets, lookups, player, held, armor, light, style, anim_time, local_misc_counter,
-        mouse_text_color, world, liquid_color,
-    );
     remap_team_dye(&mut layers, player.team, net_mode);
     let mounted_rotating = player.mount.is_active() && player.full_rotation != 0.0;
     push_layers(r, &layers, camera, zoom, screen, mounted_rotating)
@@ -6751,7 +6865,6 @@ pub(crate) fn draw_dodge_afterimages(
     if ghosts.is_empty() {
         return 0;
     }
-    let mut quads = 0;
     // `LegacyPlayerRenderer.DrawPlayer` (`:296/457/459/471`) reuses the SAME
     // `drawPlayer` for every copy and only moves the `position` argument, so
     // the port clones once and shifts `x/y` per ghost instead of deep-cloning
@@ -6764,7 +6877,88 @@ pub(crate) fn draw_dodge_afterimages(
     // The hair/eyebrella light samples stay on the live player's raw position
     // (`Player.cs:56617`: `drawPlayer.position` is never moved by the ghost).
     let raw_hair_tiles = Some(hair_cloud_light_tiles(player));
-    for g in ghosts {
+    // C0444 — `PlayerDrawSet.cs:372` + `PlayerDrawLayers.cs:1187`: every ghost
+    // is a `DrawPlayer` reading `TextureAssets.Players[skinVar, part]`, so a
+    // non-zero `skin_variant` resolves the same cached variant sheet set as
+    // `draw_player` (no variant-0 body mismatch, no per-frame deep clone).
+    if player.skin_variant != 0 {
+        VARIANT_ASSET_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let idx = variant_assets_slot(&mut cache, assets, lookups, player.skin_variant);
+            draw_dodge_afterimage_copies(
+                r,
+                &cache[idx].assets,
+                lookups,
+                player,
+                &mut copy,
+                &ghosts,
+                armor,
+                light,
+                style,
+                anim_time,
+                camera,
+                zoom,
+                screen,
+                mounted_rotating,
+                raw_hair_tiles,
+                world,
+                mouse_text_color,
+                liquid_color,
+                net_mode,
+            )
+        })
+    } else {
+        draw_dodge_afterimage_copies(
+            r,
+            assets,
+            lookups,
+            player,
+            &mut copy,
+            &ghosts,
+            armor,
+            light,
+            style,
+            anim_time,
+            camera,
+            zoom,
+            screen,
+            mounted_rotating,
+            raw_hair_tiles,
+            world,
+            mouse_text_color,
+            liquid_color,
+            net_mode,
+        )
+    }
+}
+
+/// The per-ghost copy loop of [`draw_dodge_afterimages`] over already-resolved
+/// `assets` (the C# reuses one `drawPlayer` whose `skinVar` selects the variant
+/// `Players[skinVar, part]` sheets, `PlayerDrawSet.cs:372`).
+#[allow(clippy::too_many_arguments)]
+fn draw_dodge_afterimage_copies(
+    r: &mut SpriteRenderer,
+    assets: &PlayerAssets,
+    lookups: &assets::Lookups,
+    player: &Player,
+    copy: &mut Player,
+    ghosts: &[crate::player_dodge_draw::DodgeGhost],
+    armor: ArmorKinds,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    mounted_rotating: bool,
+    raw_hair_tiles: Option<(i32, i32, i32)>,
+    world: &tr_core::world::World,
+    mouse_text_color: u8,
+    liquid_color: [u8; 4],
+    net_mode: u8,
+) -> u32 {
+    let mut quads = 0;
+    for g in ghosts.iter().copied() {
         copy.x = player.x + g.offset.x;
         copy.y = player.y + g.offset.y;
         // The ghost is a full `DrawPlayer` at the offset position with the
@@ -6779,7 +6973,7 @@ pub(crate) fn draw_dodge_afterimages(
         // `PlayerDrawLayers.cs:3089`/`:4009`: `shadow != 0` suppresses the
         // held item, so the ghost copies pass an empty hand.
         let mut layers = player_draw_layers_with_shadow(
-            assets, lookups, &copy, None, armor, light, style, anim_time, g.shadow,
+            assets, lookups, &*copy, None, armor, light, style, anim_time, g.shadow,
             player.misc_counter, mouse_text_color, world, raw_hair_tiles, liquid_color,
         );
         // `DrawPlayer_36_CTG` (`:4053`), `DrawPlayer_26_SolarShield` (`:3132`)
@@ -6935,9 +7129,10 @@ fn preview_stack_positions(pos: [f32; 2], scale: f32, body: u32) -> ([f32; 2], [
 /// [`crate::ui::char_creation::preview_body_top_left`]). The preview faces right —
 /// `PreparePreview_Main`'s `direction = 1` (`UICharacterCreation.cs:616`).
 ///
-/// The caller passes the variant's own [`PlayerAssets`] (`ui::char_creation::
-/// variant_player_assets`) — the world draw ([`draw_player`]) resolves the
-/// same chain itself for `player.skinVariant != 0`. `hair_style` selects the
+/// The caller passes the variant's own [`PlayerAssets`] (the cached
+/// `Lookups::player_sheets` parts, `ui::char_creation::variant_preview_parts`)
+/// — the world draw ([`draw_player`]) resolves the same cached tables itself
+/// for `player.skinVariant != 0`. `hair_style` selects the
 /// `Player_Hair_{hair+1}` strip. `female` selects
 /// the +2 composite row (`PlayerDrawSet.cs:2040-2042`) for a caller that does
 /// hold a female sheet; the base `Player_0_*` set is variant 0 (male), so the
@@ -7317,6 +7512,18 @@ fn map_head_base_local(player: &Player) -> [f32; 2] {
     ]
 }
 
+/// C0934 — `PlayerDrawHelper.cs:38-48`: the `HairShader` arm applies `cHead`
+/// to the hair only when `player.head == 0` (Familiar Wig, `ArmorIDs.cs:33`);
+/// at `head == -1` (the default "no helmet", `Player.cs:1648`) C# applies
+/// `Armor.Apply(0)`.
+fn map_hair_dye(head: i16, c_head: u32) -> u32 {
+    if head == 0 {
+        c_head
+    } else {
+        0
+    }
+}
+
 /// One `PlayerDrawHeadLayers` quad: flipped UV, target-local top-left, size,
 /// tint and dye shader id (`DrawData.shader`, 0 = plain; A07-0057).
 type MapHeadLayer = ([f32; 4], [f32; 2], [f32; 2], [f32; 4], u32);
@@ -7457,6 +7664,25 @@ pub(crate) fn draw_player_map_icon(
         .copied()
         .flatten()
         .or(assets.hair_alt);
+    // C0445 — `PlayerDrawHeadSet.cs:106` + `PlayerDrawHeadLayers.cs:54-56`:
+    // `TextureAssets.Players[drawinfo.skinVar, 0/1/2]` — a non-zero
+    // `skin_variant` draws its own head, eye whites and eyes sheets (resolved
+    // through the same CopyVariant/display-doll alias name as the world draw).
+    let variant_part = |part: u8| -> Option<BgTex> {
+        if player.skin_variant == 0 {
+            return None;
+        }
+        map_sheet_tex(
+            r,
+            &crate::ui::char_creation::player_part_sheet_name(
+                player.skin_variant.min(11),
+                part,
+            ),
+        )
+    };
+    let head_tex = variant_part(0).or(assets.head);
+    let eye_whites_tex = variant_part(1).or(assets.eye_whites);
+    let eyes_tex = variant_part(2).or(assets.eyes);
 
     // The worn head / face slots the draw reads (`Player.head`/`face`/`faceHead`
     // resolved like the world draw): the effective armor trio, `visible_accessory_slots`
@@ -7486,9 +7712,10 @@ pub(crate) fn draw_player_map_icon(
     // carries the C# `cHead/cFace/cFaceHead/cFaceMask/cFaceFlower/cBeard/
     // cUnicornHorn/cAngelHalo` / `skinDyePacked` (`PlayerDrawHeadLayers.cs:25-443`,
     // applied by `SetShaderForData`, `PlayerDrawHelper.cs:29-60`). Hair keeps
-    // `hairShaderPacked` in C#: the port has no HairShader pass; with no
-    // helmet (`head <= 0` = C# `head == 0`) C# applies `cHead` to the hair,
-    // otherwise the HairShader path stays the documented residual (0).
+    // `hairShaderPacked` in C#: the port has no HairShader pass; only with the
+    // Familiar Wig (`head == 0`) does C# apply `cHead` to the hair
+    // (`PlayerDrawHelper.cs:38-48`), otherwise the HairShader path stays the
+    // documented residual (0). C0934.
 
     // `PlayerDrawHeadSet.cs:185-191`: hair settings (the 5th out is the
     // `drawsBackHairWithoutHeadgear` set the source names
@@ -7522,7 +7749,7 @@ pub(crate) fn draw_player_map_icon(
     let d_beard = acc.c_beard;
     let d_unicorn = acc.c_unicorn_horn;
     let d_halo = acc.c_angel_halo;
-    let d_hair = if head <= 0 { d_head } else { 0 };
+    let d_hair = map_hair_dye(head, d_head);
 
     // Target-local top-left relative to the 84x84 target centre `(42, 42)`.
     let base = map_head_base_local(player);
@@ -7579,9 +7806,9 @@ pub(crate) fn draw_player_map_icon(
             );
         }
     } else if !hides {
-        map_push_layer(&mut layers, assets.head.as_ref(), 56.0, base, skin, flip, d_skin);
-        map_push_layer(&mut layers, assets.eye_whites.as_ref(), 56.0, base, eye_white, flip, 0);
-        map_push_layer(&mut layers, assets.eyes.as_ref(), 56.0, base, eye, flip, 0);
+        map_push_layer(&mut layers, head_tex.as_ref(), 56.0, base, skin, flip, d_skin);
+        map_push_layer(&mut layers, eye_whites_tex.as_ref(), 56.0, base, eye_white, flip, 0);
+        map_push_layer(&mut layers, eyes_tex.as_ref(), 56.0, base, eye, flip, 0);
         // `PlayerDrawHeadLayers.cs:57-60`: `yoraiz0rDarkness` (item 3581 / head
         // 267, `Player.cs:37315`/`:37506`) overlays the eyes with `Extra[67]`
         // in `colorHead` (skin colour).
@@ -8112,10 +8339,14 @@ pub(crate) fn draw_npc_health_bars(
         }
         // `position += netOffset` (`Main.cs:47061`, restored at `:47339`) —
         // the same smoothed draw position `draw_npcs` uses.
-        let n_owned = npc.offset_clone();
+        // C0084 — only build the shifted copy when the network accumulator is
+        // non-zero (the C# mutates `position += netOffset` in place,
+        // `Main.cs:22754`/`:47061`, never copies the NPC).
+        let n_owned;
         let n: &Npc = if npc.net_offset == Vec2::ZERO {
             npc
         } else {
+            n_owned = npc.offset_clone();
             &n_owned
         };
         let (w, h) = n.size();
@@ -8618,8 +8849,8 @@ fn npc_in_pass(npc: &Npc, moon_moon: &[bool], idx: usize, pass: NpcDrawPass) -> 
         NpcDrawPass::NPCProjectiles => {
             matches!(npc.kind, NpcKind::SolarFlare | NpcKind::SolarGoop)
         }
-        NpcDrawPass::CaptureBehind => npc.behind_tiles,
-        NpcDrawPass::CaptureFront => !npc.behind_tiles,
+        NpcDrawPass::CaptureBehind => !npc.hide && npc.behind_tiles,
+        NpcDrawPass::CaptureFront => !npc.hide && !npc.behind_tiles,
     }
 }
 
@@ -8645,6 +8876,42 @@ fn npc_draw_order(npcs: &[Npc]) -> Vec<usize> {
         _ => 1,
     });
     order
+}
+
+/// C0928 — true when any slot holds the Golem body or one of its parts
+/// (`npc_draw_order`'s key only varies for those five kinds).
+fn has_golem_family(npcs: &[Npc]) -> bool {
+    npcs.iter().any(|n| {
+        matches!(
+            n.kind,
+            NpcKind::Golem
+                | NpcKind::GolemHead
+                | NpcKind::GolemFistLeft
+                | NpcKind::GolemFistRight
+                | NpcKind::GolemHeadFree
+        )
+    })
+}
+
+/// C0928 — `draw_npcs`'s slot walk without a heap `Vec` for the default
+/// passes: a borrowed sorted order (Moon Moon / Golem family) or a range
+/// (`Main.cs:22748`'s reverse `maxNPCs - 1 -> 0` / the ascending crystal pass).
+enum NpcDrawIndices<'a> {
+    Slice(std::slice::Iter<'a, usize>),
+    Forward(std::ops::Range<usize>),
+    Reverse(std::iter::Rev<std::ops::Range<usize>>),
+}
+
+impl Iterator for NpcDrawIndices<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            NpcDrawIndices::Slice(it) => it.next().copied(),
+            NpcDrawIndices::Forward(it) => it.next(),
+            NpcDrawIndices::Reverse(it) => it.next(),
+        }
+    }
 }
 
 /// `NPC.ShouldEmpressBeEnraged`'s remix scan (`NPC.cs:46494-46502`): the
@@ -9295,17 +9562,86 @@ fn npc_trail_pos(old: Vec2, w: f32, h: f32, fw: f32, fh: f32, scale: f32, num47:
     ]
 }
 
+/// C0437 — `Main.cs:26360-26364`: the Martian Officer (383) draws its linked
+/// Force Bubble (`Npc[384]`, `Main.cs:26363`) overlay while the bubble is a
+/// live slot. The port links the pair through `carrier_uid` (the C#
+/// `ai[2] = slot + 1` stand-in, the list compacts); a synced `ai[2]` slot is
+/// honoured too.
+fn martian_officer_bubble_linked(n: &Npc, npcs: &[Npc]) -> bool {
+    if n.kind != NpcKind::MartianOfficer {
+        return false;
+    }
+    let uid_link = n.carrier_uid != 0
+        && npcs
+            .iter()
+            .any(|m| m.uid == n.carrier_uid && m.kind == NpcKind::ForceBubble && m.hp > 0);
+    let slot = n.ai[2] as i32 - 1;
+    let slot_link = slot >= 0
+        && npcs
+            .get(slot as usize)
+            .is_some_and(|m| m.kind == NpcKind::ForceBubble && m.hp > 0);
+    uid_link || slot_link
+}
+
+/// C0442 — `Main.cs:26666-26694` (`case 50`): King Slime's `Extra[39]`
+/// crown overlay row nudge `num307` for frame rows 0..=5 (default 0).
+fn king_slime_extra39_nudge(row: u32) -> f32 {
+    match row {
+        0 => 2.0,
+        1 => -6.0,
+        2 => 2.0,
+        3 => 10.0,
+        4 => 2.0,
+        _ => 0.0,
+    }
+}
+
 /// A07-0203 — the post-body oldPos-trail gates: Eye of Cthulhu (4,
 /// `Main.cs:26568`: `ai[1] >= 4f && ai[0] == 3f`), Goblin Summoner (471,
 /// `ai[3] < 0`), Mothron (477, speed > 9) and MothronSpawn (479, speed > 6.5).
+/// C0446 — Big Mimic family (473-476, `aiStyle == 87`, `Main.cs:26645-26660`:
+/// `ai[0]` 4/5/6).
 fn npc_trail_gate(n: &Npc) -> bool {
     match n.kind {
         NpcKind::GoblinSummoner => n.ai[3] < 0.0,
         NpcKind::Mothron => (n.vx * n.vx + n.vy * n.vy).sqrt() > 9.0,
         NpcKind::MothronSpawn => (n.vx * n.vx + n.vy * n.vy).sqrt() > 6.5,
         NpcKind::EyeOfCthulhu => n.ai[1] >= 4.0 && n.ai[0] == 3.0,
+        NpcKind::BigMimicCorruption
+        | NpcKind::BigMimicCrimson
+        | NpcKind::BigMimicHallow
+        | NpcKind::BigMimicJungle => n.ai[0] == 4.0 || n.ai[0] == 5.0 || n.ai[0] == 6.0,
         _ => false,
     }
+}
+
+/// C0446 — `NPC.GetShimmerColor` (`NPC.cs:94969-94979`): byte-truncated
+/// `* (1 - shimmerTransparency)` on all four channels while
+/// `CurrentlyShimmerTransparent()` (same `GetAlpha` tail gate).
+fn npc_shimmer_color(col: [f32; 4], n: &Npc, hunter_active: bool) -> [f32; 4] {
+    if npc_currently_shimmer_transparent(n, hunter_active) {
+        let k = (1.0 - n.shimmer_transparency).max(0.0);
+        let ch = |v: f32| ((v * 255.0).round().clamp(0.0, 255.0) as u8) as f32 * k;
+        [
+            (ch(col[0]) as u8) as f32 / 255.0,
+            (ch(col[1]) as u8) as f32 / 255.0,
+            (ch(col[2]) as u8) as f32 / 255.0,
+            (ch(col[3]) as u8) as f32 / 255.0,
+        ]
+    } else {
+        col
+    }
+}
+
+/// C0446 — the C# `(byte)(channel * mul / div)` trail fade on a colour
+/// (`Main.cs:25687-25690` for the Corruptor, `:25701-25704` for the mech
+/// bosses): integer byte multiply/divide per channel.
+fn npc_trail_scale_bytes(col: [f32; 4], mul: i32, div: i32) -> [f32; 4] {
+    let ch = |v: f32| {
+        let b = (v * 255.0).round().clamp(0.0, 255.0) as u8 as i32;
+        (b * mul / div).clamp(0, 255) as f32 / 255.0
+    };
+    [ch(col[0]), ch(col[1]), ch(col[2]), ch(col[3])]
 }
 
 /// A07-0065 / `Main.cs:23296-23301`: the Spike Ball's chain aim, written to
@@ -9345,6 +9681,22 @@ fn shimmer_trail_color(i: usize, shimmer_transparency: f32) -> [f32; 4] {
 fn hell_armored_bones_light(c: [f32; 3]) -> [f32; 3] {
     let g = ((c[1] * 255.0) as u8).max(175) as f32 / 255.0;
     [1.0, g, c[2]]
+}
+
+/// C0439 — `Main.cs:25188-25202` (Wyvern 87-92): `GetAlpha(npcColor)` with
+/// each RGB byte floored at `b11 = (byte)((tileColor.R + tileColor.G +
+/// tileColor.B) / 3)` before the draw (the alpha is untouched).
+/// CROSS_FILE: wiring needs the frame's `Main.tileColor` bytes threaded into
+/// `draw_npcs` (call sites live outside this package); `tint` is the already
+/// computed `GetAlpha` colour, `tile_color` the `process_tile_color` bytes.
+#[allow(dead_code)]
+fn wyvern_tile_color_floor(tint: [f32; 4], tile_color: [u8; 3]) -> [f32; 4] {
+    let b11 = ((tile_color[0] as u16 + tile_color[1] as u16 + tile_color[2] as u16) / 3) as u8;
+    let ch = |v: f32| {
+        let b = (v * 255.0).clamp(0.0, 255.0) as u8;
+        b.max(b11) as f32 / 255.0
+    };
+    [ch(tint[0]), ch(tint[1]), ch(tint[2]), tint[3]]
 }
 
 /// F533 c2112 (a16-202) — a default-`halfSize` (frame-centre) NPC-sheet
@@ -9532,18 +9884,13 @@ fn afterglow_is_materialise_kind(kind: NpcKind) -> bool {
     )
 }
 
-/// A07-0202 — `Main.cs:23703`: `Color.Lerp(Color.Transparent, color11, k)`
-/// with XNA `Color.Transparent == (255, 255, 255, 0)`: the RGB channels lerp
-/// from WHITE (`1 + (c - 1) * k`), the alpha from 0 (`k`). The old `c * k`
-/// read Transparent as black and gave a dark fade-in. `t` is `localAI[3]/60`.
+/// A07-0202 / C0447 — `Main.cs:23703`: `Color.Lerp(Color.Transparent,
+/// color11, k)` with FNA `Color.Transparent = new Color(0)` = (0, 0, 0, 0):
+/// the RGB channels fade from BLACK (`c * k`) and the alpha from 0 (`k`).
+/// `t` is `localAI[3]/60`.
 fn dd2_materialise_color11(c: [f32; 3], t: f32) -> [f32; 4] {
     let k = t * t;
-    [
-        1.0 + (c[0] - 1.0) * k,
-        1.0 + (c[1] - 1.0) * k,
-        1.0 + (c[2] - 1.0) * k,
-        k,
-    ]
+    [c[0] * k, c[1] * k, c[2] * k, k]
 }
 
 /// c19926/c19931 — `Main.cs:23609-23835`'s per-type switch. `None` = the
@@ -9682,8 +10029,9 @@ fn afterglow_params(n: &Npc, c: [f32; 3], anim_time: f32) -> Option<Afterglow> {
                 p.num59 = 8.0;
                 p.color10 = [127.0 / 255.0, 0.0, 1.0, 0.0];
                 p.amount2 = 1.0;
-                // A07-0202 — `:23703`: Lerp(Transparent, color11, t²) is a
-                // white fade-in (Transparent = (255,255,255,0)), not `*= t`.
+                // C0447 — `:23703`: Lerp(Transparent, color11, t²) fades from
+                // transparent black (`Color.Transparent` = (0,0,0,0)), i.e.
+                // `color11 * t²` with alpha = t².
                 p.color11 = dd2_materialise_color11(c, num72);
             }
         }
@@ -10046,6 +10394,7 @@ fn draw_npc_slime_item(
     slave: &Npc,
     npc_color: [f32; 3],
     added_rotation: f32,
+    hunter_active: bool,
     lookups: &assets::Lookups,
     camera: Vec2,
     zoom: f32,
@@ -10124,14 +10473,21 @@ fn draw_npc_slime_item(
         num10 *= 0.3;
         num8 -= 2.0;
     }
-    // `GetShimmerColor`.
-    let sh = (1.0 - slave.shimmer_transparency).max(0.0);
+    // `GetShimmerColor` (`NPC.cs:94969-94978`): only when
+    // `CurrentlyShimmerTransparent()` (`:92253-92264`) — a hostile slime under
+    // Hunter Potion stays opaque (C0925).
+    let sh = if npc_currently_shimmer_transparent(slave, hunter_active) {
+        (1.0 - slave.shimmer_transparency).max(0.0)
+    } else {
+        1.0
+    };
     let col = [col[0] * sh, col[1] * sh, col[2] * sh, col[3] * sh];
     let (cx, cy) = slave.center();
     let pos = [cx + num7, cy + slave.gfx_off_y + num8];
     let sz = [rw * num2, rh * num2];
     let origin = [sz[0] * 0.5, sz[1] * 0.5];
-    let flip = num == 539 && slave.sprite_dir < 0;
+    // `Main.cs:27577-27581`: `rCurrentNPC.direction < 0` (C0926).
+    let flip = num == 539 && slave.facing < 0;
     push_centered(
         r,
         pos,
@@ -10700,6 +11056,33 @@ fn npc_glow_tint(tint: crate::npc_glow::NpcGlowTint, n: &Npc, fade: f32) -> [f32
     }
 }
 
+/// C0927 — `Main.cs:25650-25668`: Martian Probe (399) Extra[27] ring phase
+/// `num203 = 1 - ((GlobalTimeWrappedHourly + i) % 5) / 5`.
+fn martian_probe_ring_phase(i: usize, global: f32) -> f32 {
+    1.0 - ((global + i as f32) % 5.0) / 5.0
+}
+
+/// C0927 — `Main.cs:25652-25660`: the probe ring tint `LimeGreen`, lerped to
+/// Red by `clamp(ai[1] / 20)` when `ai[0] == 1`, Red when `ai[0] == 2`,
+/// `* (1 - num203)` with `A = 0`.
+fn martian_probe_ring_color(n: &Npc, num203: f32) -> [f32; 4] {
+    let mut base = [50u8, 205, 50, 255];
+    if n.ai[0] == 1.0 {
+        let t = (n.ai[1] / 20.0).clamp(0.0, 1.0);
+        let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+        base = [lerp(50, 255), lerp(205, 0), lerp(50, 0), 255];
+    } else if n.ai[0] == 2.0 {
+        base = [255, 0, 0, 255];
+    }
+    let c = crate::render::special_tiles::xna_scale_color(base, 1.0 - num203);
+    [
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0,
+        0.0,
+    ]
+}
+
 /// The generic `Main.DrawNPC` GlowMask overlay pass, driven by the
 /// `npc_glow::NPC_GLOW_RECORDS` census (`Main.cs:23873-26888` through
 /// `npc_glow::body_glow_plan`): the `Bottom + 4 + num47 + num46 + gfxOffY`
@@ -10713,6 +11096,7 @@ fn draw_npc_glow_overlays(
     lookups: Option<&assets::Lookups>,
     c: [f32; 3],
     fade: f32,
+    anim_time: f32,
     w: f32,
     h: f32,
     fw: f32,
@@ -10863,6 +11247,38 @@ fn draw_npc_glow_overlays(
             quads += 1;
         }
     }
+    // C0927 — `Main.cs:25646-25669`: 5 pulsing Extra[27] radar rings (two
+    // copies each), LimeGreen -> Red by `ai[0]`, scale `num203 * 4`, origin
+    // `(10, 48)`, rotation PI/2, A = 0.
+    if n.kind == NpcKind::MartianProbe {
+        if let Some((buv, bw, bh)) = lookups.glow_frame_uv("Extra_27") {
+            let global = anim_time % 3600.0;
+            let (cx, cy) = n.center();
+            let pivot = [cx, cy + n.gfx_off_y + 2.0];
+            for i in 0..5usize {
+                let num203 = martian_probe_ring_phase(i, global);
+                let col = martian_probe_ring_color(n, num203);
+                let s = num203 * 4.0;
+                let size = [bw * s, bh * s];
+                let origin = [10.0 * s, 48.0 * s];
+                for _ in 0..2 {
+                    push_centered(
+                        r,
+                        pivot,
+                        size,
+                        origin,
+                        buv,
+                        col,
+                        std::f32::consts::FRAC_PI_2,
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+    }
     // A02-0071 — `Main.cs:25673-25678`: MartianProbe 399's Extra[20] status
     // indicator (`Frame(1, 4, 0, (int)ai[0] + 1)`) and its GlowMask[101] twin,
     // drawn 18+6 px below the body anchor with GetAlpha / (127-alpha/2) tint.
@@ -11003,6 +11419,51 @@ fn solar_selenian_glow_trail_row(npc_row: i32, i: i32) -> i32 {
 fn solar_selenian_glow_trail_tint(i: i32) -> [f32; 4] {
     let v = (255 * (10 - i) / 20) as f32 / 255.0;
     [v, v, v, 0.0]
+}
+
+/// C0929/C1156 — `Main.cs:25711-25720`: SolarSroller (417) oldPos trail
+/// scale `Lerp(0.5, 1, (5 - i) / 6)`.
+fn solar_sroller_trail_scale(i: i32) -> f32 {
+    0.5 + (1.0 - 0.5) * ((5 - i) as f32 / 6.0)
+}
+
+/// C0930/C1156 — `Main.cs:25760-25764`: SolarCorite (418) Extra[55] ring row
+/// `(num212 - i) mod 4`.
+fn solar_corite_ring_row(num212: i32, i: i32) -> i32 {
+    (num212 - i).rem_euclid(4)
+}
+
+/// C0930/C1156 — `Main.cs:25771`: SolarCorite ring scale
+/// `Lerp(0.1, 1.2, (10 - i) / 10)`.
+fn solar_corite_ring_scale(i: i32) -> f32 {
+    0.1 + (1.2 - 0.1) * ((10 - i) as f32 / 10.0)
+}
+
+/// C0930/C1156 — `Main.cs:25750-25766`: SolarCorite ring colour:
+/// `Lerp(Gold, OrangeRed, num214)` then `Lerp(.., Blue, i / 12)`,
+/// `A = 64 * num214`, byte fade `(10 - i) / 20`, then `* num214`.
+fn solar_corite_ring_color(i: i32, ai1: f32) -> [f32; 4] {
+    let num214 = (ai1 / 45.0).min(1.0);
+    let lerp = |a: u8, b: u8, t: f32| -> u8 {
+        let t = t.clamp(0.0, 1.0);
+        (a as f32 + (b as f32 - a as f32) * t) as u8
+    };
+    let r0 = lerp(255, 255, num214);
+    let g0 = lerp(215, 69, num214);
+    let b0 = lerp(0, 0, num214);
+    let t2 = (i as f32 / 12.0).clamp(0.0, 1.0);
+    let r = lerp(r0, 0, t2);
+    let g = lerp(g0, 0, t2);
+    let b = lerp(b0, 255, t2);
+    let a = (64.0 * num214) as u8;
+    let fade = |v: u8| -> u8 { (v as i32 * (10 - i) / 20).clamp(0, 255) as u8 };
+    let mul = |v: u8| -> u8 { (v as f32 * num214) as u8 };
+    [
+        mul(fade(r)) as f32 / 255.0,
+        mul(fade(g)) as f32 / 255.0,
+        mul(fade(b)) as f32 / 255.0,
+        mul(fade(a)) as f32 / 255.0,
+    ]
 }
 
 /// A02-0072 — `Main.cs:24068` (551), `24440/24452` (564/565), `24832` (402's
@@ -11214,6 +11675,67 @@ fn draw_npc_dedicated_glow_overlays(
                 quads += 1;
             }
         }
+        // C0436 — `Main.cs:26444-26520`: Ray Gunner (382)'s Extra[1] 30x42
+        // rider/gun cell at row `44 * num276`; `zero5`/`origin25` tables keyed
+        // on the body frame row and `num276` (`ai[2] - 1`, 2 default, 3 while
+        // moving vertically), flip mirrors the X offset and origin.
+        NpcKind::RayGunner => {
+            let row = n.frame() as i32;
+            let (tx, ty) = match row {
+                0 => (8.0, 30.0),
+                1 => (6.0, 68.0),
+                2 => (8.0, 120.0),
+                3 => (6.0, 166.0),
+                4 => (6.0, 214.0),
+                5 => (8.0, 260.0),
+                6 => (14.0, 304.0),
+                7 => (14.0, 350.0),
+                8 => (10.0, 396.0),
+                _ => (0.0, 0.0),
+            };
+            let hs_x = (size_unscaled[0] as i32 / 2) as f32;
+            let hs_y = (frame_h as i32 / 2) as f32;
+            let mut num276 = 2i32;
+            if n.ai[2] > 0.0 {
+                num276 = n.ai[2] as i32 - 1;
+            }
+            if n.vy != 0.0 {
+                num276 = 3;
+            }
+            let (mut ox, oy) = match num276 {
+                0 => (10.0, 18.0),
+                1 | 2 | 3 => (8.0, 20.0),
+                4 => (6.0, 18.0),
+                _ => (0.0, 0.0),
+            };
+            let flipped = flip_dir > 0;
+            let zero_x_inner = tx - hs_x;
+            let zero_x = if flipped { -zero_x_inner } else { zero_x_inner };
+            let zero_y = ty - frame_h * row as f32 - hs_y;
+            if flipped {
+                ox = 30.0 - ox;
+            }
+            let (cx, cy) = n.center();
+            let p = [cx + zero_x, cy + zero_y + n.gfx_off_y];
+            let uvy = 44 * num276.max(0);
+            let gsize = [30.0 * n.scale, 42.0 * n.scale];
+            let gorigin = [ox * n.scale, oy * n.scale];
+            if let Some(euv) = lookups.glow_uv("Extra_1", 0, uvy, 30, 42) {
+                push_centered(
+                    r,
+                    p,
+                    gsize,
+                    gorigin,
+                    flip_uv(euv, flipped),
+                    tint,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
         _ => {}
     }
     quads
@@ -11272,12 +11794,19 @@ pub(crate) fn draw_npcs(
     // both MoonMoon and the Eternia Crystal pass keep ascending order
     // (c19875). The Golem family's reverse spawn slot is restored by
     // `npc_draw_order` (c2104).
-    let order: Vec<usize> = if pass == NpcDrawPass::MoonMoon {
-        moon_order
+    // C0928 — only the Moon Moon pass, the Golem family and the ascending
+    // crystal pass need an index Vec; the common reverse walk allocates none.
+    let mut order_owned: Option<Vec<usize>> = None;
+    let order = if pass == NpcDrawPass::MoonMoon {
+        order_owned = Some(moon_order);
+        NpcDrawIndices::Slice(order_owned.as_ref().unwrap().iter())
     } else if pass == NpcDrawPass::BehindNonSolid {
-        (0..npcs.len()).collect()
+        NpcDrawIndices::Forward(0..npcs.len())
+    } else if has_golem_family(npcs) {
+        order_owned = Some(npc_draw_order(npcs));
+        NpcDrawIndices::Slice(order_owned.as_ref().unwrap().iter())
     } else {
-        npc_draw_order(npcs)
+        NpcDrawIndices::Reverse((0..npcs.len()).rev())
     };
     // c2088: the HallowBoss draw's remix enrage scan (`NPC.cs:46494-46502`)
     // reads the FIRST type-636 slot, resolved from the live NPC list.
@@ -11285,7 +11814,7 @@ pub(crate) fn draw_npcs(
     // A07-0060 — `Main.cs:22759`'s `flag`: the Twins' Chain12 pre-pass runs
     // only for the FIRST 125/126 slot that reaches this DrawNPCs pass.
     let mut twin_chain_done = false;
-    for &idx in &order {
+    for idx in order {
         let npc = &npcs[idx];
         // `Main.cs:22333-22336` - the `hide` + `behindTiles` filter, plus
         // the cache-layer membership (`CacheNPCDraws`, `:38080-38146`).
@@ -11296,10 +11825,14 @@ pub(crate) fn draw_npcs(
         // (`Main.cs:22335`, restored at `:22450`) — the port clones the NPC
         // and adds the accumulator to its position, which every arm derives
         // its anchor from. Zero on the host / single-player.
-        let n_owned = npc.offset_clone();
+        // C0084 — only build the shifted copy when the network accumulator is
+        // non-zero (the C# mutates `position += netOffset` in place,
+        // `Main.cs:22754`/`:47061`, never copies the NPC).
+        let n_owned;
         let n: &Npc = if npc.net_offset == Vec2::ZERO {
             npc
         } else {
+            n_owned = npc.offset_clone();
             &n_owned
         };
         // A07-0060 — `Main.cs:22757-22804`: the Twins' flesh/chain link
@@ -11834,10 +12367,7 @@ pub(crate) fn draw_npcs(
             // The bubble: `Main.DrawNPCDirect`'s `if (type == 384) break`
             // (`Main.cs:25041-25044`) — the bubble NEVER draws on its own
             // path; the Officer's arm draws NPC_384 as its shield overlay
-            // (`Main.cs:25773-25777`, gated on the Officer's ai[2] owner
-            // slot). The overlay rides the Officer's AI/draw wave — until
-            // then the bubble draws nothing, exactly like the C#'s own
-            // pass.
+            // (`Main.cs:26357-26364`, gated on the live owner link; C0437).
             NpcKind::ForceBubble => (None, 40.0, [18.0, 40.0], [n.x, n.y]),
             // The Tesla Turret: the 2-frame NPC_387 strip over the 20x50
             // frames (`Main.npcFrameCount[387]` = 2). The C#'s
@@ -12668,8 +13198,9 @@ pub(crate) fn draw_npcs(
             // The Frost Moon family (`S1-F-13c` slice B): the same generic
             // centre anchor + `SetFrameSize` row height (`FROST_SHEETS`
             // rows). The Ice Queen's `IceQueen` face + four velocity trail
-            // ghosts (`:26275-26281`) stay parked like the pumpkin bosses'
-            // TreeFace/PumpkingFace faces (ANALYSIS).
+            // ghosts (`:26275-26281`) stay parked (ANALYSIS); the pumpkin
+            // bosses' PumpkingFace/TreeFace overlays are ported in the
+            // post-body pass below.
             NpcKind::IceQueen
             | NpcKind::ElfCopter
             | NpcKind::Nutcracker
@@ -14732,10 +15263,10 @@ pub(crate) fn draw_npcs(
         } else if matches!(n.kind, NpcKind::DD2WitherBeast | NpcKind::DD2WitherBeastT3)
             && n.local_ai[3] < 60.0
         {
-            // A07-0202 — `Main.cs:23695-23703`: while the Wither Beast (568/
-            // 569) materialises (`localAI[3] < 60`), `color11 = Lerp(
-            // Transparent, npcColor, t²)` — a WHITE fade-in, because XNA
-            // `Color.Transparent` is (255,255,255,0) — before `GetAlpha`
+            // A07-0202 / C0447 — `Main.cs:23695-23703`: while the Wither Beast
+            // (568/569) materialises (`localAI[3] < 60`), `color11 = Lerp(
+            // Transparent, npcColor, t²)` — a fade-in from transparent BLACK,
+            // because FNA `Color.Transparent` is (0,0,0,0) — before `GetAlpha`
             // (`NPC.cs:94695-94699`); the GetAlpha tail shimmer factor
             // (`:94951-94957`) still applies.
             let t = (n.local_ai[3] / 60.0).max(0.0);
@@ -15865,7 +16396,17 @@ pub(crate) fn draw_npcs(
             && n.ai[0] as i32 != -999
         {
             if let Some(lookups) = lookups {
-                quads += draw_npc_slime_item(r, n, c, 0.0, lookups, camera, zoom, screen);
+                quads += draw_npc_slime_item(
+                    r,
+                    n,
+                    c,
+                    0.0,
+                    empress_ctx.map_or(false, |e| e.hunter_active),
+                    lookups,
+                    camera,
+                    zoom,
+                    screen,
+                );
             }
         }
         // c19928 — `Main.cs:24343-24364` (`else if (type == 594)`): the
@@ -15888,6 +16429,7 @@ pub(crate) fn draw_npcs(
                             slave,
                             c,
                             n.rotation,
+                            empress_ctx.map_or(false, |e| e.hunter_active),
                             lookups,
                             camera,
                             zoom,
@@ -16022,6 +16564,70 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
+        // C0446 — `Main.cs:25681-25694`: the Corruptor (94) draws three
+        // oldPos[1,3,5] copies AHEAD of the body: `GetAlpha(npcColor)` scaled
+        // by the integer `(10 - i) / 15`, then `GetShimmerColor`.
+        if n.kind == NpcKind::Corruptor {
+            let hunter = empress_ctx.map_or(false, |e| e.hunter_active);
+            for i in [1usize, 3, 5] {
+                let col = npc_trail_scale_bytes(tint, 10 - i as i32, 15);
+                let col = npc_shimmer_color(col, n, hunter);
+                let p = npc_trail_pos(
+                    n.old_pos[i],
+                    w,
+                    h,
+                    size_unscaled[0],
+                    size_unscaled[1],
+                    scale,
+                    0.0,
+                );
+                push_npc_copy_tl(r, p, size, uv, col, n.rotation, camera, zoom, screen);
+                quads += 1;
+            }
+        }
+        // C0446 — `Main.cs:25695-25707`: the mech bosses (125-131, Probe 139
+        // with `ai[3] == 0`, and 140) draw five oldPos[9,7,5,3,1] copies
+        // AHEAD of the body: `GetAlpha(npcColor)` scaled by `(10 - i) / 20`,
+        // anchored/rotated on `halfSize` (the Twins' 55x107 override).
+        if matches!(
+            n.kind,
+            NpcKind::Retinazer
+                | NpcKind::Spazmatism
+                | NpcKind::SkeletronPrime
+                | NpcKind::PrimeCannon
+                | NpcKind::PrimeSaw
+                | NpcKind::PrimeVice
+                | NpcKind::PrimeLaser
+                | NpcKind::PossessedArmor
+        ) || (n.kind == NpcKind::Probe && n.ai[3] == 0.0)
+        {
+            let half = npc_rotation_origin(n, frame_h, size);
+            for i in (1..=9usize).rev().step_by(2) {
+                let col = npc_trail_scale_bytes(tint, 10 - i as i32, 20);
+                let p = npc_trail_pos(
+                    n.old_pos[i],
+                    w,
+                    h,
+                    size_unscaled[0],
+                    size_unscaled[1],
+                    scale,
+                    0.0,
+                );
+                push_centered(
+                    r,
+                    [p[0] + half[0], p[1] + half[1]],
+                    size,
+                    half,
+                    uv,
+                    col,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
         // A02-0071 — `Main.cs:25721-25743`: SolarSelenian (419) draws 7
         // oldPos GlowMask[154] copies AHEAD of the body while `ai[2] <= -9f`;
         // rows `((frameRow - 3 - i) mod 3) + 5`, white `(10 - i)/20` a=0,
@@ -16057,6 +16663,85 @@ pub(crate) fn draw_npcs(
                         fuv,
                         solar_selenian_glow_trail_tint(i),
                         n.old_rot[i as usize],
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+        // C0929/C1156 — `Main.cs:25708-25721`: SolarSroller (417) draws six
+        // oldPos[5..0] body copies AHEAD of the body while `ai[0] == 6`:
+        // GetAlpha scaled by `(10 - i) / 20`, rotation `oldRot[i]`, scale
+        // `Lerp(0.5, 1, (5 - i) / 6)`, origin halfSize.
+        if n.kind == NpcKind::SolarSroller && n.ai[0] == 6.0 {
+            let fw = size_unscaled[0];
+            let fh = size_unscaled[1];
+            let half = [((fw as i32) / 2) as f32, ((fh as i32) / 2) as f32];
+            let half_body = [half[0] * scale, half[1] * scale];
+            for i in (0..=5i32).rev() {
+                let s9 = solar_sroller_trail_scale(i);
+                let col = npc_trail_scale_bytes(tint, 10 - i, 20);
+                let p = npc_trail_pos(n.old_pos[i as usize], w, h, fw, fh, scale, 0.0);
+                push_centered(
+                    r,
+                    [p[0] + half_body[0], p[1] + half_body[1]],
+                    [fw * s9, fh * s9],
+                    [half[0] * s9, half[1] * s9],
+                    uv,
+                    col,
+                    n.old_rot[i as usize],
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // C0930/C1156 — `Main.cs:25744-25775`: SolarCorite (418) draws seven
+        // oldPos[6..0] Extra[55] rings AHEAD of the body while `ai[0]` is 2
+        // or 4: gold -> orangered -> blue by `ai[1]`, frame row
+        // `(num212 - i) mod 4`, scale `Lerp(0.1, 1.2, (10 - i) / 10)`,
+        // rotation `oldRot[i] - PI/2 * spriteDirection`, origin
+        // `(Width/2, Height/8 + 14)` on the Extra sheet. The sheet needs
+        // `Extra_55` in `assets::GLOW_SHEET_NAMES` (CROSS_FILE C0930).
+        if n.kind == NpcKind::SolarCorite && (n.ai[0] == 2.0 || n.ai[0] == 4.0) {
+            if let Some((_, ew, eh)) = lookups.and_then(|l| l.glow_frame_uv("Extra_55")) {
+                let ew_i = ew as i32;
+                let cell_h = ((eh as i32) / 4).max(1);
+                let origin_x = (ew_i / 2) as f32;
+                let origin_y = ((eh as i32) / 8 + 14) as f32;
+                let fw = size_unscaled[0];
+                let fh = size_unscaled[1];
+                let half = [((fw as i32) / 2) as f32, ((fh as i32) / 2) as f32];
+                let half_body = [half[0] * scale, half[1] * scale];
+                let num212 = ((n.ai[1] as i32) / 2) % 4;
+                let num213 = -std::f32::consts::FRAC_PI_2 * n.sprite_dir as f32;
+                for i in (0..=6i32).rev() {
+                    let row = solar_corite_ring_row(num212, i);
+                    let Some(fuv) = lookups.and_then(|l| {
+                        l.glow_uv(
+                            "Extra_55",
+                            0,
+                            cell_h * row,
+                            ew_i.max(1) as u32,
+                            cell_h as u32,
+                        )
+                    }) else {
+                        continue;
+                    };
+                    let fuv = flip_uv(fuv, flip_dir > 0);
+                    let s9 = solar_corite_ring_scale(i);
+                    let p = npc_trail_pos(n.old_pos[i as usize], w, h, fw, fh, scale, 0.0);
+                    push_centered(
+                        r,
+                        [p[0] + half_body[0], p[1] + half_body[1]],
+                        [ew * s9, cell_h as f32 * s9],
+                        [origin_x * s9, origin_y * s9],
+                        fuv,
+                        solar_corite_ring_color(i, n.ai[1]),
+                        n.old_rot[i as usize] + num213,
                         camera,
                         zoom,
                         screen,
@@ -16703,6 +17388,8 @@ pub(crate) fn draw_npcs(
         // A07-0203 — `Main.cs:26568-26580`: Eye of Cthulhu (4) joins them
         // while dashing (`ai[1] >= 4 && ai[0] == 3`), no row shift and origin
         // `halfSize` ((55,107) override, `npc_rotation_origin`) as in C#.
+        // C0446 — Big Mimic (473-476, aiStyle 87) joins in ai[0] 4/5/6 with
+        // `GetShimmerColor` on the byte trail fade (`Main.cs:26645-26660`).
         if npc_trail_gate(n) {
             let len = n.trail_len.clamp(1, n.old_pos.len());
             let rows = npc_rows(texture_net_id(n.kind));
@@ -16724,7 +17411,23 @@ pub(crate) fn draw_npcs(
                     scale,
                     num47,
                 );
-                let col = npc_trail_color(c, i as i32);
+                let col = if matches!(
+                    n.kind,
+                    NpcKind::BigMimicCorruption
+                        | NpcKind::BigMimicCrimson
+                        | NpcKind::BigMimicHallow
+                        | NpcKind::BigMimicJungle
+                ) {
+                    // C0446 — `Main.cs:26652-26657`: `GetShimmerColor` over
+                    // the byte `0.5 * npcColor * (10 - i) / 20` trail colour.
+                    npc_shimmer_color(
+                        npc_trail_color(c, i as i32),
+                        n,
+                        empress_ctx.map_or(false, |e| e.hunter_active),
+                    )
+                } else {
+                    npc_trail_color(c, i as i32)
+                };
                 let tuv = if frame_shift {
                     npc_trail_frame_uv(tex, rows, n.frame(), i as u32, flip_dir > 0)
                 } else {
@@ -17149,6 +17852,77 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
+        // C0442 — `Main.cs:26666-26694` (`case 50`): King Slime's Extra[39]
+        // crown overlay after the body, `Center + (0, gfxOffY - (70 - num307)
+        // * scale)`, origin = sheet size/2, scale 1, raw npcColor.
+        if n.kind == NpcKind::KingSlime {
+            if let Some((euv, ew, eh)) = lookups.and_then(|l| l.glow_frame_uv("Extra_39")) {
+                let (cx, cy) = n.center();
+                let num307 = king_slime_extra39_nudge(n.frame());
+                let center = [cx, cy + n.gfx_off_y - (70.0 - num307) * n.scale];
+                push_centered(
+                    r,
+                    center,
+                    [ew, eh],
+                    [ew * 0.5, eh * 0.5],
+                    flip_uv(euv, flip_dir > 0),
+                    [c[0], c[1], c[2], 1.0],
+                    0.0,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // C0440 — `Main.cs:26264-26273` (`type == 325`): Mourning Wood's
+        // TreeFace overlay on the body anchor/frame — `Color.White` copy then
+        // nine `(110 - i*10)` grey copies at `rand.Next(-10, 11) * 0.2` per
+        // axis (18 `Main.rand` rolls, C# order after Pumpking's). Same
+        // rotated-pivot path as the Pumpking face above.
+        if n.kind == NpcKind::MourningWood {
+            if let Some((_, tw, _)) = lookups.and_then(|l| l.glow_frame_uv("TreeFace")) {
+                let sy = (n.frame() as i32) * frame_h as i32;
+                if let Some(fuv) = lookups.and_then(|l| {
+                    l.glow_uv("TreeFace", 0, sy, tw as u32, frame_h as u32)
+                }) {
+                    let fuv = flip_uv(fuv, flip_dir > 0);
+                    let origin = npc_rotation_origin(n, frame_h, size);
+                    for i in 0..10u32 {
+                        let (copy_pos, color) = if i == 0 {
+                            (pos, [1.0, 1.0, 1.0, 1.0])
+                        } else {
+                            let k = (110 - i * 10) as f32 / 255.0;
+                            let jx = rng.next_range(-10, 11) as f32 * 0.2;
+                            let jy = rng.next_range(-10, 11) as f32 * 0.2;
+                            ([pos[0] + jx, pos[1] + jy], [k, k, k, k])
+                        };
+                        if n.rotation != 0.0 {
+                            let pivot = snap_to_screen(
+                                [copy_pos[0] + origin[0], copy_pos[1] + origin[1]],
+                                camera,
+                                zoom,
+                                screen,
+                            );
+                            let (s, co) = n.rotation.sin_cos();
+                            let top_left = [
+                                pivot[0] - (origin[0] * co - origin[1] * s),
+                                pivot[1] - (origin[0] * s + origin[1] * co),
+                            ];
+                            r.push_sprite_rot(top_left, size, fuv, color, n.rotation);
+                        } else {
+                            r.push_sprite(
+                                snap_to_screen(copy_pos, camera, zoom, screen),
+                                size,
+                                fuv,
+                                color,
+                            );
+                        }
+                        quads += 1;
+                    }
+                }
+            }
+        }
         // A07-0073 — `Main.cs:26306-26313`: the Reaper (253) draws its
         // `ReaperEye` overlay AFTER the body at the generic anchor with
         // `+3f` instead of `+4f` (and `num47` only), `Color.White`, the
@@ -17311,6 +18085,7 @@ pub(crate) fn draw_npcs(
             lookups,
             c,
             fade,
+            anim_time,
             w,
             h,
             tex.w,
@@ -17339,6 +18114,33 @@ pub(crate) fn draw_npcs(
             zoom,
             screen,
         );
+        // C0437 — `Main.cs:26357-26364`: Martian Officer (383) draws its
+        // Force Bubble (`Npc[384]`, 18x40) over itself while the linked
+        // bubble is alive: same body anchor/rotation/scale/flip, origin =
+        // Npc[384].Size/2, tint (100, 100, 100, 0). The port links the pair
+        // through `carrier_uid` (the `ai[2] = slot + 1` stand-in); a synced
+        // `ai[2]` slot is honoured too.
+        if martian_officer_bubble_linked(n, npcs) {
+            if let Some(bubble) = assets.force_bubble.as_ref() {
+                let half = npc_rotation_origin(n, frame_h, size);
+                let bsize = [bubble.w * scale, bubble.h * scale];
+                let borigin = [bubble.w * 0.5 * scale, bubble.h * 0.5 * scale];
+                let bcol = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 0.0];
+                push_centered(
+                    r,
+                    [pos[0] + half[0], pos[1] + half[1]],
+                    bsize,
+                    borigin,
+                    flip_uv(bubble.uv, flip_dir > 0),
+                    bcol,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
         // A07-0204 — `Main.cs:26907-26910`: the confused "?" icon is the
         // last draw of `DrawNPCDirect`.
         if push_npc_confused_icon(r, n, assets, tex.w, frame_h, empress_ctx.map_or(false, |e| e.hunter_active), camera, zoom, screen) {
@@ -19911,7 +20713,8 @@ mod anchor_tests {
         let code = src.split("mod anchor_tests").next().unwrap_or(src);
         for needle in [
             "Main.cs:23427-23430",
-            "quads += draw_npc_slime_item(r, n, c, 0.0, lookups, camera, zoom, screen);",
+            "quads += draw_npc_slime_item(",
+            "empress_ctx.map_or(false, |e| e.hunter_active),",
             "let flag = slave.ai[0] as i32 == -999;",
             "let mut num3 = 22.0 * slave.scale;",
             "let mut num4 = 18.0 * slave.scale;",
@@ -22999,21 +23802,21 @@ mod m313_tests {
 mod a07_m317_tests {
     use super::*;
 
-    /// A07-0202 — `Main.cs:23695-23703`: `Lerp(Color.Transparent, color11,
-    /// t²)` fades in from WHITE (`Color.Transparent` = (255,255,255,0)), not
-    /// from black; the Wither Beast body tint and the DD2 materialise
-    /// `color11` both use the white-lerp.
+    /// A07-0202 / C0447 — `Main.cs:23695-23703`: `Lerp(Color.Transparent,
+    /// color11, t²)` fades in from transparent BLACK (FNA `Color.Transparent`
+    /// = `new Color(0)` = (0,0,0,0)), i.e. `c * k` with A = `k`; the Wither
+    /// Beast body tint and the DD2 materialise `color11` both use it.
     #[test]
-    fn a07_0202_dd2_materialise_color11_white_lerp() {
+    fn a07_0202_dd2_materialise_color11_black_lerp() {
         let c = [0.5f32, 0.25, 0.75];
-        // t = 30/60 = 0.5 -> k = 0.25: rgb = 1 + (c - 1) * 0.25.
+        // t = 30/60 = 0.5 -> k = 0.25: rgb = c * 0.25, alpha = 0.25.
         let got = dd2_materialise_color11(c, 0.5);
         for i in 0..3 {
-            let want = 1.0 + (c[i] - 1.0) * 0.25;
+            let want = c[i] * 0.25;
             assert!((got[i] - want).abs() < 1e-6, "ch {i}: {} vs {want}", got[i]);
         }
         assert!((got[3] - 0.25).abs() < 1e-6, "alpha = k {}", got[3]);
-        assert_eq!(dd2_materialise_color11(c, 0.0), [1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(dd2_materialise_color11(c, 0.0), [0.0, 0.0, 0.0, 0.0]);
         let end = dd2_materialise_color11(c, 1.0);
         assert!((end[0] - 0.5).abs() < 1e-6 && (end[2] - 0.75).abs() < 1e-6);
         assert_eq!(end[3], 1.0);
@@ -23023,7 +23826,7 @@ mod a07_m317_tests {
         n.local_ai[3] = 30.0;
         let p = afterglow_params(&n, c, 0.0).unwrap();
         for i in 0..3 {
-            let want = 1.0 + (c[i] - 1.0) * 0.25;
+            let want = c[i] * 0.25;
             assert!(
                 (p.color11[i] - want).abs() < 1e-6,
                 "color11[{i}] {} vs {want}",
@@ -23138,6 +23941,596 @@ mod a07_m317_tests {
         // x = 100 + 18/2 - 8 + 8 = 109; y = 100 + 40 - 40 + 4 + 20 - 32 - 20 = 72.
         assert!((zp[0] - 109.0).abs() < 1e-4, "z x {}", zp[0]);
         assert!((zp[1] - 72.0).abs() < 1e-4, "z y {}", zp[1]);
+    }
+}
+
+#[cfg(test)]
+mod a5_ch25_tests {
+    use super::*;
+
+    fn ptex(tag: f32) -> BgTex {
+        BgTex {
+            uv: [tag, 0.0, tag + 0.5, 0.5],
+            w: 10.0 + tag,
+            h: 20.0 + tag,
+        }
+    }
+
+    /// A5 C0085/C0086 — `draw_player` must not rebuild the variant sheet
+    /// tables (`variant_player_assets`, ~860 `format!` + hash lookups) or
+    /// deep-clone the base `PlayerAssets` per frame: it reads the pre-cached
+    /// `Lookups::player_sheets` (the C# `TextureAssets.Players[skinVar, part]`
+    /// index, `PlayerDrawLayers.cs:1187`) and caches the merged set.
+    #[test]
+    fn a5_c0085_draw_player_reads_cached_variant_tables() {
+        let src = include_str!("entities.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw_player(").expect("draw_player");
+        let rest = &src[at + 1..];
+        let end = rest.find("\n\n/// ").map_or(rest.len(), |i| i + 1);
+        let draw = &src[at..at + 1 + end];
+        assert!(!draw.contains("variant_player_assets("), "no per-frame rebuild");
+        assert!(!draw.contains("assets.clone()"), "no per-frame deep clone");
+        assert!(draw.contains("player_sheets"), "reads the cached sheet table");
+        assert!(draw.contains("VARIANT_ASSET_CACHE"));
+        assert!(draw.contains("variant_assets_slot("));
+        let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+        assert!(!prod.contains(concat!(
+            "let v = crate::ui::char_creation::",
+            "variant_player_assets("
+        )));
+    }
+
+    #[test]
+    fn a5_c0085_variant_body_parts_indexes_lookup_tables() {
+        let mut lookups = assets::Lookups::default();
+        lookups.player_sheets = vec![[None; 16]; 12];
+        for part in 0..16usize {
+            lookups.player_sheets[3][part] = Some(ptex(part as f32));
+        }
+        let p = variant_body_parts(&lookups, 3);
+        assert_eq!(p.len(), 15);
+        assert_eq!(p[0], Some(ptex(0.0))); // head = Players[3, 0]
+        assert_eq!(p[2], Some(ptex(2.0))); // eyes = Players[3, 2]
+        assert_eq!(p[3], Some(ptex(3.0))); // torso = Players[3, 3]
+        assert_eq!(p[9], Some(ptex(9.0))); // arm_hand = Players[3, 9]
+        assert_eq!(p[13], Some(ptex(13.0))); // arm_shirt = Players[3, 13]
+        assert_eq!(p[14], Some(ptex(15.0))); // eyelid = Players[3, 15]
+        // Out-of-range variants clamp 0..=11 like `variant_player_assets`.
+        lookups.player_sheets[11][0] = Some(ptex(99.0));
+        assert_eq!(variant_body_parts(&lookups, 99)[0], Some(ptex(99.0)));
+        assert_eq!(variant_body_parts(&lookups, 255)[0], Some(ptex(99.0)));
+        // Missing variant / missing table: None so the base Player_0_* stays.
+        assert!(variant_body_parts(&lookups, 5).iter().all(Option::is_none));
+        assert!(variant_body_parts(&assets::Lookups::default(), 3)
+            .iter()
+            .all(Option::is_none));
+    }
+
+    #[test]
+    fn a5_c0086_merge_overrides_parts_and_keeps_base_fallback() {
+        let base_head = ptex(0.1);
+        let base_torso = ptex(0.2);
+        let base_legs = ptex(0.3);
+        let base_wings = ptex(0.4);
+        let base = PlayerAssets {
+            head: Some(base_head),
+            torso: Some(base_torso),
+            legs: Some(base_legs),
+            wings: vec![Some(base_wings)],
+            ..Default::default()
+        };
+        let mut parts = [None; 15];
+        parts[0] = Some(ptex(0.5)); // variant head overrides
+        // Part 3 torso: full-sheet uv, crop 80x224 of a 160x448 sheet.
+        parts[3] = Some(BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 160.0,
+            h: 448.0,
+        });
+        // legs stays None -> base fallback.
+        let m = merge_variant_assets(&base, parts);
+        assert_eq!(m.head, parts[0]);
+        let torso = m.torso.expect("variant torso");
+        assert_eq!((torso.w, torso.h), (80.0, 224.0));
+        assert_eq!(torso.uv, [0.0, 0.0, 0.5, 0.5]);
+        assert_eq!(m.legs, Some(base_legs), "missing variant sheet keeps Player_0_*");
+        assert_eq!(m.wings, base.wings, "global tables come from the base set");
+        assert_eq!(base.head, Some(base_head), "base untouched");
+    }
+
+    #[test]
+    fn a5_c0085_variant_cache_reuses_merged_assets_per_base_and_variant() {
+        let mut lookups = assets::Lookups::default();
+        lookups.player_sheets = vec![[None; 16]; 12];
+        lookups.player_sheets[3][0] = Some(ptex(0.7));
+        lookups.player_sheets[5][0] = Some(ptex(0.8));
+        let base = PlayerAssets {
+            head: Some(ptex(0.1)),
+            ..Default::default()
+        };
+        let mut cache = Vec::new();
+        let i1 = variant_assets_slot(&mut cache, &base, &lookups, 3);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[i1].assets.head, Some(ptex(0.7)));
+        // Second draw of the same base + variant: cache hit, same slot and
+        // no rebuild (the stored merged PlayerAssets stays at the same address).
+        let ptr = &cache[i1].assets as *const PlayerAssets;
+        let i2 = variant_assets_slot(&mut cache, &base, &lookups, 3);
+        assert_eq!(i1, i2);
+        assert_eq!(cache.len(), 1);
+        assert!(std::ptr::eq(ptr, &cache[i2].assets as *const PlayerAssets));
+        // Another variant gets its own entry.
+        let i3 = variant_assets_slot(&mut cache, &base, &lookups, 5);
+        assert_ne!(i3, i1);
+        assert_eq!(cache[i3].assets.head, Some(ptex(0.8)));
+        // Out-of-range clamps to the variant-11 slot.
+        let i11 = variant_assets_slot(&mut cache, &base, &lookups, 11);
+        assert_eq!(variant_assets_slot(&mut cache, &base, &lookups, 255), i11);
+        // Missing variant sheets fall back to the base Player_0_* art.
+        let i0 = variant_assets_slot(&mut cache, &base, &lookups, 0);
+        assert_eq!(cache[i0].assets.head, Some(ptex(0.1)));
+    }
+}
+
+/// fix7 md-75 (AUDIT-5 C0084, C0436, C0437, C0439, C0440, C0442, C0444, C0445,
+/// C0446, C0447).
+#[cfg(test)]
+mod a5_md75_tests {
+    use super::*;
+
+    fn bare(kind: NpcKind) -> Npc {
+        Npc::new(kind, 100.0, 100.0, 1, 0.0)
+    }
+
+    fn code_before_tests() -> String {
+        let src = include_str!("entities.rs").replace("\r\n", "\n");
+        src.split("mod a5_md75_tests").next().unwrap_or(&src).to_string()
+    }
+
+    /// C0084 — `Main.cs:22754`/`:47061`: the `net_offset` copy is built only
+    /// when the accumulator is non-zero (no per-NPC deep clone on the
+    /// single-player/host hot path); both `draw_npcs` and the health bars use
+    /// the lazy branch.
+    #[test]
+    fn a5_c0084_offset_clone_only_when_net_offset_nonzero() {
+        let code = code_before_tests();
+        assert!(
+            !code.contains("let n_owned = npc.offset_clone();"),
+            "no unconditional deep clone before the zero check"
+        );
+        assert_eq!(code.matches("n_owned = npc.offset_clone();").count(), 2);
+        let mut at = 0;
+        let mut found = 0;
+        while let Some(i) = code[at..].find("n_owned = npc.offset_clone();") {
+            let pos = at + i;
+            let before = &code[pos.saturating_sub(260)..pos];
+            assert!(
+                before.contains("if npc.net_offset == Vec2::ZERO {"),
+                "offset_clone must sit in the non-zero branch"
+            );
+            found += 1;
+            at = pos + 1;
+        }
+        assert_eq!(found, 2, "draw_npcs + draw_npc_health_bars");
+    }
+
+    /// C0436 — `Main.cs:26444-26520`: Ray Gunner (382) draws the Extra_1
+    /// 30x42 rider/gun cell at row `44 * num276`, per-frame `zero5`/origin
+    /// tables, flip mirroring the X offset/origin.
+    #[test]
+    fn a5_c0436_ray_gunner_extra1_overlay_arm() {
+        let code = code_before_tests();
+        let at = code
+            .find("NpcKind::RayGunner => {")
+            .expect("RayGunner overlay arm");
+        let end = at + code[at..].find("_ => {}").expect("match end");
+        let arm = &code[at..end];
+        for needle in [
+            "lookups.glow_uv(\"Extra_1\", 0, uvy, 30, 42)",
+            "let zero_y = ty - frame_h * row as f32 - hs_y;",
+            "num276 = 3;",
+            "ox = 30.0 - ox;",
+            "let gsize = [30.0 * n.scale, 42.0 * n.scale];",
+            "flip_uv(euv, flipped)",
+            "let p = [cx + zero_x, cy + zero_y + n.gfx_off_y];",
+            "tint,",
+        ] {
+            assert!(arm.contains(needle), "missing {needle}");
+        }
+    }
+
+    /// C0437 — `Main.cs:26360-26364`: Martian Officer (383) draws the linked
+    /// live Force Bubble (`Npc[384]`) overlay: the `carrier_uid` link (or a
+    /// synced `ai[2]` slot), `(100,100,100,0)` tint, origin Npc[384].Size/2.
+    #[test]
+    fn a5_c0437_martian_officer_force_bubble_overlay() {
+        let mut officer = bare(NpcKind::MartianOfficer);
+        officer.uid = 10;
+        let mut bubble = bare(NpcKind::ForceBubble);
+        bubble.uid = 20;
+        bubble.hp = 100;
+        officer.carrier_uid = 20;
+        let with_bubble = [officer.clone(), bubble.clone()];
+        assert!(martian_officer_bubble_linked(&officer, &with_bubble));
+        // Dead bubble: no overlay.
+        let mut dead = bubble.clone();
+        dead.hp = 0;
+        assert!(!martian_officer_bubble_linked(&officer, &[officer.clone(), dead]));
+        // No link at all.
+        let mut alone = bare(NpcKind::MartianOfficer);
+        alone.uid = 10;
+        assert!(!martian_officer_bubble_linked(&alone, &[alone.clone()]));
+        // Synced `ai[2] = slot + 1` fallback: slot 1 is the bubble.
+        let mut synced = bare(NpcKind::MartianOfficer);
+        synced.ai[2] = 2.0;
+        let zombie = bare(NpcKind::Zombie);
+        assert!(martian_officer_bubble_linked(&synced, &[zombie.clone(), bubble.clone()]));
+        assert!(!martian_officer_bubble_linked(&synced, &[zombie.clone(), zombie]));
+        assert!(!martian_officer_bubble_linked(&bubble, &with_bubble));
+
+        let code = code_before_tests();
+        let at = code
+            .find("if martian_officer_bubble_linked(n, npcs) {")
+            .expect("officer overlay call");
+        let end = at + code[at..].find("// A07-0204").expect("overlay end");
+        let body = &code[at..end];
+        for needle in [
+            "assets.force_bubble.as_ref()",
+            "npc_rotation_origin(n, frame_h, size)",
+            "let bcol = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 0.0];",
+            "flip_uv(bubble.uv, flip_dir > 0)",
+            "[pos[0] + half[0], pos[1] + half[1]]",
+        ] {
+            assert!(body.contains(needle), "missing {needle}");
+        }
+    }
+
+    /// C0439 — `Main.cs:25188-25202`: the Wyvern RGB floor at the byte mean
+    /// of `Main.tileColor`; alpha untouched.
+    #[test]
+    fn a5_c0439_wyvern_tile_color_floor() {
+        let tint = [10.0 / 255.0, 200.0 / 255.0, 50.0 / 255.0, 0.5];
+        let got = wyvern_tile_color_floor(tint, [30, 60, 90]);
+        assert!((got[0] - 60.0 / 255.0).abs() < 1e-6, "R floored to avg");
+        assert!((got[1] - 200.0 / 255.0).abs() < 1e-6, "G already above floor");
+        assert!((got[2] - 60.0 / 255.0).abs() < 1e-6, "B floored to avg");
+        assert_eq!(got[3], 0.5, "alpha untouched");
+        let bright = wyvern_tile_color_floor([1.0, 1.0, 1.0, 1.0], [255, 255, 255]);
+        assert_eq!(bright, [1.0, 1.0, 1.0, 1.0]);
+        // Integer average truncates: (10 + 20 + 21) / 3 = 17.
+        let f = wyvern_tile_color_floor([0.0, 0.0, 0.0, 1.0], [10, 20, 21]);
+        assert!((f[0] - 17.0 / 255.0).abs() < 1e-6);
+    }
+
+    /// C0440 — `Main.cs:26264-26273`: Mourning Wood (325) draws TreeFace on
+    /// the body anchor/frame (White + nine `(110 - i*10)` grey jitter copies,
+    /// 18 `Main.rand` rolls after Pumpking's).
+    #[test]
+    fn a5_c0440_mourning_wood_treeface_overlay_and_rng() {
+        let code = code_before_tests();
+        let at = code
+            .find("if n.kind == NpcKind::MourningWood {")
+            .expect("TreeFace block");
+        let end = at + code[at..].find("// A07-0073").expect("Reaper marker");
+        let block = &code[at..end];
+        assert!(block.contains("glow_frame_uv(\"TreeFace\")"));
+        assert!(block.contains("l.glow_uv(\"TreeFace\", 0, sy, tw as u32, frame_h as u32)"));
+        assert_eq!(block.matches("rng.next_range(-10, 11)").count(), 2);
+        assert!(block.contains("for i in 0..10u32"));
+        assert!(block.contains("let k = (110 - i * 10) as f32 / 255.0;"));
+        assert!(block.contains("let origin = npc_rotation_origin(n, frame_h, size);"));
+        assert!(block.contains("flip_uv(fuv, flip_dir > 0)"));
+        let pk = code
+            .find("if let Some(face) = assets.pumpking_face.as_ref()")
+            .expect("Pumpking block");
+        assert!(pk < at, "Pumpking consumes its 18 rolls before TreeFace");
+    }
+
+    /// C0442 — `Main.cs:26666-26694`: King Slime's Extra_39 crown overlay:
+    /// `num307` per frame row, `Center + (0, gfxOffY - (70 - num307) * scale)`,
+    /// origin Size/2, scale 1, raw npcColor, body flip.
+    #[test]
+    fn a5_c0442_king_slime_extra39_crown_overlay() {
+        for (row, want) in [(0u32, 2.0f32), (1, -6.0), (2, 2.0), (3, 10.0), (4, 2.0), (5, 0.0), (6, 0.0)] {
+            assert_eq!(king_slime_extra39_nudge(row), want, "row {row}");
+        }
+        let code = code_before_tests();
+        let at = code
+            .find("glow_frame_uv(\"Extra_39\")")
+            .expect("Extra_39 overlay");
+        let start = code[..at]
+            .rfind("if n.kind == NpcKind::KingSlime {")
+            .expect("king slime block start");
+        let end = at + code[at..].find("// C0440").expect("block end");
+        let block = &code[start..end];
+        assert!(block.contains("let num307 = king_slime_extra39_nudge(n.frame());"));
+        assert!(block.contains("let center = [cx, cy + n.gfx_off_y - (70.0 - num307) * n.scale];"));
+        assert!(block.contains("flip_uv(euv, flip_dir > 0)"));
+        assert!(block.contains("[c[0], c[1], c[2], 1.0]"));
+        assert!(block.contains("[ew * 0.5, eh * 0.5]"));
+    }
+
+    /// C0444 — `PlayerDrawSet.cs:372` + `PlayerDrawLayers.cs:1187`: dodge and
+    /// armour afterimages resolve the same cached variant sheet set as
+    /// `draw_player` instead of drawing the variant-0 body.
+    #[test]
+    fn a5_c0444_dodge_afterimages_use_variant_player_assets() {
+        let code = code_before_tests();
+        let at = code
+            .find("pub(crate) fn draw_dodge_afterimages(")
+            .expect("draw_dodge_afterimages");
+        let end = at + code[at..].find("/// `LegacyPlayerRenderer.DrawGhost`").unwrap();
+        let dodge = &code[at..end];
+        assert!(dodge.contains("if player.skin_variant != 0 {"));
+        assert!(dodge.contains("VARIANT_ASSET_CACHE.with(|cache| {"));
+        assert!(dodge.contains("variant_assets_slot(&mut cache, assets, lookups, player.skin_variant)"));
+        assert!(dodge.contains("draw_dodge_afterimage_copies("));
+        assert!(!dodge.contains("assets.clone()"), "no per-frame deep clone");
+        assert!(dodge.contains(
+            "assets, lookups, &*copy, None, armor, light, style, anim_time, g.shadow,"
+        ));
+    }
+
+    /// C0445 — `PlayerDrawHeadSet.cs:106` + `PlayerDrawHeadLayers.cs:54-56`:
+    /// the map head icon resolves `Players[skin_variant, 0/1/2]` (CopyVariant /
+    /// display-doll alias) instead of always using the base head sheets.
+    #[test]
+    fn a5_c0445_map_icon_uses_variant_head_sheets() {
+        let code = code_before_tests();
+        let at = code
+            .find("pub(crate) fn draw_player_map_icon(")
+            .expect("draw_player_map_icon");
+        let end = at + code[at..].find("\n}\n").expect("end");
+        let body = &code[at..end];
+        for needle in [
+            "if player.skin_variant == 0 {",
+            "crate::ui::char_creation::player_part_sheet_name(",
+            "let head_tex = variant_part(0).or(assets.head);",
+            "let eye_whites_tex = variant_part(1).or(assets.eye_whites);",
+            "let eyes_tex = variant_part(2).or(assets.eyes);",
+            "map_push_layer(&mut layers, head_tex.as_ref(), 56.0, base, skin, flip, d_skin);",
+            "map_push_layer(&mut layers, eye_whites_tex.as_ref(), 56.0, base, eye_white, flip, 0);",
+            "map_push_layer(&mut layers, eyes_tex.as_ref(), 56.0, base, eye, flip, 0);",
+        ] {
+            assert!(body.contains(needle), "missing {needle}");
+        }
+        // The sheet names follow the CopyVariant chain and display-doll alias.
+        assert_eq!(crate::ui::char_creation::player_part_sheet_name(10, 0), "Player_10_0");
+        assert_eq!(crate::ui::char_creation::player_part_sheet_name(10, 2), "Player_10_2");
+        assert_eq!(crate::ui::char_creation::player_part_sheet_name(4, 0), "Player_0_0");
+    }
+
+    /// C0446 — `Main.cs:26645-26660` (Big Mimic 473-476, aiStyle 87, ai[0]
+    /// 4/5/6 + GetShimmerColor), `:25681-25694` (Corruptor 94) and
+    /// `:25695-25707` (mech bosses 125-131, Probe 139 ai[3]==0, 140) trails.
+    #[test]
+    fn a5_c0446_big_mimic_corruptor_and_mech_trails() {
+        for kind in [
+            NpcKind::BigMimicCorruption,
+            NpcKind::BigMimicCrimson,
+            NpcKind::BigMimicHallow,
+            NpcKind::BigMimicJungle,
+        ] {
+            let mut n = bare(kind);
+            for a in [4.0f32, 5.0, 6.0] {
+                n.ai[0] = a;
+                assert!(npc_trail_gate(&n), "{kind:?} ai[0] = {a}");
+            }
+            for a in [0.0f32, 3.0, 7.0] {
+                n.ai[0] = a;
+                assert!(!npc_trail_gate(&n), "{kind:?} ai[0] = {a}");
+            }
+        }
+        // Byte trail fade: (byte)(200 * 9 / 15) = 120, (100 * 9 / 15) = 60,
+        // (255 * 9 / 15) = 153.
+        let c = [200.0 / 255.0, 100.0 / 255.0, 1.0, 1.0];
+        let f = npc_trail_scale_bytes(c, 9, 15);
+        assert!((f[0] - 120.0 / 255.0).abs() < 1e-6, "R {}", f[0]);
+        assert!((f[1] - 60.0 / 255.0).abs() < 1e-6, "G {}", f[1]);
+        assert!((f[2] - 153.0 / 255.0).abs() < 1e-6, "B {}", f[2]);
+        // GetShimmerColor: byte-truncated * (1 - shimmerTransparency), skipped
+        // under Hunter Potion for hostile NPCs.
+        let mut n = bare(NpcKind::BigMimicCorruption);
+        let col = [200.0 / 255.0, 100.0 / 255.0, 1.0, 1.0];
+        n.shimmer_transparency = 0.5;
+        let s = npc_shimmer_color(col, &n, false);
+        assert_eq!(s, [100.0 / 255.0, 50.0 / 255.0, 127.0 / 255.0, 127.0 / 255.0]);
+        assert_eq!(npc_shimmer_color(col, &n, true), col, "hunter potion hides shimmer");
+        n.shimmer_transparency = 0.0;
+        assert_eq!(npc_shimmer_color(col, &n, false), col);
+
+        let code = code_before_tests();
+        assert!(code.contains("npc_trail_scale_bytes(tint, 10 - i as i32, 15)"));
+        assert!(code.contains("npc_trail_scale_bytes(tint, 10 - i as i32, 20)"));
+        assert!(code.contains("|| (n.kind == NpcKind::Probe && n.ai[3] == 0.0)"));
+        let at = code.find("if n.kind == NpcKind::Corruptor {").expect("Corruptor trail");
+        let tail = &code[at..at + 4000];
+        assert!(tail.contains("for i in [1usize, 3, 5]"));
+        assert!(tail.contains("NpcKind::PossessedArmor"));
+        assert!(tail.contains("(1..=9usize).rev().step_by(2)"));
+    }
+
+    /// C0447 — `Main.cs:23703` + FNA `Color.Transparent == (0,0,0,0)`:
+    /// materialising DD2 enemies and the Wither Beast fade in from transparent
+    /// black (`c * k`, A = k), not from white.
+    #[test]
+    fn a5_c0447_dd2_materialise_fades_from_transparent_black() {
+        let c = [0.5f32, 0.25, 0.75];
+        let got = dd2_materialise_color11(c, 0.5);
+        // t = 0.5 -> k = 0.25: (0.125, 0.0625, 0.1875, 0.25).
+        assert!((got[0] - 0.125).abs() < 1e-6, "R {}", got[0]);
+        assert!((got[1] - 0.0625).abs() < 1e-6, "G {}", got[1]);
+        assert!((got[2] - 0.1875).abs() < 1e-6, "B {}", got[2]);
+        assert!((got[3] - 0.25).abs() < 1e-6, "A {}", got[3]);
+        let code = code_before_tests();
+        assert!(code.contains("fn dd2_materialise_color11(c: [f32; 3], t: f32) -> [f32; 4] {\n    let k = t * t;\n    [c[0] * k, c[1] * k, c[2] * k, k]\n}"));
+        assert!(!code.contains("1.0 + (c[0] - 1.0) * k"));
+    }
+}
+
+/// fix7 low-b52 (low-82) — C0925/C0926/C0927/C0928/C0929/C0930/C0934/C1156.
+#[cfg(test)]
+mod a5_b52_tests {
+    use super::*;
+
+    fn code_before_tests() -> &'static str {
+        let src = include_str!("entities.rs").replace("\r\n", "\n");
+        let src = Box::leak(src.into_boxed_str());
+        src.split("mod anchor_tests").next().unwrap_or(src)
+    }
+
+    /// C0925 — the slime cargo item's `GetShimmerColor` rides
+    /// `CurrentlyShimmerTransparent()`, so a hostile shimmer slime under
+    /// Hunter Potion stays opaque (`NPC.cs:94969-94978`, `:92253-92264`).
+    #[test]
+    fn a5_c0925_slime_item_shimmer_gated_by_hunter_potion() {
+        let mut n = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
+        n.shimmer_transparency = 0.5;
+        n.friendly = false;
+        assert!(npc_currently_shimmer_transparent(&n, false));
+        assert!(!npc_currently_shimmer_transparent(&n, true));
+        let code = code_before_tests();
+        assert!(code.contains(
+            "let sh = if npc_currently_shimmer_transparent(slave, hunter_active) {"
+        ));
+        assert!(code.contains("    hunter_active: bool,\n    lookups: &assets::Lookups,"));
+    }
+
+    /// C0926 — item 539 flips on `direction < 0` (`facing`), not the slime's
+    /// untouched `sprite_dir` (`Main.cs:27577-27581`).
+    #[test]
+    fn a5_c0926_slime_item_539_flip_uses_facing() {
+        let code = code_before_tests();
+        let at = code.find("fn draw_npc_slime_item(").expect("fn");
+        let end = at + code[at..].find("\n}\n").expect("end");
+        let body = &code[at..end];
+        assert!(body.contains("let flip = num == 539 && slave.facing < 0;"));
+        assert!(!body.contains("slave.sprite_dir < 0"));
+    }
+
+    /// C0927 — Martian Probe (399) Extra[27] ring phase/tint and the 5x2 draw
+    /// (`Main.cs:25646-25669`).
+    #[test]
+    fn a5_c0927_martian_probe_extra27_ring() {
+        assert!((martian_probe_ring_phase(0, 0.0) - 1.0).abs() < 1e-6);
+        assert!((martian_probe_ring_phase(0, 4.0) - 1.0 / 5.0).abs() < 1e-6);
+        assert!((martian_probe_ring_phase(2, 0.0) - 0.6).abs() < 1e-6);
+        let mut n = Npc::new(NpcKind::MartianProbe, 0.0, 0.0, 1, 0.0);
+        n.ai[0] = 0.0;
+        let green = martian_probe_ring_color(&n, 0.0);
+        assert!((green[0] - 50.0 / 255.0).abs() < 1e-6);
+        assert!((green[1] - 205.0 / 255.0).abs() < 1e-6);
+        assert!((green[2] - 50.0 / 255.0).abs() < 1e-6);
+        assert_eq!(green[3], 0.0);
+        let zero = martian_probe_ring_color(&n, 1.0);
+        assert_eq!(zero, [0.0, 0.0, 0.0, 0.0]);
+        n.ai[0] = 1.0;
+        n.ai[1] = 20.0;
+        let red = martian_probe_ring_color(&n, 0.0);
+        assert!((red[0] - 1.0).abs() < 1e-6);
+        assert_eq!(red[1], 0.0);
+        n.ai[0] = 2.0;
+        let pure = martian_probe_ring_color(&n, 0.0);
+        assert!((pure[0] - 1.0).abs() < 1e-6);
+        let code = code_before_tests();
+        for needle in [
+            "lookups.glow_frame_uv(\"Extra_27\")",
+            "for i in 0..5usize {",
+            "for _ in 0..2 {",
+            "std::f32::consts::FRAC_PI_2,",
+            "10.0 * s, 48.0 * s",
+        ] {
+            assert!(code.contains(needle), "missing C0927 piece: {needle}");
+        }
+    }
+
+    /// C0928 — non-Golem passes walk indices without allocating/sorting an
+    /// order Vec; the Golem family keeps the sorted slice.
+    #[test]
+    fn a5_c0928_draw_order_no_alloc_fast_path() {
+        let zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        let golem = Npc::new(NpcKind::Golem, 0.0, 0.0, 1, 0.0);
+        assert!(!has_golem_family(std::slice::from_ref(&zombie)));
+        assert!(has_golem_family(&[zombie.clone(), golem]));
+        let fwd: Vec<usize> = NpcDrawIndices::Forward(0..3).collect();
+        assert_eq!(fwd, vec![0, 1, 2]);
+        let rev: Vec<usize> = NpcDrawIndices::Reverse((0..3).rev()).collect();
+        assert_eq!(rev, vec![2, 1, 0]);
+        let owned = vec![2usize, 0, 1];
+        let sl: Vec<usize> = NpcDrawIndices::Slice(owned.iter()).collect();
+        assert_eq!(sl, vec![2, 0, 1]);
+        let code = code_before_tests();
+        assert!(code.contains("} else if has_golem_family(npcs) {"));
+        assert!(code.contains("NpcDrawIndices::Reverse((0..npcs.len()).rev())"));
+        assert!(code.contains("NpcDrawIndices::Forward(0..npcs.len())"));
+        assert!(code.contains("for idx in order {"));
+    }
+
+    /// C0929/C1156 — SolarSroller 417 and SolarCorite 418 oldPos trails, plus
+    /// their scale/row/colour helpers (`Main.cs:25708-25775`).
+    #[test]
+    fn a5_c0929_solar_sroller_corite_trails() {
+        assert!((solar_sroller_trail_scale(5) - 0.5).abs() < 1e-6);
+        assert!((solar_sroller_trail_scale(0) - (0.5 + 0.5 * 5.0 / 6.0)).abs() < 1e-6);
+        assert_eq!(solar_corite_ring_row(0, 1), 3);
+        assert_eq!(solar_corite_ring_row(0, 6), 2);
+        assert_eq!(solar_corite_ring_row(3, 6), 1);
+        assert!((solar_corite_ring_scale(0) - 1.2).abs() < 1e-6);
+        assert!((solar_corite_ring_scale(6) - (0.1 + 1.1 * 0.4)).abs() < 1e-6);
+        // num214 = 1, i = 0: OrangeRed (255,69,0), A=64, fade 10/20.
+        let c = solar_corite_ring_color(0, 45.0);
+        assert_eq!(
+            [
+                (c[0] * 255.0).round() as i32,
+                (c[1] * 255.0).round() as i32,
+                (c[2] * 255.0).round() as i32,
+                (c[3] * 255.0).round() as i32
+            ],
+            [127, 34, 0, 32]
+        );
+        // num214 = 1, i = 6: half-way to Blue, fade 4/20.
+        let c6 = solar_corite_ring_color(6, 45.0);
+        assert_eq!(
+            [
+                (c6[0] * 255.0).round() as i32,
+                (c6[1] * 255.0).round() as i32,
+                (c6[2] * 255.0).round() as i32,
+                (c6[3] * 255.0).round() as i32
+            ],
+            [25, 6, 25, 12]
+        );
+        let code = code_before_tests();
+        for needle in [
+            "if n.kind == NpcKind::SolarSroller && n.ai[0] == 6.0 {",
+            "for i in (0..=5i32).rev() {",
+            "n.old_rot[i as usize] + num213,",
+            "if n.kind == NpcKind::SolarCorite && (n.ai[0] == 2.0 || n.ai[0] == 4.0) {",
+            "l.glow_frame_uv(\"Extra_55\")",
+            "for i in (0..=6i32).rev() {",
+        ] {
+            assert!(code.contains(needle), "missing C0929/C1156 piece: {needle}");
+        }
+    }
+
+    /// C1156 — duplicate of C0929: both Solar pillar trails are wired.
+    #[test]
+    fn a5_c1156_solar_trails_wired() {
+        let code = code_before_tests();
+        assert!(code.contains("solar_sroller_trail_scale(i)"));
+        assert!(code.contains("solar_corite_ring_scale(i)"));
+        assert!(code.contains("solar_corite_ring_color(i, n.ai[1])"));
+    }
+
+    /// C0934 — map-head hair dye uses cHead only for head == 0 (Familiar Wig),
+    /// not head == -1 (`PlayerDrawHelper.cs:38-48`).
+    #[test]
+    fn a5_c0934_map_hair_dye_only_familiar_wig() {
+        assert_eq!(map_hair_dye(-1, 77), 0);
+        assert_eq!(map_hair_dye(0, 77), 77);
+        assert_eq!(map_hair_dye(5, 77), 0);
+        let code = code_before_tests();
+        assert!(code.contains("let d_hair = map_hair_dye(head, d_head);"));
+        assert!(!code.contains("let d_hair = if head <= 0 { d_head } else { 0 };"));
     }
 }
 

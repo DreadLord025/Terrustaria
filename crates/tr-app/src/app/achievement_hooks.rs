@@ -230,6 +230,43 @@ pub(crate) fn check_real_estate_and_town_slimes(app: &mut App) {
     }
 }
 
+/// C0676 — a stack-backed row set for `reach_check`: at most six rows can
+/// fire in one tick (`INTO_ORBIT`/`ROCK_BOTTOM`/wall/seed/one depth arm), so
+/// the per-tick path allocates nothing. Derefs to a slice and iterates by
+/// value like the old `Vec<(&'static str, &'static str)>`.
+pub(crate) struct ReachRows {
+    items: [(&'static str, &'static str); 8],
+    len: usize,
+}
+
+impl ReachRows {
+    fn new() -> Self {
+        Self { items: [("", ""); 8], len: 0 }
+    }
+
+    fn push(&mut self, row: (&'static str, &'static str)) {
+        if self.len < self.items.len() {
+            self.items[self.len] = row;
+            self.len += 1;
+        }
+    }
+}
+
+impl std::ops::Deref for ReachRows {
+    type Target = [(&'static str, &'static str)];
+    fn deref(&self) -> &Self::Target {
+        &self.items[..self.len]
+    }
+}
+
+impl IntoIterator for ReachRows {
+    type Item = (&'static str, &'static str);
+    type IntoIter = std::iter::Take<std::array::IntoIter<(&'static str, &'static str), 8>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter().take(self.len)
+    }
+}
+
 /// W4-c36 — the per-tick reach/biome checks: `Player.UpdateBiomes`' tail
 /// (`Player.cs:16792-16878`, dead gate `:16834`) + `BordersMovement`'s two
 /// achievement reads (`Player.cs:24221-24303`, events at `:24275`/`:24301`).
@@ -242,8 +279,8 @@ pub(crate) fn reach_check(
     p: &mut Player,
     world: &tr_core::World,
     zone_graveyard: bool,
-) -> Vec<(&'static str, &'static str)> {
-    let mut out = Vec::new();
+) -> ReachRows {
+    let mut out = ReachRows::new();
     // `Player.BordersMovement` (`Player.cs:24221-24303`) runs from
     // `Player.Update` (`:28488`) independently of `UpdateBiomes`' `!dead`
     // gate and the dead early return (`:24927-24933`), so events 11/10 fire
@@ -483,6 +520,27 @@ mod tests {
         world.seeds |= tr_core::seeds::SeedFlags::DRUNK;
         let rows = reach_check(&mut p, &world, false);
         assert!(rows.contains(&("PLAY_ON_A_SPECIAL_SEED", "Do")));
+    }
+
+    /// C0676 — `reach_check` returns a stack-resident `ReachRows` (no per-tick
+    /// heap `Vec` allocation) and the iterator yields every row.
+    #[test]
+    fn a5_c0676_reach_check_returns_stack_rows_without_vec() {
+        let mut world = tr_core::World::new("t".into(), 200, 800);
+        world.world_surface = 200.0;
+        world.seeds |= tr_core::seeds::SeedFlags::DRUNK;
+        let mut p = Player::spawn(&world);
+        p.y = 100.0;
+        let rows: ReachRows = reach_check(&mut p, &world, false);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&("INTO_ORBIT", "Reach")));
+        assert!(rows.contains(&("PLAY_ON_A_SPECIAL_SEED", "Do")));
+        let collected: Vec<_> = rows.into_iter().collect();
+        assert_eq!(collected.len(), 2);
+        let src = include_str!("achievement_hooks.rs");
+        let start = src.find("pub(crate) fn reach_check").expect("reach_check");
+        let sig = &src[start..start + src[start..].find('{').expect("body")];
+        assert!(!sig.contains("Vec<"), "reach_check must not return a heap Vec");
     }
 
     /// W4-c36 — `BordersMovement`'s reads (`Player.cs:24275`/`:24301`): the

@@ -15,6 +15,9 @@
 //! (`MouseOver`'s hardcoded "test" wrap, `:137`) is not drawn; the
 //! minion respawn half of `Apply` is deferred (see `loadout.rs`).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use glam::Vec2;
 use tr_render::SpriteRenderer;
 
@@ -162,9 +165,9 @@ pub fn preview_groups(loadout: &ScenarioTestLoadout) -> [Vec<ItemSlot>; 4] {
     let mut inventory = vec![None; 59];
     let mut armor = vec![None; 20];
     // `loadout.Apply` calls `Item.Prefix` (`ScenarioTestLoadout.cs:193`) whose
-    // invalid-prefix reroll draws from `Main.rand`; the port rebuilds this
-    // preview every frame, so a local stream keeps the icon pass deterministic
-    // (a rerolled prefix never changes the icon, `UIItemIcon.cs:16-25`).
+    // invalid-prefix reroll draws from `Main.rand`; the port caches this
+    // preview per entry (C0529), and a local stream keeps the icon pass
+    // deterministic (a rerolled prefix never changes the icon, `UIItemIcon.cs:16-25`).
     let mut rng = tr_core::UnifiedRandom::new(0);
     crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_inventory, 0, &mut rng);
     crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_ammo, 0, &mut rng);
@@ -178,6 +181,33 @@ pub fn preview_groups(loadout: &ScenarioTestLoadout) -> [Vec<ItemSlot>; 4] {
         group(&armor, 0..3),
         group(&armor, 3..10),
     ]
+}
+
+thread_local! {
+    /// C0529: `UIDebugLoadoutItem` builds its preview `Item[]` arrays once in
+    /// the ctor (`UIDebugLoadoutItem.cs:47`). The port's `LoadoutEntry` is a
+    /// plain struct also built outside this module, so the resolved groups are
+    /// cached by entry address and invalidated when the loadout differs.
+    static PREVIEW_CACHE: RefCell<HashMap<usize, (ScenarioTestLoadout, [Vec<ItemSlot>; 4])>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Runs `f` with the entry's cached preview groups, computing them only on the
+/// first draw (or after the loadout contents change).
+fn with_preview_groups<R>(entry: &LoadoutEntry, f: impl FnOnce(&[Vec<ItemSlot>; 4]) -> R) -> R {
+    let key = entry as *const LoadoutEntry as usize;
+    PREVIEW_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let stale = match cache.get(&key) {
+            Some((cached, _)) => cached != &entry.loadout,
+            None => true,
+        };
+        if stale {
+            let groups = preview_groups(&entry.loadout);
+            cache.insert(key, (entry.loadout.clone(), groups));
+        }
+        f(&cache[&key].1)
+    })
 }
 
 /// One icon's centre in a group (`PositionItems`, `UIDebugLoadoutItem.cs:
@@ -376,6 +406,15 @@ pub fn draw_screen(
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
+
+    // Drop cached previews whose entry address is no longer in the list.
+    PREVIEW_CACHE.with(|cache| {
+        cache.borrow_mut().retain(|key, (cached, _)| {
+            entries
+                .iter()
+                .any(|e| e as *const LoadoutEntry as usize == *key && &e.loadout == &*cached)
+        });
+    });
 
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, panel, color::tint(PANEL_BG));
     panel::draw_panel(
@@ -622,14 +661,17 @@ fn draw_row(
     // The icon groups (`PositionItems` + `UIItemIcon.DrawSelf`,
     // `UIItemIcon.cs:21-25`: `DrawItemIcon(item, 31, center, item.scale,
     // 32, White)`). Each group is appended to the row panel, so its
-    // percentages resolve against the panel's inner (6 px inset) rect.
-    let groups = preview_groups(&entry.loadout);
-    for (g, items) in groups.iter().enumerate() {
-        for (i, item) in items.iter().enumerate() {
-            let center = icon_center(&inner, g, i, items.len());
-            super::slot::draw_item_icon_32_pulse(r, lookups, item, center, pulse);
+    // percentages resolve against the panel's inner (6 px inset) rect. The
+    // preview arrays are built once per entry in the C# ctor (`:47-87`); the
+    // cache keeps the same once-per-entry cost here (C0529).
+    with_preview_groups(entry, |groups| {
+        for (g, items) in groups.iter().enumerate() {
+            for (i, item) in items.iter().enumerate() {
+                let center = icon_center(&inner, g, i, items.len());
+                super::slot::draw_item_icon_32_pulse(r, lookups, item, center, pulse);
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -700,6 +742,32 @@ mod tests {
         assert_eq!(icon_center(&row, 0, 1, 2).0, 10.0 + (0.3f32 - 0.1f32) * 100.0 - 32.0 + 16.0);
         // Group 2 (armor): vertical 0.25 → y = 17.5 + 16 = 33.5.
         assert_eq!(icon_center(&row, 2, 0, 1).1, 33.5);
+    }
+
+    /// C0529 — the preview groups are built once per entry (C# ctor,
+    /// `UIDebugLoadoutItem.cs:47`) and reused across frames; a loadout change
+    /// at the same entry address invalidates the cached arrays.
+    #[test]
+    fn a5_c0529_preview_cache_reuses_groups_until_loadout_changes() {
+        let mut e = entry("cached");
+        e.loadout.items_inventory = vec![ItemRecord {
+            index: 0,
+            kind_name: "CopperShortsword".into(),
+            prefix: 0,
+            stack: 1,
+        }];
+        let first = with_preview_groups(&e, |g| (g[0].as_ptr() as usize, g[0].len()));
+        let again = with_preview_groups(&e, |g| (g[0].as_ptr() as usize, g[0].len()));
+        assert_eq!(first, again, "same entry reuses the cached preview groups");
+        assert_eq!(first.1, 1);
+        e.loadout.items_inventory.push(ItemRecord {
+            index: 1,
+            kind_name: "CopperShortsword".into(),
+            prefix: 0,
+            stack: 1,
+        });
+        let changed = with_preview_groups(&e, |g| g[0].len());
+        assert_eq!(changed, 2, "changed loadout rebuilds the preview");
     }
 
     /// The preview groups apply inventory THEN ammo onto the same array

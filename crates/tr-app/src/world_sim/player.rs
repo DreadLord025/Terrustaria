@@ -327,6 +327,31 @@ pub(crate) fn grant_mechanical_accs(
     refresh_mechanical_acc_from_item_type(p, held_kind);
 }
 
+/// A05-C0141 — the IN-TICK `UpdateEquips` call site of
+/// [`grant_mechanical_accs`] (`Player.cs:12987` `RefreshMechanicalAccsFromItemType`
+/// in the 58-slot scan, `:13011` `GrantArmorBenefits` over the ten functional
+/// armor slots). The grant must run inside `Player::update_with_grapple_pooled`
+/// at the `update_equips` slot: AFTER `ResetEffects` cleared the flags
+/// (`:18879-18883`) and BEFORE `UpdateBuffs`/movement/JumpMovement/dashes read
+/// `oldStyleParkour`/`dontHurtCritters` (`:26873`). Before this seam the grant
+/// ran post-tick only (`world_sim::player::update_player_body`), so every
+/// in-tick consumer saw `false`. `armor` is the tick's live `armor_items`
+/// snapshot (the same `GetEffectiveArmor` source `update_equips` reads).
+///
+/// Wired from `crates/tr-app/src/player.rs::update_with_grapple_pooled`
+/// (ch-15's file — cross-file, see FIXES7/progress/fix-ch-36.md).
+#[allow(dead_code)] // wired in-tick by the player.rs cross-file patch (A05-C0141)
+pub(crate) fn grant_mechanical_accs_in_tick(
+    p: &mut Player,
+    inventory: &[ItemSlot; crate::item::INV],
+    coins: &[ItemSlot],
+    ammo: &[ItemSlot],
+    held_kind: u16,
+) {
+    let armor = p.armor_items;
+    grant_mechanical_accs(p, inventory, coins, ammo, &armor, held_kind);
+}
+
 /// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`): the
 /// builder/wiring toggles, the Encumbering Stone's `preventAllItemPickups`
 /// (`:12904-12907`) and the Old-Style Parkour Book's `oldStyleParkour`
@@ -1048,28 +1073,45 @@ macro_rules! drain_hurt_tail {
     }};
 }
 
+/// A05-C0606 — the `CommandForbiddenStorm` inputs at the C# input-block
+/// slot (`Player.cs:25196-25198` calls `KeyDoubleTap` before
+/// `selectedItemState.Update` `:25397`, `ResetEffects` `:25672`,
+/// `UpdateEquips` `:25814`, mana regen and movement `:26873`). The port's
+/// `update_with_grapple_pooled` body already ran by the time
+/// `update_minion_rest_command` queues the request, so the command reads
+/// these pre-tick values instead of the post-move center / post-regen mana.
+#[derive(Clone, Copy)]
+struct ForbiddenStormPre {
+    center: Vec2,
+    mana: i32,
+    mana_cost: f32,
+    mana_flower: bool,
+    magic_damage: f32,
+    minion_damage: f32,
+}
+
+fn forbidden_storm_pre(p: &Player) -> ForbiddenStormPre {
+    let (cx, cy) = p.center();
+    ForbiddenStormPre {
+        center: Vec2::new(cx, cy),
+        mana: p.mana,
+        mana_cost: p.mana_cost,
+        mana_flower: p.mana_flower,
+        magic_damage: p.magic_damage,
+        minion_damage: p.minion_damage,
+    }
+}
+
 /// `Player.CommandForbiddenStorm` (`Player.cs:57554-57646`): the Forbidden
 /// armor set's double-tap storm command, queued by `key_double_tap_down`
 /// (`:57533-57536`, gated on `!setForbiddenCooldownLocked`). Runs on the same
-/// tick after the player borrow releases the App (the projectile pool scan,
-/// the two type-269 dust loops, the 20-mana `CheckMana` pay and the 656
-/// Sandnado spawn all need live App fields).
-fn drain_forbidden_storm(app: &mut App) {
-    let request = app
-        .player
-        .as_mut()
-        .is_some_and(|p| std::mem::take(&mut p.forbidden_storm_request));
-    if !request {
-        return;
-    }
-    let Some(p) = app.player.as_ref() else {
-        return;
-    };
+/// tick right after `update_minion_rest_command` (the input-block replay
+/// slot) with the pre-tick snapshot; the tail wrapper passes the live state.
+fn run_forbidden_storm(app: &mut App, p: &mut Player, pre: &ForbiddenStormPre) {
     let rest = p.minion_rest_target_point;
-    let (cx, cy) = p.center();
-    let center = Vec2::new(cx, cy);
-    let magic_damage = p.magic_damage;
-    let minion_damage = p.minion_damage;
+    let center = pre.center;
+    let magic_damage = pre.magic_damage;
+    let minion_damage = pre.minion_damage;
     // A05-0076 / `Player.cs:57560` + `:57645`: C# uses `whoAmI` for the scan
     // and `Main.myPlayer` as the spawn owner — the local net slot, not 0.
     let owner = app.local_id as u8;
@@ -1188,19 +1230,12 @@ fn drain_forbidden_storm(app: &mut App) {
     flag &= list.len() <= 1;
     flag &= flag3;
     if flag {
-        flag = crate::potions::check_mana_with_flower_on(
-            app,
-            crate::potions::FORBIDDEN_STORM_MANA,
-            true,
-            crate::app::RngKey::UpdatePlayers,
-        );
+        flag = forbidden_storm_check_mana(app, p, pre);
         if flag {
-            if let Some(p) = app.player.as_mut() {
-                let max_mana = p.mana_max;
-                let mana = p.mana;
-                let buff = p.mana_regen_buff;
-                crate::regen::apply_mana_regen_delay(&mut p.regen, max_mana, mana, buff);
-            }
+            let max_mana = p.mana_max;
+            let mana = p.mana;
+            let buff = p.mana_regen_buff;
+            crate::regen::apply_mana_regen_delay(&mut p.regen, max_mana, mana, buff);
         }
     }
     if !flag {
@@ -1234,6 +1269,59 @@ fn drain_forbidden_storm(app: &mut App) {
         0.0,
         0.0,
     );
+}
+
+/// A05-C0606 — `CheckMana(20, pay: true)` (`Player.cs:53237-53278`) for the
+/// storm command. With a pre-tick snapshot, the check sees the pre-
+/// `UpdateEquips`/pre-regen mana, manaCost and manaFlower and carries the
+/// tick body's net mana delta; `check_mana_with_flower_on` reads
+/// `app.player` (which is `None` while the tick closure owns `player_owned`),
+/// so the real player is parked in `app` for the call and taken back.
+fn forbidden_storm_check_mana(app: &mut App, p: &mut Player, pre: &ForbiddenStormPre) -> bool {
+    let post_mana = p.mana;
+    let post_mana_cost = p.mana_cost;
+    let post_mana_flower = p.mana_flower;
+    let post_slow = p.slow_magic_use;
+    p.mana = pre.mana;
+    p.mana_cost = pre.mana_cost;
+    p.mana_flower = pre.mana_flower;
+    let dummy = Player::spawn(&app.world);
+    app.player = Some(std::mem::replace(p, dummy));
+    let ok = crate::potions::check_mana_with_flower_on(
+        app,
+        crate::potions::FORBIDDEN_STORM_MANA,
+        true,
+        crate::app::RngKey::UpdatePlayers,
+    );
+    *p = app.player.take().expect("the storm player is restored");
+    let checked_mana = p.mana;
+    let check_slow = p.slow_magic_use;
+    p.mana = (checked_mana + (post_mana - pre.mana)).max(0);
+    p.mana_cost = post_mana_cost;
+    p.mana_flower = post_mana_flower;
+    p.slow_magic_use = post_slow || check_slow;
+    ok
+}
+
+/// A05-C0606 — the released-App wrapper over [`run_forbidden_storm`]: runs
+/// any queued `forbidden_storm_request` with live player state (direct
+/// tests). The live tick calls `run_forbidden_storm` right after
+/// `update_minion_rest_command` with the pre-tick snapshot instead.
+#[allow(dead_code)] // test/direct-call wrapper; the live tick uses run_forbidden_storm
+fn drain_forbidden_storm(app: &mut App) {
+    let request = app
+        .player
+        .as_mut()
+        .is_some_and(|p| std::mem::take(&mut p.forbidden_storm_request));
+    if !request {
+        return;
+    }
+    let Some(mut player) = app.player.take() else {
+        return;
+    };
+    let pre = forbidden_storm_pre(&player);
+    run_forbidden_storm(app, &mut player, &pre);
+    app.player = Some(player);
 }
 
 /// `PlayerFrame`'s walking-effect rolls (`Player.cs:36351-36475`) and the
@@ -1808,6 +1896,132 @@ fn digger_cart_try_digging(
     }
 }
 
+/// A05-C0142 — the frame-head snapshots of the live player's early visual
+/// emitters: `UpdateHairDyeDust` (`Player.cs:24771`), the manaHeat ambient
+/// (`:24808-24840`) and `UpdateTeleportVisuals` (`:24870`). They are read
+/// BEFORE the port's pre-tick QuickMount/Shellphone seam (`:25068`) can move
+/// the player or arm a teleport; the RNG draws run inside the live tick
+/// closure at their C# slots, ahead of `update_with_grapple_pooled`'s
+/// `UpdateBuffs`/`UpdateEquips`/movement draws.
+fn capture_early_visual_snapshots(
+    p: &mut Player,
+) -> (
+    Option<crate::player_dust2::HairDyeDust>,
+    Option<crate::player_dust2::ManaHeatDust>,
+    Option<crate::player_dust2::TeleportVisualsDust>,
+) {
+    // `Player.cs:24447` — `!dead && !ghost && !stoned && !frozen &&
+    // hairDye == TeamDyeShaderIndex`: these are the frame-head previous-tick
+    // values the C# gate reads at `:24771` (ResetEffects/UpdateBuffs of this
+    // tick run later, at `:25672`/`:25747`).
+    let hair_dye = if !p.dead
+        && !p.ghost
+        && !p.stoned
+        && !p.frozen
+        && p.hair_dye == crate::player::TEAM_DYE_SHADER_INDEX
+    {
+        Some(crate::player_dust2::HairDyeDust {
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            vx: p.vx,
+            vy: p.vy,
+        })
+    } else {
+        None
+    };
+    // `:24808` — the same `manaHeat != 1` gate + Remap snapshot the in-tick
+    // `Player::mana_heat_ambient` builds (`player.rs`); drop any stale pending
+    // snapshot first, then read-then-take so the field never carries over.
+    let _ = p.take_mana_heat_dust();
+    p.mana_heat_ambient();
+    let mana_heat = p.take_mana_heat_dust();
+    // `:16715-16772` (`:24870`) — `teleportTime > 0` entry gate, the style-4
+    // pre-decrement (`teleportTime -= 0.02f`) and the 0/1/4/9 snapshot set.
+    // The live-field countdown (`-0.005` / style 2/3 pin) stays in-tick.
+    let teleport = if p.teleport_time > 0.0 && matches!(p.teleport_style_id, 0 | 1 | 4 | 9) {
+        let time = if p.teleport_style_id == 4 {
+            p.teleport_time - 0.02
+        } else {
+            p.teleport_time
+        };
+        Some(crate::player_dust2::TeleportVisualsDust {
+            style: p.teleport_style_id,
+            time,
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+            portal_color_index: p.last_portal_color_index,
+            pylon_style: p.last_teleport_pylon_style_used,
+        })
+    } else {
+        None
+    };
+    (hair_dye, mana_heat, teleport)
+}
+
+/// A05-C0142 — replay the early live-path visual emitters at their C# slots:
+/// `UpdateHairDyeDust` (`Player.cs:24771`, dust `:24449-24460` then gore
+/// `:24461-24472`), the manaHeat ambient (`:24808-24840`) and
+/// `UpdateTeleportVisuals` (`:24870`), ALL ahead of `ResetEffects` (`:25672`),
+/// `UpdateBuffs` (`:25747`), `UpdateEquips` (`:25814`, whose Spore Sac
+/// `:14871` already draws `Main.rand.Next(15)` at `:42822`) and movement
+/// (`:26873`). The caller invokes this before `update_with_grapple_pooled`;
+/// the duplicate snapshots that tick queues are dropped without drawing.
+fn drain_early_visual_dusts(
+    app: &mut App,
+    spawn_ctx: &tr_core::particles::SpawnCtx,
+    hair_dye: Option<crate::player_dust2::HairDyeDust>,
+    mana_heat: Option<crate::player_dust2::ManaHeatDust>,
+    teleport: Option<crate::player_dust2::TeleportVisualsDust>,
+) {
+    let key = crate::app::RngKey::UpdatePlayers;
+    if let Some(b) = hair_dye {
+        crate::player_dust2::hair_dye_puff(
+            app.rngs.stream(key),
+            &mut app.dust,
+            spawn_ctx,
+            &app.world,
+            &b,
+        );
+        // `:24461-24472` — the gore sibling, immediately after the dust half
+        // on the same stream (`hair_dye_gore_arm` owns the Next(225) gate,
+        // the type/position draws, `Gore.NewGore` kicks and the post rolls).
+        crate::player_gore_b::hair_dye_gore_arm(
+            &crate::player_gore_b::HairDyeGoreState {
+                x: b.x,
+                y: b.y,
+                vx: b.vx,
+                vy: b.vy,
+                width: b.width as i32,
+            },
+            &mut app.gore,
+            app.rngs.stream(key),
+            &app.world,
+        );
+    }
+    if let Some(b) = mana_heat {
+        crate::player_dust2::mana_heat_ambient(
+            app.rngs.stream(key),
+            &mut app.dust,
+            spawn_ctx,
+            &app.world,
+            &b,
+        );
+    }
+    if let Some(b) = teleport {
+        crate::player_dust2::teleport_visuals(
+            app.rngs.stream(key),
+            &mut app.dust,
+            spawn_ctx,
+            &app.world,
+            &b,
+            crate::bug_net::role_net_mode(&app.net) as i32,
+        );
+    }
+}
+
 /// The single-tick player entry (`Player.Update` body + `PlayerFrame`), kept
 /// for the direct test rigs / callers. The world frame splits the pair around
 /// ItemCheck ([`update_player_body`] -> `update_editing` ->
@@ -1894,9 +2108,63 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // sign/chest rename keyboards; `Main.blockInput` has no port field.
     let text_input =
         app.text_input_active() || app.sign_editing() || app.chest_editing();
-    // The bind table, copied out so the player borrow below does not conflict
-    // (`Main.cUp`..`Main.cMount`, `Main.cs:2161-2187`).
-    let binds = app.keybinds.clone();
+    // The bind table (`Main.cUp`..`Main.cMount`, `Main.cs:2161-2187`):
+    // borrowed in a short scope — no per-tick `[String; 14]` clone. The hold
+    // edges that read the binds/keys/mouse state are resolved before the
+    // player borrow below; none of those inputs change inside this tick.
+    let mouse_hold = mouse_held(app);
+    let (
+        input,
+        raw_input,
+        buff_key_held,
+        heal_key_held,
+        mana_key_held,
+        mount_key_held,
+        throw_key_held,
+        torch_key_held,
+    ) = {
+        let binds = &app.keybinds;
+        (
+            player_input(app, binds, map_open, text_input, hold_right, hold_jump),
+            player_input(app, binds, false, text_input, hold_right, hold_jump),
+            crate::input_map::is_bound_hold(
+                binds,
+                crate::input_map::Action::QuickBuff,
+                app.keys.iter(),
+                mouse_hold,
+            ),
+            crate::input_map::is_bound_hold(
+                binds,
+                crate::input_map::Action::QuickHeal,
+                app.keys.iter(),
+                mouse_hold,
+            ),
+            crate::input_map::is_bound_hold(
+                binds,
+                crate::input_map::Action::QuickMana,
+                app.keys.iter(),
+                mouse_hold,
+            ),
+            crate::input_map::is_bound_hold(
+                binds,
+                crate::input_map::Action::Mount,
+                app.keys.iter(),
+                mouse_hold,
+            ),
+            crate::input_map::is_bound_hold(
+                binds,
+                crate::input_map::Action::Throw,
+                app.keys.iter(),
+                mouse_hold,
+            ),
+            crate::input_map::is_bound_hold(
+                binds,
+                crate::input_map::Action::Torch,
+                app.keys.iter(),
+                mouse_hold,
+            ),
+        )
+    };
     // `Player.Update`'s journey-power reads, copied out of the registry
     // before the player borrow: `ResetEffects` clears `creativeGodMode`
     // (`Player.cs:18890`) and the tick immediately re-reads the power
@@ -1907,14 +2175,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // `Main.IsJourneyMode` (`Main.cs:2833`: `GameMode == 3`) gates the
     // `FarPlacementRangePower` doubling in `ResetEffects` (`:18918`).
     let journey_mode = app.world.game_mode == 3;
-    let input = player_input(app, &binds, map_open, text_input, hold_right, hold_jump);
     // c26608 / c26613 — the ghost arm (`Ghost()` `Player.cs:6719-6724`) and the
     // death-screen respawn-skip edge (`Main.cs:46513`) read the RAW
     // `PlayerInput.Triggers.Current` triggers: the fullscreen-map control
     // zeroing (`:24950-24986`) sits in the live block AFTER both early
     // returns, so the map does not gate them; only the WritingText pressed
     // list clear (`PlayerInput.cs:1516-1519`, `text_input`) does.
-    let raw_input = player_input(app, &binds, false, text_input, hold_right, hold_jump);
     // c2855 — `Player.cs:24946-25023`: the quick-use block runs in the live
     // player's control copy — `TriggersSet.CopyInto` (`:24948`, the
     // `TriggersSet.cs:801-804` QuickBuff call), then `QuickHeal`
@@ -2016,8 +2282,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // The C# zeroes only the MOVEMENT controls under the open map
         // (`:24950-24986`), so this key stays live there too — but the
         // `WritingText` list clear gates it like the mana edge.
-        let buff_key = !text_input
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickBuff, app.keys.iter(), mouse_held(app));
+        let buff_key = !text_input && buff_key_held;
         if buff_key {
             crate::potions::quick_buff(app);
         }
@@ -2026,7 +2291,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // so a text-input tick SKIPS the block and leaves `releaseQuickHeal`/
         // `releaseQuickMana` frozen (c26585).
         if !text_input {
-        let heal_key = crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickHeal, app.keys.iter(), mouse_held(app));
+        let heal_key = heal_key_held;
         let heal_edge = heal_key && !app.quick_heal_prev;
         app.quick_heal_prev = heal_key;
         if heal_edge {
@@ -2042,7 +2307,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // edge on the App like `mine_prev_down`. The C# runs it AFTER
         // QuickHeal (`:25000-25011`) and QuickBuff (`:24948`) — the
         // Buff -> Heal -> Mana order.
-        let mana_key = crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickMana, app.keys.iter(), mouse_held(app));
+        let mana_key = mana_key_held;
         let mana_edge = mana_key && !app.quick_mana_prev;
         app.quick_mana_prev = mana_key;
         if mana_edge {
@@ -2062,13 +2327,6 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // is an `App` field, not a `static`, so two headless apps in one test
     // process cannot share it. `PlayerInput.WritingText` clears the pressed
     // list (`PlayerInput.cs:1516-1519`), so a text field gates the edge.
-    let mouse = crate::input_map::MouseHeld {
-        left: app.mouse_down,
-        right: app.place_down,
-        back: app.mouse_back_held,
-        middle: app.mouse_middle_held,
-        forward: app.mouse_forward_held,
-    };
     // c26586 — C# `Player.cs:24946`/`:24983`/`:25064-25075`: `releaseMount` is
     // updated only inside the live, non-text control block (dead/ghost early
     // return `:24922-24933`, text gate `:24946` freeze it); under
@@ -2076,8 +2334,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // `releaseMount = true` (`:25074`, the inverse of the `mount_prev` latch),
     // so closing the map with R held fires QuickMount.
     let (mount_edge, mount_prev_next) = if live_player && !text_input {
-        let key = !map_open
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Mount, app.keys.iter(), mouse);
+        let key = !map_open && mount_key_held;
         (key && !app.mount_prev, key)
     } else {
         (false, app.mount_prev)
@@ -2091,6 +2348,16 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     if let Some(p) = app.player.as_mut() {
         p.update_failed_dismount();
     }
+    // A05-C0142 — the early visual emitters' frame-head state (`UpdateHairDyeDust`
+    // `:24771`, manaHeat `:24808`, `UpdateTeleportVisuals` `:24870`), read
+    // BEFORE the pre-tick QuickMount/Shellphone seam (`:25068`) below can move
+    // the player or arm a teleport. Drained at their C# slots in the live tick
+    // closure (after `myplayer_tail`, ahead of `update_with_grapple_pooled`).
+    let (early_hair_dye_snap, early_mana_heat_snap, early_teleport_snap) =
+        match app.player.as_mut() {
+            Some(p) => capture_early_visual_snapshots(p),
+            None => (None, None, None),
+        };
     // `Player.Shellphone_Spawn`'s invalid-area force-clear request
     // (`Player.cs:56896-56899`): collected in the tick, run after the player
     // borrow releases `app` (the kills + drop rolls need `&mut App`).
@@ -2112,7 +2379,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // summary — the use button held with a usable held item (the
             // `mouseInterface`/release/can-use halves fold into the editing
             // gate; the QuickMount dismounts-on-item-use refusal reads it).
-            let held = app.inventory[app.selected];
+            // A05-C0603: `HeldItem` is the cursor stack when selected == 58.
+            let held = if app.selection.cursor_selected {
+                app.mouse_item
+            } else {
+                app.inventory[app.selected]
+            };
             // `TriggersSet.cs:837-843`: `controlUseItem` arms only when
             // `!Main.blockMouse && !p.mouseInterface`. The inventory agent's
             // `mouse_interface_now` is the port's `p.mouseInterface`
@@ -2249,9 +2521,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // rebind, not the seed). The fullscreen-map control clear
         // (`Player.cs:24801`) zeroes it while the map pans; the WritingText
         // list clear (`PlayerInput.cs:1516-1519`) gates it too.
-        app.control_throw = !text_input
-            && !map_open
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Throw, app.keys.iter(), mouse);
+        app.control_throw = !text_input && !map_open && throw_key_held;
         app.update_hotbar_digit_keys();
         if app.swing <= 0.0 && app.item_time <= 0.0 && app.reuse_delay <= 0.0 {
             let right_click_drop = app.drop_right_edge;
@@ -2305,7 +2575,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         let control_torch = !text_input
             && !map_open
             && !app.mouse_interface_now()
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Torch, app.keys.iter(), mouse_held(app));
+            && torch_key_held;
         // `Player.controlTorch` lands on the player for the afk gate
         // (`Player.cs:25678` — W4-d15 final phase); the C# sets it in
         // `TriggersSet.CopyInto` ahead of `Player.Update`.
@@ -2470,11 +2740,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // global the source reads): the frame's `update_scene` scan feeds
         // the per-tick aura copy.
         p.auras = app.scene_metrics.auras();
-        // `Player.SceneMetrics.NPCBannerBuff` (`Player.cs:44636-44638`):
+        // a5-c0599 — `Player.SceneMetrics.NPCBannerBuff` (`Player.cs:44636-44638`):
         // the per-banner strength flags the strike lanes' `GetBannerBuffEffect`
         // reads. The C# reads the live global mid-tick; the port snapshots it
-        // beside the auras (the same one-tick scene-scan latency).
-        p.npc_banner_buff = app.scene_metrics.npc_banner_buff.clone();
+        // beside the auras (the same one-tick scene-scan latency). `clone_from`
+        // reuses the already-293-bit allocation instead of cloning every tick.
+        p.npc_banner_buff.clone_from(&app.scene_metrics.npc_banner_buff);
         // The zone flags (`Player.ZoneSnow`-family) — the torch-luck table's
         // inputs (`Player.cs:18013-18189`), refreshed beside the auras.
         p.zones = app.scene_metrics.zones();
@@ -2516,10 +2787,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // `scene_metrics`; the old per-tick `Player` mirrors had no reader
         // and were removed.
         // The held torch's style (`inventory[selectedItem].createTile == 4`,
-        // `Player.cs:18018-18021`).
-        p.held_torch_style = app
-            .inventory
-            .get(app.selected)
+        // `Player.cs:18018-18021`). A05-C0603: `selectedItem == 58` is the
+        // cursor stack (`Main.mouseItem`), so read it cursor-aware.
+        let held_for_torch = if app.selection.cursor_selected {
+            Some(&app.mouse_item)
+        } else {
+            app.inventory.get(app.selected)
+        };
+        p.held_torch_style = held_for_torch
             .filter(|slot| slot.count > 0)
             .and_then(|slot| crate::registry::get(slot.kind))
             .filter(|def| {
@@ -2690,6 +2965,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // ghost tick (A01-0068 / Player.cs:24922-24926).
                 p.reset_projectile_caches();
             });
+            // A05-C0600 — `Main.cs:17294-17295`: cap the accumulator on the
+            // ghost return too (the live branch already calls `cap_backlog`;
+            // without it a dt hitch replays 8 fixed steps per frame for many
+            // frames, fast-forwarding ghost/chat/snapping-stone timers).
+            player_step.cap_backlog();
             app.player_step = player_step;
             return;
         }
@@ -2881,6 +3161,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 p.reset_projectile_caches();
                 p.update_projectile_caches(&app.projectiles);
             });
+            // A05-C0600 — `Main.cs:17294-17295`: same backlog cap on the dead
+            // return as the ghost/live branches (no 8x timer replay after a
+            // dt hitch while dead).
+            player_step.cap_backlog();
             app.player_step = player_step;
             // `Player.UpdateDead` (`Player.cs:17107-17109`, `:17116`): every dead
             // tick clears the local chat/talk latches — `Main.npcChatText = ""`,
@@ -3539,6 +3823,23 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     using_or_reusing,
                 );
+            // A05-C0142 — the early visual emitters' C# slots: `UpdateHairDyeDust`
+            // (`Player.cs:24771`) -> manaHeat ambient (`:24808-24840`) ->
+            // `UpdateTeleportVisuals` (`:24870`) -> `UpdateMinionTarget`
+            // (`:24916`), ALL ahead of `ResetEffects` (`:25672`), `UpdateBuffs`
+            // (`:25747`), `UpdateEquips` (`:25814`) and movement (`:26873`).
+            // `update_with_grapple_pooled` only queues snapshots of these; its
+            // `update_equips` already draws the Spore Sac `Main.rand.Next(15)`
+            // (`:14871` -> `:42822`), so the queued-dust draws must run HERE on
+            // the `UpdatePlayers` stream, not after the tick returns. The
+            // in-tick duplicates are dropped without drawing post-tick.
+            drain_early_visual_dusts(
+                app,
+                &spawn_ctx,
+                early_hair_dye_snap,
+                early_mana_heat_snap,
+                early_teleport_snap,
+            );
             // S1-P-i27 — `Player.UpdateMinionTarget` (`Player.cs:57753-57782`,
             // called at `:24916` inside the myPlayer block BEFORE the
             // ghost/dead early returns `:24922-24933`):
@@ -3553,10 +3854,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // reads `settings.smart_doors` (`ShouldTryOpeningDoors`).
             crate::world_sim::door_helper::update(app, p);
             p.update_minion_target(&app.npcs);
-            // c26633 / A05-0011 — `Player.UpdateMinionTarget`'s Stardust Guardian
-            // ring (`Player.cs:57767-57781`, call at `:24916`) is drained at its
-            // C# slot below: after `UpdateTeleportVisuals` (`:24870`) and before
-            // `QuickMount` (`:25068`).
+            // A05-C0142 — `Player.UpdateMinionTarget`'s Stardust Guardian ring
+            // (`Player.cs:57772-57780`, call at `:24916`) draws its three
+            // type-135 `Dust.NewDust` bodies (7 `UpdatePlayers` draws each:
+            // six default + the type-135 `Next(-10, 6)`) right here — AFTER
+            // the teleport visuals (`:24870`) and BEFORE the tick's
+            // `UpdateBuffs`/`UpdateEquips` draws (`update_with_grapple_pooled`).
+            if let Some(burst) = p.take_stardust_guardian_dust() {
+                crate::player_dust::drain_stardust_guardian_dust(app, burst);
+            }
             // `PlayerSleepingHelper.DoesPlayerHaveReasonToActUpInBed`
             // (`PlayerSleepingHelper.cs:47`): `NPC.AnyDanger(quickBossNPCCheck: true)`
             // — the live `world_sim::npcs::any_danger` predicate (countdown,
@@ -3566,6 +3872,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // `Main.curMusic` (`Main.cs:11379` chain): the Music Box (item 576)
             // recording arm reads it (`Player.cs:15711`). AUDIT-4 c4052.
             p.cur_music = app.music.cur_music;
+            // A05-C0606 — `CommandForbiddenStorm` reads the input-block state
+            // (`Player.cs:25196-25198`: Center, statMana/manaCost/manaFlower,
+            // magicDamage/minionDamage) BEFORE `ResetEffects`/`UpdateEquips`/
+            // regen/movement mutate it inside `update_with_grapple_pooled`.
+            // Capture that pre-tick snapshot here; the storm executes right
+            // after `update_minion_rest_command` with these values.
+            let storm_pre = forbidden_storm_pre(p);
             p.update_with_grapple_pooled(
                 &mut crate::player::WorldHandle::Mut(&mut app.world),
                 input,
@@ -3604,6 +3917,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         .iter()
                         .chain(app.equip.ammo.iter())
                         .any(|s| s.kind == 4743),
+                    // A05-C0141 — the live coin/ammo rows for the in-tick
+                    // `UpdateEquips` mechanical-accessory scan.
+                    coins: &app.equip.coins,
+                    ammo: &app.equip.ammo,
                 }),
                 // A01-0004 — the Inferno aura scan's App-side seam: the
                 // `UpdateBuffs` buff-116 arm (`Player.cs:10287-10311`) runs
@@ -3880,17 +4197,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 &app.equip.misc_equips,
                 &buff_types_at_tick_start,
             );
-            // The mechanical-accessory half of `UpdateEquips` (S1-P-i34): the
-            // wire-visibility goggles + the auto-actuator flag, re-derived from
-            // this tick's inventory/armor/held item (`Player.cs:12882-12924`).
-            grant_mechanical_accs(
-                p,
-                &app.inventory,
-                &app.equip.coins,
-                &app.equip.ammo,
-                &app.equip.armor,
-                app.inventory[app.selected].kind,
-            );
+            // A05-C0141: the mechanical-accessory half of `UpdateEquips`
+            // (`Player.cs:12987`/`:13011`) is granted inside the tick (after
+            // `ResetEffects`, before movement) via
+            // `grant_mechanical_accs_in_tick`; no post-tick re-scan here.
             // W4-f50 — `UpdateEquips`' Football scan (`Player.cs:12983-13001`):
             // the Football (4743) in any of the 58 inventory slots (or the
             // mouse slot 58) arms `hasFootball`. The hurt arm (`:38607`) reads
@@ -3949,6 +4259,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 input.up,
                 reversed_armor_bonuses,
             );
+            // A05-C0606 — the C# `KeyDoubleTap` → `CommandForbiddenStorm`
+            // runs at this input-block slot (`Player.cs:25196-25198`), with
+            // the pre-tick center/mana snapshot and BEFORE the later post-tick
+            // RNG drains (`:25405`+); it used to sit at the very tail after
+            // movement/regen and every drain.
+            if p.forbidden_storm_request {
+                p.forbidden_storm_request = false;
+                run_forbidden_storm(app, p, &storm_pre);
+            }
             // c26656 — the pressure-track trip (`Player.cs:28447-28450` +
             // `Minecart.HitTrackSwitch`) now drains at its C# slot near the
             // pass tail: before the `FloorVisuals` (`:28481`) drain, after the
@@ -3995,75 +4314,30 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // as the sticky drain above (`app.dust` / `app.rngs` /
             // `&spawn_ctx` / `&app.world` while `p` is live).
             //
-            // Execution order (Player.Update): hair-dye `:24771` → manaHeat
-            // `:24808` → social-shadow/teleport `:24869-24870` → eye `:25670`
-            // → UpdateEquips' glass-slipper `:14481` (`:25814`) →
-            // UpdateArmorSets' Solar burst `:16488` (`:25866`) → regen
-            // sparkle/crimson `:19379/:19402` (`:26161`) → full-mana `:19667`
-            // (`:26179`) → movement (step sound → fast-run → Lawn Mower
-            // `:20309` (`:19884`, the HorizontalMovement tail) → jump
-            // sound/burst → dash → wall `:21770-22006` → DoubleJumpVisuals
-            // `:22057-22187`, `:26873-26952`) → CheckDrowning bubble
-            // `:23362-23883` (`:27849`) → splash dust-then-sound (`:27977-28041`) →
+            // A05-C0142 — the early lanes (hair-dye `:24771` -> manaHeat
+            // `:24808` -> teleport visuals `:24870` -> Stardust Guardian
+            // `:24916`) already drained at their C# slots BEFORE
+            // `update_with_grapple_pooled` (see the pre-tick closure block
+            // above), so they precede the tick's RNG draws (`UpdateEquips`'
+            // Spore Sac `:14871`/`:42822` and the rest). Here only the
+            // in-tick snapshots that tick queued are dropped WITHOUT drawing
+            // (the `teleport_time` countdown stays in-tick). What remains in
+            // this post-tick block is the later execution order: eye `:25670`
+            // -> UpdateEquips' glass-slipper `:14481` (`:25814`) ->
+            // UpdateArmorSets' Solar burst `:16488` (`:25866`) -> regen
+            // sparkle/crimson `:19379/:19402` (`:26161`) -> full-mana `:19667`
+            // (`:26179`) -> movement (step sound -> fast-run -> Lawn Mower
+            // `:20309` (`:19884`, the HorizontalMovement tail) -> jump
+            // sound/burst -> dash -> wall `:21770-22006` -> DoubleJumpVisuals
+            // `:22057-22187`, `:26873-26952`) -> CheckDrowning bubble
+            // `:23362-23883` (`:27849`) -> splash dust-then-sound (`:27977-28041`) ->
             // FloorVisuals `:23966` (`:28481`). The stoned burst / Vortex
             // rings / wall / double-jump / drown / splash / floor drains are
             // f3's (the e1b-141 keep-one, research/141+378) at their slots
-            // below; e1's KEEP lanes drain here.
-            if let Some(b) = p.take_hair_dye_dust() {
-                crate::player_dust2::hair_dye_puff(
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                    &b,
-                );
-                // `:24461-24472` — the gore sibling, immediately after the dust
-                // half in C# order and on the SAME `UpdatePlayers` stream.
-                // `hair_dye_puff` owns the `Next(45)` dust half only; the
-                // `Next(225)` gate, the type/position argument draws,
-                // `Gore.NewGore`'s two velocity kicks and the five post rolls
-                // are `player_gore_b::hair_dye_gore_arm`'s complete body (the
-                // gate + spawn fire once — never run `hair_dye_dust_arm` here).
-                crate::player_gore_b::hair_dye_gore_arm(
-                    &crate::player_gore_b::HairDyeGoreState {
-                        x: b.x,
-                        y: b.y,
-                        vx: b.vx,
-                        vy: b.vy,
-                        width: b.width as i32,
-                    },
-                    &mut app.gore,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &app.world,
-                );
-            }
-            if let Some(b) = p.take_mana_heat_dust() {
-                crate::player_dust2::mana_heat_ambient(
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                    &b,
-                );
-            }
-            if let Some(b) = p.take_teleport_visuals_dust() {
-                crate::player_dust2::teleport_visuals(
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                    &b,
-                    crate::bug_net::role_net_mode(&app.net) as i32,
-                );
-            }
-            // c26633 / A05-0011 — `Player.UpdateMinionTarget`'s Stardust
-            // Guardian ring (`Player.cs:57767-57781`, call at `:24916`)
-            // spawns its three type-135 dusts INLINE between `UpdateTeleportVisuals`
-            // (`:24870`) and `QuickMount` (`:25068`). Drain the queued burst
-            // here so the 3x7 `UpdatePlayers` draws land at the C# position.
-            if let Some(burst) = p.take_stardust_guardian_dust() {
-                crate::player_dust::drain_stardust_guardian_dust(app, burst);
-            }
+            // below.
+            let _ = p.take_hair_dye_dust();
+            let _ = p.take_mana_heat_dust();
+            let _ = p.take_teleport_visuals_dust();
             // audit-4 c26672/c26673 — `QuickMount`'s no-space tink +
             // `DoFailedDismountDust` (`Player.cs:25068` → `:6042-6043`, inside
             // the input block before `selectedItemState.Update`/the stoned
@@ -4198,7 +4472,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 );
                 let owner = app.local_id as u8;
                 for idx in 0..app.npcs.len() {
-                    let (dir, dmg) = {
+                    let (dir, dmg, banner) = {
                         let n = &app.npcs[idx];
                         if n.hp <= 0 || n.friendly || n.dont_take_damage {
                             continue;
@@ -4234,12 +4508,20 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             dmg = (dmg as f32 * dealt) as i32;
                         }
                         // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
-                        // armor penetration then the defence/crit fold
-                        // (`ApplyDamageToNPC(nPC, 30, knockback, num2, crit, ...)`).
-                        let dmg = apply_damage_to_npc_fold(p, n, dmg, gp.crit);
+                        // the armour-pen/defence fold runs after the OnHit
+                        // procs (`ApplyDamageToNPC` order) — see below.
                         // `int num2 = (vector.X > 0f) ? 1 : (-1)` (`:29046`).
-                        (if v.x > 0.0 { 1 } else { -1 }, dmg)
+                        (if v.x > 0.0 { 1 } else { -1 }, dmg, banner)
                     };
+                    // A05-C0601 / `Player.cs:20588`: `ApplyDamageToNPC` runs
+                    // `OnHit(npc.Center.X, npc.Center.Y, npc)` between the
+                    // banner fold and the armour-pen add — the ground-pound
+                    // lane used to call the strike core directly.
+                    on_hit_npc(app, p, idx);
+                    // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
+                    // armor penetration then the defence/crit fold
+                    // (`ApplyDamageToNPC(nPC, 30, knockback, num2, crit, ...)`).
+                    let dmg = apply_damage_to_npc_fold(p, &app.npcs[idx], dmg, gp.crit);
                     // `ApplyDamageToNPC(nPC, 30, knockback, num2, crit, null, 5465)`
                     // (`:29047`): the strike core (already folded above).
                     crate::npc::Npc::strike_projectile_with_hit_direction(
@@ -4253,6 +4535,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         dir,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     );
+                    // A05-C0601 / `Player.cs:20597-20605`: `lastCreatureHit`
+                    // mirrors the victim's banner id when `>= 0`.
+                    if banner >= 0 {
+                        p.last_creature_hit = banner;
+                    }
                 }
             }
             if let Some(b) = p.take_yoraiz_eye_dust() {
@@ -4741,9 +5028,16 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // the FIRST eligible intersecting NPC takes 8 damage / kb 2
                 // (crit false, source item 4049) with `immune[whoAmI] = 12` and
                 // `GiveImmuneTimeForCollisionAttack(6)`.
+                // A05-C0602 / `Player.cs:20463-20479`: `rectangle =
+                // Utils.CenteredRectangle(vector, (8, 20))`; `myRect` copies
+                // it by value and insets Height -= 4 / Y += 2 ONLY for
+                // `CollideWithNPCs`. `ItemCheck_CutTiles` reads the unchanged
+                // 8x20 rectangle (`ry_orig`/`rh_orig`).
                 let rx = (b.vector.x - 4.0) as i32;
-                let ry = (b.vector.y - 10.0) as i32 + 2;
-                let (rw, rh) = (8i32, 16i32);
+                let ry_orig = (b.vector.y - 10.0) as i32;
+                let (rw, rh_orig) = (8i32, 20i32);
+                let ry = ry_orig + 2;
+                let rh = rh_orig - 4;
                 if b.moving {
                     let owner = app.local_id as u8;
                     let owner_idx = (app.local_id as usize).min(255);
@@ -4814,6 +5108,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
                             amount = (amount as f32 * dealt) as i32;
                         }
+                        // A05-C0601 / `Player.cs:20588`: the OnHit procs run
+                        // after the banner fold, before the armour-pen fold.
+                        on_hit_npc(app, p, idx);
                         // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
                         // armor penetration then the defence fold (`crit: false`
                         // from `CollideWithNPCs`, `Player.cs:20545`).
@@ -4835,6 +5132,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         }
                         app.npcs[idx].immune[owner_idx] = 12;
                         p.give_immune_time_for_collision_attack(6);
+                        // A05-C0601 / `Player.cs:20597-20605`: `lastCreatureHit`.
+                        if banner >= 0 {
+                            p.last_creature_hit = banner;
+                        }
                     }
                 }
                 // c13361/c13362 — `:20475-20485`: `rectangle.X -= direction *
@@ -4851,8 +5152,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 let cut_x = rx - b.facing * 10;
                 let min_x = (cut_x / 16).clamp(0, app.world.width);
                 let max_x = ((cut_x + rw) / 16 + 1).clamp(0, app.world.width);
-                let min_y = (ry / 16).clamp(0, app.world.height);
-                let max_y = ((ry + rh) / 16 + 1).clamp(0, app.world.height);
+                // A05-C0602: the cut uses the original 8x20 band, not the
+                // NPC collision inset (Y+2, H-4).
+                let min_y = (ry_orig / 16).clamp(0, app.world.height);
+                let max_y = ((ry_orig + rh_orig) / 16 + 1).clamp(0, app.world.height);
                 let mut cells = Vec::new();
                 for i in min_x..max_x {
                     for j in min_y..max_y {
@@ -5314,6 +5617,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert_now);
                         amount = (amount as f32 * dealt) as i32;
                     }
+                    // A05-C0601 / `Player.cs:20588`: the OnHit procs run after
+                    // the banner fold, before the armour-pen fold.
+                    on_hit_npc(app, p, idx);
                     // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
                     // armor penetration then the defence/crit fold (the
                     // minecart strike passes `crit` from the `:27773-27777`
@@ -5335,6 +5641,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         app.npcs[idx].hurt_cd = prev_hurt_cd;
                     }
                     app.npcs[idx].immune[owner_idx] = 30;
+                    // A05-C0601 / `Player.cs:20597-20605`: `lastCreatureHit`.
+                    if banner >= 0 {
+                        p.last_creature_hit = banner;
+                    }
                     if app.npcs[idx].hp <= 0 {
                         let _ = app.achievements.handle_special_event(9);
                     }
@@ -5918,7 +6228,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // below keeps the `:32022` ready-dust draws ahead of the `:43098`/
             // `:43105` `Next(3)` exactly like the source.
             if p.mount.kind() != 8 {
-                let held = app.inventory[app.selected];
+                // A05-C0603 / `Player.cs:32009`: `inventory[selectedItem]` —
+                // with `selectedItem == 58` that is the cursor stack
+                // (`Main.mouseItem`, `:5125`), not the underlying hotbar slot.
+                let held = if app.selection.cursor_selected {
+                    app.mouse_item
+                } else {
+                    app.inventory[app.selected]
+                };
                 // `PlayerInput.Triggers.JustPressed.MouseRight` (`:32002`): the
                 // right-button press edge — `place_prev_down` still holds LAST
                 // tick's button (the editing pass refreshes it after the players
@@ -5948,9 +6265,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     && !use_ui_suppressed
                     && !app.block_mouse
                     && !p.cced();
-                let right_press_edge = app.place_down && !app.place_prev_down;
+                // A05-C0605 / `Player.cs:31822` + `Main.cs:53299-53305`:
+                // `!Main.mouseRightRelease` is the previous-frame hold state,
+                // the port's `place_prev_down` (refreshed after the players
+                // phase), NOT the press edge. On the press frame the hover
+                // veto applies; on held frames it does not.
                 let hovering_interactable = crate::void_lens::hovering_lens(app);
-                let general_check = app.selected != 58
+                let general_check = !app.selection.cursor_selected // A05-C0604: `selectedItem != 58`
                     && control_use_tile
                     && app.mine_released
                     && !control_use_item
@@ -5958,7 +6279,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     && !p.cced()
                     && (app.place_released || !p.tile_interaction_happened)
                     && !app.capture.interface.active
-                    && (right_press_edge || !hovering_interactable)
+                    && (app.place_prev_down || !hovering_interactable)
                     && !crate::app::clicks::local_player_has_pending_inventory_actions(app);
                 // `shouldGuard` (`:32010-32013`): the general check AND the held
                 // Brand of the Inferno (3823) / Bouncing Shield (4760), a
@@ -6057,21 +6378,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         if live_torch_identity_push {
             app.send_player_identity_push();
         }
-        // `Player.UpdateMinionTarget`'s Stardust Guardian rest-spot dust ring
-        // (`Player.cs:57767-57781`): the tick queued the rest point +
-        // miscCounter; replay the three type-135 dusts on the UpdatePlayers
-        // stream now that the player borrow is free.
-        let stardust_guardian_dust = app
-            .player
-            .as_mut()
-            .and_then(|p| p.take_stardust_guardian_dust());
-        if let Some(burst) = stardust_guardian_dust {
-            crate::player_dust::drain_stardust_guardian_dust(app, burst);
-        }
-        // `Player.CommandForbiddenStorm` (`Player.cs:57554-57646`): the
-        // `KeyDoubleTap` arm queued the storm request; run the command now
-        // that the full App borrow is free.
-        drain_forbidden_storm(app);
+        // A05-C0142 — `Player.UpdateMinionTarget`'s Stardust Guardian rest-spot
+        // dust ring (`Player.cs:57767-57781`, call at `:24916`) drains INSIDE
+        // the live tick closure right after `p.update_minion_target` (ahead of
+        // `update_with_grapple_pooled`'s RNG draws); no post-tick drain here.
+        // A05-C0606 — `CommandForbiddenStorm` now runs inside the live tick
+        // right after `update_minion_rest_command` with the pre-tick snapshot
+        // (`run_forbidden_storm`); no tail drain here.
         let p = app.player.as_mut().expect("the player was just restored");
         // F5-R — `Player.cs:25884`'s single `CheckResearchAchievement()` per
         // tick is the `crate::research::check_research_achievement` call in
@@ -6103,8 +6416,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // W4-c36 — `Mount.UpdateEffects` case 10 (`Mount.cs:5019-5022`): the
         // Unicorn mount swinging the Rainbow Gun 1260 fires
         // HandleSpecialEvent(5) → RAINBOWS_AND_UNICORNS ("Use").
+        // A05-C0603: the held kind reads the cursor stack when selected == 58
+        // (`inventory[selectedItem]`), matching `HeldItem`.
+        let held_kind = if app.selection.cursor_selected {
+            app.mouse_item.kind
+        } else {
+            app.inventory[app.selected].kind
+        };
         let unicorn_rainbow = p.mount.is_active() && p.mount.kind() == 10;
-        if unicorn_rainbow && app.swing > 0.0 && app.inventory[app.selected].kind == 1260 {
+        if unicorn_rainbow && app.swing > 0.0 && held_kind == 1260 {
             let _ = app.achievements.complete_condition("RAINBOWS_AND_UNICORNS", "Use");
         }
         // W4-c36 — `ArmorSetBonuses.Benefits.Bee` (`ArmorSetBonuses.cs:23-30`):
@@ -6120,7 +6440,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         let bee_set = p.get_effective_armor(0).0.kind == 2361
             && p.get_effective_armor(1).0.kind == 2362
             && p.get_effective_armor(2).0.kind == 2363;
-        if bee_set && app.swing > 0.0 && app.inventory[app.selected].kind == 1121 {
+        if bee_set && app.swing > 0.0 && held_kind == 1121 {
             let _ = app.achievements.complete_condition("NOT_THE_BEES", "Use");
         }
         // F5-1 — this block was accidentally nested in the Bee arm above
@@ -11570,19 +11890,23 @@ mod w4_d80_vampire_sizzle_tests {
         );
     }
 
-    /// A05-0011 — the seven `UpdatePlayers` RNG-drain lanes sit at their C#
-    /// slots inside the player tick closure (`Player.Update`): the early dust
-    /// lanes (hair-dye `:24771` / mana-heat `:24808` / teleport visuals
-    /// `:24870`) precede the Stardust Guardian ring (`:24916`), QuickMount's
-    /// teleport effects (`:25068`), the stoned edge (`:25405`), the Dead Cells
-    /// ground pound (`:25503`), Yoraiz0rEye (`:25670`), then the UpdateEquips
-    /// Eyebrella drain (`:25814`) — A01-0004 moved UpdateBuffs' Inferno aura
-    /// (`:25747`) into the player tick at the buff-116 slot; HorizontalMovement's
-    /// cart sound -> wheel sparks -> fart-cloud/step sound (`:19983` <
-    /// `:19990` < `:20103`); JumpMovement -> DashMovement's dash strikes ->
-    /// dash launch dust (`:26929` < `:21278-21392` < `:21419`); and the splash
-    /// -> CheckIceBreak/CheckCrackedBrickBreak -> switch-trip tail (`:27977` <
-    /// `:28231-28238` < `:28447`).
+    /// A05-0011 / A05-C0142 — the `UpdatePlayers` RNG-drain lanes sit at their
+    /// C# slots inside the live player tick closure (`Player.Update`). The
+    /// early emitters (hair-dye `:24771` / mana-heat `:24808` / teleport
+    /// visuals `:24870` / Stardust Guardian `:24916`) drain BEFORE the tick
+    /// body `update_with_grapple_pooled` (whose `UpdateEquips` `:25814` already
+    /// consumes RNG, e.g. the Spore Sac `Main.rand.Next(15)` `:42822`), and
+    /// the body's duplicate snapshots are dropped post-tick without drawing.
+    /// Then the post-tick lanes: QuickMount's teleport effects (`:25068`), the
+    /// stoned edge (`:25405`), the Dead Cells ground pound (`:25503`),
+    /// Yoraiz0rEye (`:25670`), the UpdateEquips Eyebrella drain (`:25814`) —
+    /// A01-0004 moved UpdateBuffs' Inferno aura (`:25747`) into the player
+    /// tick at the buff-116 slot; HorizontalMovement's cart sound -> wheel
+    /// sparks -> fart-cloud/step sound (`:19983` < `:19990` < `:20103`);
+    /// JumpMovement -> DashMovement's dash strikes -> dash launch dust
+    /// (`:26929` < `:21278-21392` < `:21419`); and the splash -> CheckIceBreak/
+    /// CheckCrackedBrickBreak -> switch-trip tail (`:27977` < `:28231-28238` <
+    /// `:28447`).
     #[test]
     fn a05_0011_the_player_rng_drains_sit_at_their_csharp_slots() {
         let src = include_str!("player.rs");
@@ -11598,11 +11922,88 @@ mod w4_d80_vampire_sizzle_tests {
             tick.find(needle)
                 .unwrap_or_else(|| panic!("missing in the player tick: {needle}"))
         };
+        // A05-C0142 — the early visual emitter helper keeps the C# statement
+        // order (hair-dye dust -> gore, then manaHeat, then teleport visuals).
+        let helper_start = src
+            .find("fn drain_early_visual_dusts(")
+            .expect("the early visual dust helper");
+        let helper_end = src[helper_start..]
+            .find("pub(crate) fn update_player(")
+            .map(|i| helper_start + i)
+            .expect("the helper end");
+        let helper = &src[helper_start..helper_end];
+        let hat = |needle: &str| -> usize {
+            helper
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing in the early dust helper: {needle}"))
+        };
+        let early_lanes = [
+            "crate::player_dust2::hair_dye_puff(",
+            "crate::player_gore_b::hair_dye_gore_arm(",
+            "crate::player_dust2::mana_heat_ambient(",
+            "crate::player_dust2::teleport_visuals(",
+        ];
+        for pair in early_lanes.windows(2) {
+            assert!(
+                hat(pair[0]) < hat(pair[1]),
+                "A05-C0142 RNG order: {} must drain before {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        for lane in early_lanes {
+            assert_eq!(
+                helper.matches(lane).count(),
+                1,
+                "A05-C0142: {lane} draws once in the early helper"
+            );
+        }
+        // Inside the live tick closure: the early helper runs before
+        // UpdateMinionTarget, whose Guardian ring drains next, and both run
+        // BEFORE the tick body (`update_with_grapple_pooled`) that draws RNG.
+        let tick_call = at("p.update_with_grapple_pooled(");
+        let early_call = at("drain_early_visual_dusts(");
+        let minion = at("p.update_minion_target(&app.npcs)");
+        let guardian = at("crate::player_dust::drain_stardust_guardian_dust(");
+        assert!(
+            early_call < minion && minion < guardian && guardian < tick_call,
+            "A05-C0142: early visual drains must precede update_with_grapple_pooled"
+        );
+        assert_eq!(
+            tick.matches("drain_early_visual_dusts(").count(),
+            1,
+            "A05-C0142: the early visual drains run once, pre-tick"
+        );
+        assert_eq!(
+            tick.matches("crate::player_dust::drain_stardust_guardian_dust(").count(),
+            1,
+            "A05-C0142: the Stardust Guardian ring drains once, pre-tick"
+        );
+        // The in-tick snapshots are dropped without drawing after the tick.
+        for discard in [
+            "let _ = p.take_hair_dye_dust();",
+            "let _ = p.take_mana_heat_dust();",
+            "let _ = p.take_teleport_visuals_dust();",
+        ] {
+            assert!(
+                at(discard) > tick_call,
+                "A05-C0142: {discard} is a post-tick discard, not a draw"
+            );
+        }
+        for no_draw in [
+            "crate::player_dust2::hair_dye_puff(",
+            "crate::player_gore_b::hair_dye_gore_arm(",
+            "crate::player_dust2::mana_heat_ambient(",
+            "crate::player_dust2::teleport_visuals(",
+        ] {
+            assert_eq!(
+                tick.matches(no_draw).count(),
+                0,
+                "A05-C0142: {no_draw} must not draw post-tick"
+            );
+        }
+        // The rest of the tick-closure RNG drains keep their C# order.
         let ordered = [
-            "p.take_hair_dye_dust()",
-            "p.take_mana_heat_dust()",
-            "p.take_teleport_visuals_dust()",
-            "p.take_stardust_guardian_dust()",
             "p.take_no_space_sound()",
             "p.take_failed_dismount_dust()",
             "p.take_teleport_effect()",
@@ -11656,12 +12057,81 @@ mod w4_d80_vampire_sizzle_tests {
             .find("crate::buff_effects_accessory::update_accessory_buff_arms(")
             .expect("the in-tick accessory pass");
         let equips_at = player_src
-            .find("self.update_equips(world, rng, projectiles.as_deref_mut(), &*npcs);")
+            .find("self.update_equips(")
             .expect("UpdateEquips");
         assert!(
             frame_at < scan_at && scan_at < accessory_at && accessory_at < equips_at,
             "A01-0004: the Inferno scan runs at the buff-116 slot inside UpdateBuffs, before UpdateEquips"
         );
+    }
+
+    /// A05-C0142 — the live tick's first `UpdatePlayers` draw is the early
+    /// hair-dye `Next(45)` (`Player.cs:24449`, call `:24771`), ahead of the
+    /// tick body's `UpdateEquips` RNG (Spore Sac `:14871` -> `Main.rand.Next(15)`
+    /// `:42822`). Before the fix the Spore Sac / tick RNG consumed the stream
+    /// first and the hair-dye gate ran only after the whole tick.
+    #[test]
+    fn a5_c0142_early_hair_dye_draw_precedes_spore_sac_rng() {
+        // The first seed whose fresh-stream hair-dye gate `Next(45) == 0`
+        // spawns a type 139..=142 dust.
+        let mut seed = 0i32;
+        while UnifiedRandom::new(seed).next_max(45) != 0 {
+            seed += 1;
+        }
+        let mut app = ammo_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.hair_dye = crate::player::TEAM_DYE_SHADER_INDEX;
+            p.dead = false;
+            p.ghost = false;
+            p.stoned = false;
+            p.frozen = false;
+        }
+        // The Spore Sac (3336) in an accessory slot draws `Next(15)` inside
+        // the tick body's `update_equips` — the hair-dye draw must precede it.
+        app.equip.armor[3] = slot(3336);
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+        update_player(&mut app, 1.0 / 60.0);
+        let hair_dusts = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && (139..=142).contains(&d.dust_type))
+            .count();
+        assert!(
+            hair_dusts > 0,
+            "seed {seed}: the hair-dye Next(45) must draw before Spore Sac's \
+             in-tick Next(15), so the type 139..=142 dust spawns"
+        );
+    }
+
+    /// A05-C0141 — the in-tick `UpdateEquips` grant seam helper
+    /// (`grant_mechanical_accs_in_tick`, `Player.cs:12987`/`:13011`) grants the
+    /// Old-Style Parkour Book (6190) / Guide to Critter Companions (4767) /
+    /// held Actuation Accessory (3624) flags from the tick's inventory/armor
+    /// rows. The in-tick call site in `player.rs::update_with_grapple_pooled`
+    /// is the cross-file half (see FIXES7/progress/fix-ch-36.md).
+    #[test]
+    fn a5_c0141_grant_mechanical_accs_in_tick_helper_grants_parkour_and_critter_book() {
+        let world = World::new("mech".into(), 64, 48);
+        let mut p = Player::spawn(&world);
+        let mut inv = [EMPTY_SLOT; crate::item::INV];
+        inv[0] = slot(6190);
+        inv[1] = slot(4767);
+        let empty: [ItemSlot; 0] = [];
+        grant_mechanical_accs_in_tick(&mut p, &inv, &empty, &empty, 0);
+        assert!(
+            p.old_style_parkour,
+            "6190 in the inventory scan arms oldStyleParkour"
+        );
+        assert!(
+            p.dont_hurt_critters,
+            "4767 in the inventory scan arms dontHurtCritters"
+        );
+        assert!(!p.auto_actuator, "no actuator without 3624");
+        let inv_empty = [EMPTY_SLOT; crate::item::INV];
+        grant_mechanical_accs_in_tick(&mut p, &inv_empty, &empty, &empty, 3624);
+        assert!(p.auto_actuator, "held 3624 arms autoActuator");
     }
 
     /// A05-0012 — `Player.cs:27732-27798`: a minecart moving faster than
@@ -11872,6 +12342,387 @@ mod w4_d80_vampire_sizzle_tests {
             .filter(|q| q.active && q.kind == 656 && q.owner == 3)
             .count();
         assert_eq!(owned, 2, "the newly spawned 656 is owned by local_id (3)");
+    }
+
+    /// A05-C0600 — `Main.cs:17294-17295`: the ghost and dead branches also
+    /// call `player_step.cap_backlog()`, so a large dt hitch does not leave a
+    /// multi-step backlog that replays 8 fixed steps per frame (fast-forwarding
+    /// dead/respawn/ghost/chat/snapping-stone timers).
+    #[test]
+    fn a5_c0600_ghost_and_dead_cap_the_player_step_backlog() {
+        for (ghost, dead) in [(true, true), (false, true)] {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = World::new("capbacklog".into(), 200, 200);
+            let mut p = Player::spawn(&app.world);
+            p.ghost = ghost;
+            p.dead = dead;
+            app.player = Some(p);
+            update_player(&mut app, 1.0);
+            let residual = app.player_step.residual();
+            assert!(
+                residual <= 8.0 / 60.0 + 1e-4,
+                "ghost={ghost} dead={dead}: backlog capped after a dt hitch, residual={residual}"
+            );
+        }
+    }
+
+    /// A05-C0599 — `Player.cs:44636-44638`: `HasNPCBannerBuff` reads the live
+    /// `SceneMetrics.NPCBannerBuff`; the port snapshots it with `clone_from`
+    /// so the 293-bit `Vec<bool>` allocation is reused instead of cloned on
+    /// every player tick.
+    #[test]
+    fn a5_c0599_banner_buff_snapshot_reuses_allocation() {
+        let src = include_str!("player.rs");
+        assert!(
+            src.contains("p.npc_banner_buff.clone_from(&app.scene_metrics.npc_banner_buff);"),
+            "the banner snapshot reuses the Vec<bool> allocation"
+        );
+        assert!(
+            !src.contains(concat!("p.npc_banner_buff = app.scene_metrics.", "npc_banner_buff.clone();"))
+                && !src.contains(concat!(".npc_banner_buff", ".clone()")),
+            "no per-tick npc_banner_buff clone remains in player.rs"
+        );
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("bannerbuff".into(), 64, 32);
+        app.player = Some(Player::spawn(&app.world));
+        app.scene_metrics.npc_banner_buff[69] = true;
+        update_player(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert!(p.npc_banner_buff[69], "the scene banner flag is snapshotted");
+        assert_eq!(p.npc_banner_buff.len(), 293, "the full banner table is kept");
+    }
+
+    /// A05-C1042 — `Main.cs:2161-2187`: the C# bind table is static, so the
+    /// port borrows `app.keybinds` instead of cloning `[String; 14]` every
+    /// tick; the bind-driven hold edges are resolved while it is borrowed.
+    #[test]
+    fn a5_c1042_update_player_body_borrows_keybinds_without_clone() {
+        let src = include_str!("player.rs");
+        assert!(
+            !src.contains(concat!("app.keybinds", ".clone()")),
+            "update_player_body must not clone the bind table per tick"
+        );
+        assert!(
+            src.contains("let binds = &app.keybinds;"),
+            "the bind table is borrowed by reference"
+        );
+        for held in [
+            "buff_key_held",
+            "heal_key_held",
+            "mana_key_held",
+            "mount_key_held",
+            "throw_key_held",
+            "torch_key_held",
+        ] {
+            assert!(src.contains(held), "missing precomputed bind hold: {held}");
+        }
+    }
+
+    /// A05-C0601 — `Player.cs:20588`: `ApplyDamageToNPC` runs `OnHit` between
+    /// the banner fold and the armour-pen fold. The minecart-on-NPC lane (and
+    /// the ground-pound / MowTheLawn lanes) used to call the strike core
+    /// directly; with the full Titanium set the minecart hit now grants buff
+    /// 306 and spawns a 908 shard.
+    #[test]
+    fn a5_c0601_minecart_lane_runs_on_hit_procs() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("cart_onhit".into(), 64, 32);
+        app.equip.armor[0] = slot(1215); // Titanium head
+        app.equip.armor[1] = slot(1218); // Titanium body
+        app.equip.armor[2] = slot(1219); // Titanium legs
+        let mut p = Player::spawn(&app.world);
+        p.mount_cart();
+        p.x = 400.0;
+        p.y = 200.0;
+        p.prev_x = p.x;
+        p.prev_y = p.y;
+        p.vx = 12.0;
+        p.vy = 0.0;
+        p.titanium_storm_cooldown = 0;
+        app.camera = Vec2::new(p.x + 10.0, p.y + 26.0);
+        app.player = Some(p);
+        let mut npc = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 408.0, 200.0, 1, 0.0);
+        npc.hp = 200;
+        app.npcs.push(npc);
+        update_player(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert!(
+            p.buffs.find_buff_index(306).is_some(),
+            "Titanium Storm OnHit (buff 306) ran on the minecart lane"
+        );
+        let me = app.local_id as u8;
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|q| q.active && q.kind == 908 && q.owner == me),
+            "OnHit spawned the Titanium Storm shard 908"
+        );
+        // All three lanes (plus the shared CollideWithNPCs) call on_hit_npc.
+        let src = include_str!("player.rs");
+        let call = concat!("on_hit_npc(app, p, idx)", ";");
+        assert_eq!(
+            src.matches(call).count(),
+            4,
+            "OnHit runs in collide_with_npcs, ground pound, MowTheLawn and minecart"
+        );
+        let want_banner =
+            tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&app.npcs[0]));
+        assert!(want_banner >= 0);
+        assert_eq!(
+            p.last_creature_hit, want_banner,
+            "lastCreatureHit records the victim's banner id"
+        );
+    }
+
+    /// A05-C0602 — `Player.cs:20463-20479`: `ItemCheck_CutTiles` receives the
+    /// unchanged 8x20 `rectangle`, not the `myRect` inset (Y+2, H-4) used for
+    /// `CollideWithNPCs`. Source-scan: the cut bounds read `ry_orig`/`rh_orig`.
+    #[test]
+    fn a5_c0602_mow_lawn_cut_tiles_use_the_original_8x20_rect() {
+        let src = include_str!("player.rs");
+        let start = src
+            .find("if let Some(b) = p.take_mow_lawn_dust() {")
+            .expect("the MowTheLawn drain block");
+        let end = src[start..]
+            .find("// S1-E-21f")
+            .map(|i| start + i)
+            .expect("the end of the MowTheLawn drain block");
+        let block = &src[start..end];
+        for needle in [
+            "let ry_orig = (b.vector.y - 10.0) as i32;",
+            "let (rw, rh_orig) = (8i32, 20i32);",
+            "let ry = ry_orig + 2;",
+            "let rh = rh_orig - 4;",
+            "let min_y = (ry_orig / 16).clamp(0, app.world.height);",
+            "let max_y = ((ry_orig + rh_orig) / 16 + 1).clamp(0, app.world.height);",
+        ] {
+            assert!(block.contains(needle), "MowTheLawn block is missing: {needle}");
+        }
+        assert!(
+            !block.contains("let min_y = (ry / 16)"),
+            "CutTiles must not use the NPC-inset Y"
+        );
+    }
+
+    /// A05-C0603 — `Player.cs:32009`: `inventory[selectedItem]` is the cursor
+    /// stack when `selectedItem == 58`; the shield block, `held_torch_style`,
+    /// `TryingToUseItem` and the Bee/Unicorn achievements read it cursor-aware.
+    #[test]
+    fn a5_c0603_held_item_reads_the_cursor_stack() {
+        let src = include_str!("player.rs");
+        assert!(
+            src.contains("let held = if app.selection.cursor_selected {\n                    app.mouse_item\n                } else {\n                    app.inventory[app.selected]\n                };"),
+            "A05-C0603: the shield held item is cursor-aware"
+        );
+        assert!(
+            src.contains("let held_for_torch = if app.selection.cursor_selected {"),
+            "A05-C0603: held_torch_style reads the cursor stack"
+        );
+        assert!(
+            src.contains("let held_kind = if app.selection.cursor_selected {"),
+            "A05-C0603: the Bee/Unicorn held kind reads the cursor stack"
+        );
+        // Behaviour: a torch on the cursor arms held_torch_style (placeStyle
+        // 0 for plain Torch 8 is < TORCH_ID_COUNT) even though the hotbar
+        // holds an empty slot.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("torch_cursor".into(), 64, 48);
+        let mut p = Player::spawn(&app.world);
+        p.x = 400.0;
+        p.y = 200.0;
+        app.player = Some(p);
+        app.inventory[app.selected] = EMPTY_SLOT;
+        app.mouse_item = slot(8); // Torch
+        app.selection.cursor_selected = true;
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(
+            app.player.as_ref().unwrap().held_torch_style.is_some(),
+            "A05-C0603: the cursor Torch arms held_torch_style"
+        );
+    }
+
+    /// A05-C0604 — `Player.cs:31822`: the shield general check refuses while a
+    /// cursor stack is selected (`selectedItem == 58`); `selected != 58` was
+    /// always true because `app.selected` keeps the underlying hotbar slot.
+    #[test]
+    fn a5_c0604_shield_gate_refuses_cursor_selected() {
+        let run = |cursor: bool| -> bool {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = World::new("shield_cursor".into(), 64, 48);
+            let mut p = Player::spawn(&app.world);
+            p.x = 400.0;
+            p.y = 200.0;
+            app.player = Some(p);
+            app.inventory[0] = slot(4760); // Bouncing Shield in the hotbar
+            app.selected = 0;
+            app.mouse_item = if cursor { slot(4760) } else { EMPTY_SLOT };
+            app.selection.cursor_selected = cursor;
+            // A cursor stack only survives while the inventory is open;
+            // dropItemCheck otherwise drops it before the selection machine.
+            app.inventory_open = cursor;
+            app.place_down = true;
+            app.place_prev_down = true;
+            app.mine_released = true;
+            app.place_released = true;
+            update_player(&mut app, 1.0 / 60.0);
+            app.player.as_ref().unwrap().shield_raised
+        };
+        assert!(
+            run(false),
+            "control: the Bouncing Shield in the hotbar raises the shield"
+        );
+        assert!(
+            !run(true),
+            "A05-C0604: selectedItem == 58 (cursor stack) refuses the general check"
+        );
+        let src = include_str!("player.rs");
+        assert!(
+            src.contains("let general_check = !app.selection.cursor_selected"),
+            "A05-C0604: general check uses cursor_selected"
+        );
+        assert!(
+            !src.contains(concat!("app.selected", " != 58")),
+            "A05-C0604: the dead selected != 58 check is gone"
+        );
+    }
+
+    /// A05-C0605 — `Player.cs:31822` + `Main.cs:53299-53305`: the hover veto
+    /// is `(!Main.mouseRightRelease || !Main.HoveringAnInteractable)`; the
+    /// port reads the previous-frame hold (`place_prev_down`), not the press
+    /// edge.
+    #[test]
+    fn a5_c0605_shield_hover_veto_uses_prev_hold() {
+        let src = include_str!("player.rs");
+        assert!(
+            src.contains("&& (app.place_prev_down || !hovering_interactable)"),
+            "A05-C0605: hover veto reads the previous-frame hold"
+        );
+        assert!(
+            !src.contains(concat!("right_press_edge", " || !hovering_interactable")),
+            "A05-C0605: the press-edge inversion is gone"
+        );
+        assert!(
+            !src.contains(concat!(
+                "let right_press_edge = app.place_down",
+                " && !app.place_prev_down;"
+            )),
+            "A05-C0605: the unused press-edge local is gone"
+        );
+    }
+
+    /// A05-C0606 — `Player.cs:25196-25198`, `57554-57646`: `CommandForbiddenStorm`
+    /// runs at the input-block slot with the pre-tick Center / mana / damage
+    /// snapshot, before the later post-tick RNG drains; it is not deferred to
+    /// the tick tail after movement/regen.
+    #[test]
+    fn a5_c0606_forbidden_storm_uses_pre_tick_center_mana_and_damage() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("storm_pre".into(), 96, 96);
+        let mut p = Player::spawn(&app.world);
+        p.x = 700.0;
+        p.y = 900.0; // live center far from the pre-tick snapshot center
+        p.mana = 60; // body delta +10 over the pre-tick 50
+        p.mana_max = 200;
+        p.mana_cost = 1.0;
+        p.mana_flower = false;
+        p.magic_damage = 0.0;
+        p.minion_damage = 0.0;
+        p.minion_rest_target_point = Vec2::new(600.0, 600.0);
+        let pre = ForbiddenStormPre {
+            center: Vec2::new(200.0, 200.0),
+            mana: 50,
+            mana_cost: 1.0,
+            mana_flower: false,
+            magic_damage: 1.5,
+            minion_damage: 1.0,
+        };
+        run_forbidden_storm(&mut app, &mut p, &pre);
+        let spawned: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|q| q.active && q.kind == 656 && q.owner == 0)
+            .collect();
+        assert_eq!(spawned.len(), 1, "storm spawned using pre-tick mana 50");
+        assert_eq!(
+            spawned[0].damage, 30,
+            "damage uses the pre-tick magic/minion damage snapshot: 20*(1+1.5+1-2)=30"
+        );
+        assert_eq!(
+            p.mana, 40,
+            "paid 20 from pre-tick mana 50 (->30) plus the body's +10 delta"
+        );
+        assert!(
+            app.dust.slots().iter().any(|d| d.active
+                && d.dust_type == 269
+                && (d.position.x - 200.0).abs() < 1.0
+                && (d.position.y - 200.0).abs() < 1.0),
+            "type-269 dust emitted at the pre-tick center (200,200), not the live center"
+        );
+
+        // Empty-arm: live mana 60 would look affordable, but the pre-tick
+        // mana 10 is not -> ManaV2 arm zeroes mana, sets slowMagicUse, true.
+        let mut app2 = flow_app(None, vec![], vec![]);
+        app2.world = World::new("storm_pre2".into(), 96, 96);
+        let mut p2 = Player::spawn(&app2.world);
+        p2.mana = 60;
+        p2.mana_max = 200;
+        p2.mana_cost = 1.0;
+        p2.mana_flower = false;
+        p2.minion_rest_target_point = Vec2::new(600.0, 600.0);
+        let pre2 = ForbiddenStormPre {
+            mana: 10,
+            ..pre
+        };
+        run_forbidden_storm(&mut app2, &mut p2, &pre2);
+        assert_eq!(
+            app2.projectiles
+                .slots()
+                .iter()
+                .filter(|q| q.active && q.kind == 656 && q.owner == 0)
+                .count(),
+            1,
+            "the ManaV2 empty arm still returns true and spawns the storm"
+        );
+        assert_eq!(p2.mana, 50, "0 emptied + (60 - 10) body delta");
+        assert!(p2.slow_magic_use, "empty arm sets slowMagicUse");
+
+        // Source-scan the live wiring: pre-tick snapshot is taken before the
+        // tick body; the command runs right after update_minion_rest_command;
+        // the old tail drain call is gone.
+        let src = include_str!("player.rs");
+        let tick_start = src
+            .find("player_step.tick(dt, |_step| {")
+            .expect("live tick closure");
+        let tick_end = src[tick_start..]
+            .find("// a13-main-01-4")
+            .map(|i| tick_start + i)
+            .expect("live tick closure end");
+        let tick = &src[tick_start..tick_end];
+        let snap = tick
+            .find("let storm_pre = forbidden_storm_pre(p);")
+            .expect("pre-tick storm snapshot");
+        let body = tick
+            .find("p.update_with_grapple_pooled(")
+            .expect("tick body");
+        let cmd = tick
+            .find("run_forbidden_storm(app, p, &storm_pre);")
+            .expect("storm command call");
+        let rest_cmd = tick
+            .find("p.update_minion_rest_command(")
+            .expect("rest command call");
+        assert!(snap < body, "snapshot captured before update_with_grapple_pooled");
+        assert!(
+            body < rest_cmd && rest_cmd < cmd,
+            "the storm runs at the input-block replay slot after the tick body"
+        );
+        let tail_call = concat!("drain_forbidden_storm(app)", ";");
+        assert_eq!(
+            src.matches(tail_call).count(),
+            0,
+            "the tick tail no longer drains the storm request"
+        );
     }
 
     /// A05-0077 — `Player.ApplyDamageToNPC` (`Player.cs:20582-20606`): the

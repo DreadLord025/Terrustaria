@@ -1480,8 +1480,8 @@ fn pot_dungeon_platform_or_shelf(tile: &Tile) -> bool {
 /// (`:18134-18137`). `num = maxTilesX / 4200` is the C#'s integer division
 /// (`int / int` widened to float). One `Next(47)` epitaph draw rides every
 /// placed tombstone (`Language.RandomFromCategory("Epitaph", genRand)`; 47
-/// keys in `Terraria.Localization.Content.en-US.Game.json`); the sign record's
-/// text is left empty here (tr-core worldgen has no active language table).
+/// keys in `Terraria.Localization.Content.en-US.Game.json`) and stores the
+/// picked en-US epitaph in the sign record.
 fn spawn_graveyard_biomes_everywhere(world: &mut World, rng: &mut super::Rng) {
     let num = world.width / 4200;
     if world.world_surface > 150.0 {
@@ -1503,8 +1503,59 @@ fn spawn_graveyard_biomes_everywhere(world: &mut World, rng: &mut super::Rng) {
     }
 }
 
-/// `Language.RandomFromCategory("Epitaph")` category size (Game.json 1..47).
+/// `Language.RandomFromCategory("Epitaph")` category (en-US Game.json 1..47,
+/// in category order). The port's worldgen is language-free, so the default
+/// en-US text is embedded verbatim; the RNG draw is `genRand.Next(47)`.
 const EPITAPH_COUNT: i32 = 47;
+const EPITAPHS: [&str; 47] = [
+    "Here lies Ted\nHe bumped his head\nNow he's dead",
+    "If you can read this\nYou are standing on my chest",
+    "I told you I was sick!",
+    "All dressed up and no place to go",
+    "I will not be right back after this message",
+    "It's dark down here",
+    "Stay dead this time",
+    "All shall join me one day",
+    "Eul B. Next",
+    "Stole from the rich\nGave to the needy\nMet his end when he got greedy",
+    "The shell is here\nBut the nut is gone",
+    "Sucks to be me",
+    "ONE WAY\nDO NOT ENTER",
+    "Prepare yourself\nTo follow me",
+    "Go away\nI'm asleep",
+    "FOR RENT",
+    "I knew this would happen",
+    "I'd rather be reading this",
+    "QUIET PLEASE",
+    "Press F to pay respects",
+    "He made one little blunder\nNow he's six feet under",
+    "You should see the other guy",
+    "He caught a fishbone in his throat\nWhich made him sing an angel's note",
+    "Here lies Ocram",
+    "He's dead, Jim",
+    "That's all folks",
+    "Tombstone?\nOver my dead body",
+    "Wish you were here",
+    "See you soon",
+    "Ran with scissors",
+    "Didn't eat my vegetable",
+    "He had the high ground",
+    "Waiting to respawn",
+    "'Guide is kill'\n'No'",
+    "YOLO",
+    "RIP in peace",
+    "<-- I'm with stupid",
+    "Hold my beer",
+    "The final update",
+    "Return to sender",
+    "Let me out!",
+    "Here lies Red's Tamagotchi",
+    "I made an ash of myself",
+    "Look out below!",
+    "He always lied while on the earth\nNow he's lying in it",
+    "Soon ripe\nSoon rotten\nSoon gone\nBut not forgotten",
+    "He didn't forward that email to ten people",
+];
 
 /// `WorldGen.SpawnGraveyardBiome` (`WorldGen.cs:25141-25208`): the 81×81
 /// shimmer/dungeon/biome veto, then 5000 tries at a two-column flat floor
@@ -1583,9 +1634,9 @@ fn spawn_graveyard_biome(world: &mut World, rng: &mut super::Rng, x: i32, y: i32
             // `(num3, num4 - 1)`, claims the first null slot, then
             // `Sign.TextSign` resolves the Epitaph pick (`:25201-25205`).
             if let Some(slot) = crate::wld::sections::signs::alloc_slot(&mut world.signs) {
-                let _ = rng.range(0, EPITAPH_COUNT);
+                let epitaph = EPITAPHS[rng.range(0, EPITAPH_COUNT) as usize];
                 world.signs[slot] = Some(crate::wld::sections::signs::WldSign {
-                    text: String::new(),
+                    text: epitaph.to_string(),
                     x: num3,
                     y: num4 - 1,
                 });
@@ -1734,15 +1785,15 @@ pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng
             while num14 < world.height - 20 {
                 if !flag2 {
                     // `:18237-18243`: the first solid floor below the start —
-                    // the live `Main.tileSolid` window: 190/192 (plants/leaf
-                    // block), 225 (hive) and 484 (RollingCactus) are non-solid
-                    // here (`:16707-16708`, `:17237`, `:17533`, `:15842`), and
-                    // the noTraps/errorWorld scatter leaves the boulder family
-                    // `SetBoulderSolidity(false)` (`:18201`).
+                    // the live `Main.tileSolid` window (`world.tile_solid_live`:
+                    // 190/192/225/484 and the 481-483/162/232/659/56 clears of
+                    // the earlier passes are already mirrored on the World
+                    // slots), and the noTraps/errorWorld scatter leaves the
+                    // boulder family `SetBoulderSolidity(false)` (`:18201`,
+                    // which has no live slot — excluded explicitly).
                     if world.tile(num13, num14).is_some_and(|t| {
                         t.active()
-                            && td::TILE_SOLID.has(t.kind)
-                            && !matches!(t.kind, 190 | 192 | 225 | 484)
+                            && world.tile_solid_live(t.kind)
                             && !(boulder_scatter
                                 && matches!(t.kind, 138 | 664 | 711 | 712 | 713 | 714 | 715 | 716))
                     }) {
@@ -3715,6 +3766,15 @@ struct TrapSeeds {
     /// `SecretSeed.Variations.noSpiders`, `:305-313`): the spider-boulder
     /// roll is skipped entirely when set (the draw is NOT made).
     no_spiders: bool,
+    /// `SecretSeed.errorWorld.Enabled` boulder window: the Pots pass scatter
+    /// (`WorldGen.cs:18138-18201`) leaves the boulder family non-solid via
+    /// `SetBoulderSolidity(false)`, and only `noTrapsWorldGen` ever restores
+    /// it (`:18909-18912`, `:9460-9462`), so on errorWorld-only worlds the
+    /// Traps pass reads boulders non-solid. `actuallyNoTrapsForRealIMeanIt`
+    /// disables the scatter (`:18138`) and skips the whole pass (`:18788`).
+    /// Always false for the dungeon call (`from_world`), which runs before
+    /// the Pots scatter.
+    error_boulders_off: bool,
 }
 
 impl TrapSeeds {
@@ -3732,6 +3792,8 @@ impl TrapSeeds {
             // `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`):
             // `noSpiderCaves.Enabled && !manySpiderCaves.Enabled`.
             no_spiders: opts.micro_flags.no_spiders(),
+            error_boulders_off: opts.micro_flags.contains(MicroSeedFlags::ERROR_WORLD)
+                && !crate::worldgen::pipeline::actually_no_traps_for_real(opts.micro_flags),
         }
     }
 
@@ -3750,6 +3812,8 @@ impl TrapSeeds {
             skyblock: f.contains(SeedFlags::SKYBLOCK),
             poo: world.micro_seeds.contains(MicroSeedFlags::POO_EVERYWHERE),
             no_spiders: world.micro_seeds.no_spiders(),
+            // The dungeon call runs before the Pots boulder scatter.
+            error_boulders_off: false,
         }
     }
 }
@@ -3822,8 +3886,10 @@ fn place_trap(
     let mut num = y2;
     let mut lava_here = false;
     let mut near_underworld = false;
-    // `:8889-8892`: noTraps drops boulder solidity for the floor walk.
-    let walk_solid = !seeds.no_traps;
+    // `:8889-8892`: noTraps drops boulder solidity for the floor walk; on an
+    // errorWorld-only world the Pots scatter already left it off (`:18201`).
+    let boulders_off_on_entry = seeds.no_traps || seeds.error_boulders_off;
+    let walk_solid = !boulders_off_on_entry;
     while !trap_solid_window(world, x2, num, walk_solid) {
         num += 1;
         if num > world.height - 10 {
@@ -3915,15 +3981,16 @@ fn place_trap(
     if seeds.skyblock && kind == 2 {
         return false;
     }
-    // `:9006-9009`: noTraps drops boulder solidity for the placement.
-    let place_solid = !seeds.no_traps;
+    // `:9006-9009`: noTraps drops boulder solidity for the placement; the
+    // errorWorld-only window is still off from the Pots scatter.
+    let place_solid = !(seeds.no_traps || seeds.error_boulders_off);
     match kind {
         0 => place_trap_dart(world, x2, num, rng, seeds, place_solid),
         1 => place_trap_boulder(
             world, x2, num, rng, seeds, world_surface, dungeon_side, boulder_pets,
         ),
         2 => place_trap_explosive(world, x2, num, rng, place_solid),
-        3 => place_trap_geyser(world, x2, num, rng, seeds),
+        3 => place_trap_geyser(world, x2, num, rng, seeds, place_solid),
         _ => false,
     }
 }
@@ -4073,6 +4140,10 @@ fn place_trap_boulder(
     if seeds.no_traps {
         pet_budget *= 2;
     }
+    // `:9164-9168`: noTraps restores boulder solidity for the `Place2x2`
+    // headroom/stone-ring probes; on an errorWorld-only world the Pots
+    // scatter window stays off (no restore).
+    let boulder_solid = seeds.no_traps || !seeds.error_boulders_off;
     let num21 = x2 + rng.range(-1, 2);
     let mut num22 = num - 8;
     // Scan up for a solid 6×4 headroom block (`:9177-9189`).
@@ -4081,7 +4152,7 @@ fn place_trap_boulder(
         let mut dirt_stone_mud = 0i32;
         for i in (num21 - 2)..=(num21 + 3) {
             for j in num22..=(num22 + 3) {
-                if !trap_solid_window(world, i, j, true) {
+                if !trap_solid_window(world, i, j, boulder_solid) {
                     all_solid = false;
                 }
                 if !trap_can_continue(world, i, j) {
@@ -4137,7 +4208,7 @@ fn place_trap_boulder(
     // Stone-ring the 6×6 headroom (`:9252-9261`).
     for i in (num21 - 2)..=(num21 + 3) {
         for j in (num22 - 2)..=(num22 + 3) {
-            if trap_solid_window(world, i, j, true) {
+            if trap_solid_window(world, i, j, boulder_solid) {
                 if let Some(t) = world.tile_mut(i, j) {
                     t.kind = 1;
                 }
@@ -4255,6 +4326,7 @@ fn place_trap_geyser(
     num: i32,
     rng: &mut super::Rng,
     seeds: &TrapSeeds,
+    boulder_solid: bool,
 ) -> bool {
     if world.tile(x2 + 1, num).is_some_and(|t| t.active()) {
         return false;
@@ -4278,7 +4350,7 @@ fn place_trap_geyser(
     }
     for k in x2..=(x2 + 1) {
         if !trap_in_world(world, k, num + 1, 5)
-            || !trap_solid_window(world, k, num + 1, !seeds.no_traps)
+            || !trap_solid_window(world, k, num + 1, boulder_solid)
             || !trap_can_continue(world, k, num + 1)
         {
             return false;
@@ -4328,10 +4400,10 @@ fn trap_clear_tile(t: &mut Tile) {
 
 /// `Main.tileSolid[t.type]` under the Traps pass's
 /// `Main.tileSolid[379] = false` window (`WorldGen.cs:18786-18916`): the
-/// bubble 379 reads non-solid for the whole pass (the sand trap's own
-/// `PlaceSandTrap` gate, `:35895`).
-fn sand_solid(t: &Tile) -> bool {
-    t.kind != 379 && td::TILE_SOLID.has(t.kind)
+/// bubble 379 reads non-solid for the whole pass, and every other kind reads
+/// the live slot (`World::tile_solid_live`).
+fn sand_solid(world: &World, t: &Tile) -> bool {
+    t.kind != 379 && world.tile_solid_live(t.kind)
 }
 
 /// `WorldGen.PlaceSandTrap(i, j)` (`WorldGen.cs:35878-36155`): the
@@ -4354,7 +4426,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
     let Some(seat) = seat else {
         return false;
     };
-    if !sand_solid(&seat) || seat.half_brick() || seat.top_slope() {
+    if !sand_solid(world, &seat) || seat.half_brick() || seat.top_slope() {
         return false;
     }
     if !matches!(seat.kind, 53 | 397 | 396) || !matches!(seat.wall, 216 | 187) {
@@ -4390,7 +4462,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
     // The 5×3 solid floor (`:35945-35954`).
     for n in (i - 2)..=(i + 2) {
         for m in (k + 1)..=(k + 3) {
-            if !world.tile(n, m).is_some_and(|t| t.active() && sand_solid(t)) {
+            if !world.tile(n, m).is_some_and(|t| t.active() && sand_solid(world, t)) {
                 return false;
             }
         }
@@ -4420,7 +4492,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
     for n in (i - half_width)..=(i + half_width) {
         if world
             .tile(n, mid)
-            .is_some_and(|t| t.active() && sand_solid(t))
+            .is_some_and(|t| t.active() && sand_solid(world, t))
         {
             return false;
         }
@@ -4430,7 +4502,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
                     if td::SET_ORE.has(t.kind) || t.kind == 404 {
                         return false;
                     }
-                    if sand_solid(t) {
+                    if sand_solid(world, t) {
                         solid_count += 1;
                     }
                 }
@@ -4445,7 +4517,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
         for m in (ceiling - height)..=ceiling {
             let was_solid = world
                 .tile(n, m)
-                .is_some_and(|t| t.active() && sand_solid(t));
+                .is_some_and(|t| t.active() && sand_solid(world, t));
             if m == ceiling {
                 if let Some(t) = world.tile_mut(n, m) {
                     t.set_slope(0);
@@ -4458,7 +4530,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
             } else if m == ceiling - height {
                 let above_solid = world
                     .tile(n, m - 1)
-                    .is_some_and(|t| t.active() && sand_solid(t));
+                    .is_some_and(|t| t.active() && sand_solid(world, t));
                 if let Some(t) = world.tile_mut(n, m) {
                     trap_clear_tile(t);
                     t.flags |= FLAG_ACTIVE;
@@ -4508,7 +4580,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
             t.set_slope(0);
         }
         for side in [left, right] {
-            if !world.tile(side, m).is_some_and(|t| t.active() && sand_solid(t)) {
+            if !world.tile(side, m).is_some_and(|t| t.active() && sand_solid(world, t)) {
                 if let Some(t) = world.tile_mut(side, m) {
                     t.flags |= FLAG_ACTIVE;
                     t.kind = 396;
@@ -4566,7 +4638,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
             }
             if world
                 .tile(n, m)
-                .is_some_and(|t| t.active() && sand_solid(t))
+                .is_some_and(|t| t.active() && sand_solid(world, t))
             {
                 // `num21 < num4 + num - 4` with `num = 6` (`:35884`).
                 if m < ceiling + 2 {
@@ -5896,6 +5968,7 @@ mod trap_tests {
             skyblock: false,
             poo: false,
             no_spiders: false,
+            error_boulders_off: false,
         }
     }
 
@@ -6135,6 +6208,104 @@ mod trap_tests {
         assert!(
             !TrapSeeds::from_opts(&opts).no_spiders,
             "manySpiderCaves vetoes noSpiderCaves (:309-312)"
+        );
+    }
+
+    /// A5-C0668: on an ERROR_WORLD-only world the Pots scatter leaves the
+    /// boulder family `SetBoulderSolidity(false)` (`WorldGen.cs:18138-18201`)
+    /// and only `noTrapsWorldGen` restores it (`:18909-18912`), so during the
+    /// Traps pass boulders read non-solid: the floor walk passes a boulder in
+    /// the column and lands on the stone floor below (a classic world stops
+    /// on the boulder and the pressure-plate boulder veto refuses).
+    #[test]
+    fn a5_c0668_error_world_boulders_read_nonsolid_in_traps() {
+        let mut opts = GenOptions::default();
+        opts.micro_flags.insert(MicroSeedFlags::ERROR_WORLD);
+        let error_seeds = TrapSeeds::from_opts(&opts);
+        assert!(
+            error_seeds.error_boulders_off,
+            "errorWorld arms the Pots boulder window for the Traps pass"
+        );
+        let classic_seeds = seeds_classic();
+        assert!(!classic_seeds.error_boulders_off);
+        // noTraps keeps its explicit toggles: the boulder arm restores solid.
+        let mut no_traps_opts = GenOptions::default();
+        no_traps_opts.flags.insert(SeedFlags::NO_TRAPS);
+        let no_traps_seeds = TrapSeeds::from_opts(&no_traps_opts);
+        assert!(no_traps_seeds.no_traps && !no_traps_seeds.error_boulders_off);
+
+        let build = || {
+            // Tall enough that row 40 stays clear of the near-underworld arm
+            // (`height - 300`).
+            let mut w = World::new("traps".into(), 120, 500);
+            w.frame_important = vec![false; TILE_COUNT];
+            // Carve a 30..=45 corridor between two stone housing walls at
+            // x=40 and x=80 so the dart arm finds a 5..50-tile housing.
+            for x in 41..=79i32 {
+                for y in 30..=45i32 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile::default();
+                }
+            }
+            for y in 30..=45i32 {
+                for x in [40, 80] {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile {
+                        kind: 1,
+                        flags: FLAG_ACTIVE,
+                        ..Default::default()
+                    };
+                }
+            }
+            // Column 60: boulder 138 at row 36, air 37..=40, stone floor 41+.
+            let i = w.index(60, 36);
+            w.tiles[i] = Tile {
+                kind: 138,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+            for y in 41..=45i32 {
+                let i = w.index(60, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            w
+        };
+
+        let mut rng = super::super::Rng(11);
+        let mut pets = 0;
+        let mut classic = build();
+        assert!(
+            !place_trap(
+                &mut classic, 60, 30, 0, &mut rng, &classic_seeds, 20.0, 60.0, 100, 1,
+                &mut pets, (1000, 1000)
+            ),
+            "classic: the walk stops on the boulder and the plate boulder veto refuses"
+        );
+        assert!(
+            !classic
+                .tile(60, 35)
+                .is_some_and(|t| t.active() && t.kind == 135),
+            "classic places no plate on the boulder"
+        );
+
+        let mut rng2 = super::super::Rng(11);
+        let mut error = build();
+        assert!(
+            place_trap(
+                &mut error, 60, 30, 0, &mut rng2, &error_seeds, 20.0, 60.0, 100, 1,
+                &mut pets, (1000, 1000)
+            ),
+            "errorWorld-only: the walk skips the non-solid boulder down to the stone floor"
+        );
+        assert!(
+            error
+                .tile(60, 40)
+                .is_some_and(|t| t.active() && t.kind == 135),
+            "errorWorld-only plate seat is row 40 (above the stone floor 41)"
         );
     }
 
@@ -7162,6 +7333,134 @@ mod tests {
         assert!(pipe.contains("gv.boulder_pets_placed = world.boulder_pets_placed;"));
         let world = World::new("a06_0069".into(), 800, 400);
         assert_eq!(world.boulder_pets_placed, 0, "ResetGenerator starts the budget at 0");
+    }
+
+    /// A5-C0154: `pass_pots` reads the live `Main.tileSolid` window
+    /// (`WorldGen.cs:18237`) through `World::tile_solid_live` instead of the
+    /// static `TILE_SOLID` table + a four-kind exclusion list.
+    #[test]
+    fn a5_c0154_pots_floor_scan_uses_live_tile_solid() {
+        let src = include_str!("structures.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn pass_pots(").expect("pass_pots");
+        let end = src[start..]
+            .find("const _: (u16, u16, u16)")
+            .expect("pass_pots end");
+        let body = &src[start..start + end];
+        assert!(
+            body.contains("world.tile_solid_live(t.kind)"),
+            "the floor scan reads the live tileSolid slot"
+        );
+        assert!(
+            !body.contains("td::TILE_SOLID.has(t.kind)"),
+            "the static TILE_SOLID table is no longer the floor-scan predicate"
+        );
+        assert!(
+            !body.contains("190 | 192 | 225 | 484"),
+            "the hand-written four-kind exclusion list is gone (the live slots carry them)"
+        );
+    }
+
+    /// A5-C0667: the same root cause as C0154 — the Pots floor scan must see
+    /// the live-false 162/232/481-483/659/56 slots the earlier passes cleared.
+    #[test]
+    fn a5_c0667_pots_floor_scan_sees_live_false_kinds() {
+        let mut w = World::new("a5_c0667".into(), 800, 400);
+        w.tile_solid_162 = false;
+        w.tile_solid_232 = false;
+        w.tile_solid_481 = false;
+        w.tile_solid_659 = false;
+        w.tile_solid_56 = false;
+        for kind in [162u16, 232, 481, 482, 483, 659, 56] {
+            assert!(
+                !w.tile_solid_live(kind),
+                "kind {kind} reads non-solid through the live slot"
+            );
+        }
+        let src = include_str!("structures.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn pass_pots(").expect("pass_pots");
+        let end = src[start..]
+            .find("const _: (u16, u16, u16)")
+            .expect("pass_pots end");
+        let body = &src[start..start + end];
+        assert!(
+            body.contains("world.tile_solid_live(t.kind)"),
+            "pass_pots floor scan uses the live tileSolid predicate"
+        );
+    }
+
+    /// C1142 (AUDIT-5): `SpawnGraveyardBiome` writes
+    /// `Language.RandomFromCategory("Epitaph", genRand).Value` into the
+    /// tombstone sign (`WorldGen.cs:25201-25205`), not an empty string.
+    #[test]
+    fn a5_c1142_graveyard_signs_store_the_drawn_epitaph() {
+        let mut world = World::new("a5_c1142".into(), 400, 600);
+        world.world_surface = 150.0;
+        world.frame_important = vec![true; crate::tiledata::TILE_COUNT];
+        for x in 0..400 {
+            for y in 200..600 {
+                let i = world.index(x, y);
+                world.tiles[i].kind = 1;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut rng = Rng(0xA5C1142);
+        spawn_graveyard_biome(&mut world, &mut rng, 200, 200);
+        let signs: Vec<_> = world.signs.iter().flatten().collect();
+        assert!(!signs.is_empty(), "a tombstone sign was created");
+        for sign in signs {
+            assert!(
+                !sign.text.is_empty(),
+                "the graveyard sign carries an epitaph"
+            );
+            assert!(
+                EPITAPHS.contains(&sign.text.as_str()),
+                "the sign text is one of the 47 en-US epitaphs: {:?}",
+                sign.text
+            );
+        }
+        assert_eq!(EPITAPHS.len(), EPITAPH_COUNT as usize);
+    }
+
+    /// C1143 (AUDIT-5): `PlaceSandTrap` reads the live `Main.tileSolid`
+    /// (`WorldGen.cs:35895`) with the pass-local 379 window; `sand_solid`
+    /// must follow the live slots (162/232/481-483/659/56/484/225).
+    #[test]
+    fn a5_c1143_sand_solid_uses_live_tile_solid_window() {
+        let mut w = World::new("a5_c1143".into(), 64, 64);
+        let tile = |kind: u16| Tile {
+            kind,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        assert!(sand_solid(&w, &tile(53)), "sandstone is solid by default");
+        assert!(sand_solid(&w, &tile(162)), "162 solid while its live slot is true");
+        w.tile_solid_162 = false;
+        assert!(
+            !sand_solid(&w, &tile(162)),
+            "162 reads non-solid through the live slot"
+        );
+        w.tile_solid_232 = false;
+        w.tile_solid_481 = false;
+        w.tile_solid_659 = false;
+        w.tile_solid_56 = false;
+        w.tile_solid_225 = false;
+        w.tile_solid_484 = false;
+        for kind in [232u16, 481, 482, 483, 659, 56, 225, 484] {
+            assert!(
+                !sand_solid(&w, &tile(kind)),
+                "kind {kind} reads non-solid through the live slot"
+            );
+        }
+        assert!(
+            !sand_solid(&w, &tile(379)),
+            "379 stays in the Traps pass-local non-solid window"
+        );
+        let src = include_str!("structures.rs").replace("\r\n", "\n");
+        let start = src.find("fn sand_solid(").expect("sand_solid");
+        assert!(
+            src[start..start + 200].contains("world.tile_solid_live(t.kind)"),
+            "sand_solid reads the live tileSolid slot"
+        );
     }
 }
 

@@ -140,8 +140,14 @@
 //!   `npc_ai_style37.rs` convention); `ai[0]`/`localAI[i]` index it
 //!   directly. The live sim's uid links are the wiring caller's
 //!   translation. `active` ≈ `hp > 0` (the style37 orphan stand-in).
-//! * `Main.netMode` is the single-player 0: every `netMode != 1` arm is
-//!   active, the `netMode == 1` client skips never taken.
+//! * `Main.rand.Next(8)` dust gates STILL roll on a `netMode == 1` client
+//!   (they sit outside the battery's `Main.netMode != 1` blocks in C#);
+//!   only the projectile/jitter draws inside those blocks are skipped.
+//! * `Main.netMode` rides [`Style75Ctx::net_mode`]: a client (`1`) skips
+//!   all eleven `Main.netMode != 1` blocks (the 390/416 spawns, the 392
+//!   phase bridge, the 492 240 shell, the 394/393/392 projectile + jitter
+//!   draws and the 392 battery inner draws), while the `PlaySound` cues
+//!   and their pitch rolls stay outside the gate.
 //! * The 390/416 first-tick carrier spawn: the C# writes
 //!   `ai[0] = NewNPC(...)` synchronously and falls through to the
 //!   `num1120 != -1` ride block the SAME tick — spawn tick snaps, mirrors
@@ -202,9 +208,13 @@ pub struct Style75Ctx {
     /// `None` is a headless caller without the audio state (solo tests):
     /// its roll is taken unconditionally (audit 4 p00372 c11333/c11334).
     pub listener: Option<crate::sound::Listener>,
-    /// `Main.netMode` (0 SP / 1 client / 2 host). A03-0076: the arm's three
-    /// `Main.netMode != 1` gates — the 390 carrier spawn (`NPC.cs:35884`),
-    /// the 416 carrier spawn (`:35901`) and the 392 phase bridge (`:35928`).
+    /// `Main.netMode` (0 SP / 1 client / 2 host). The arm's eleven
+    /// `Main.netMode != 1` gates (`NPC.cs:35884, 35901, 35928, 36160,
+    /// 36219, 36265, 36296, 36362, 36374, 36390, 36402`): the 390/416
+    /// carrier spawns, the 392 phase bridge, the 492 240 shell, the
+    /// 394/393/392 projectile spawns (+ their jitter draws) and the 392
+    /// battery 450 inner draws. The paired `PlaySound` cues/pitch rolls
+    /// stay outside the gate, matching C#.
     pub net_mode: i32,
 }
 
@@ -802,17 +812,22 @@ pub fn style75_step(
                 }
                 v *= 14.0;
                 v += Vec2::new(0.0, -5.0);
-                out.shots.push(HostileShotAi {
-                    kind: 240,
-                    x: c.x,
-                    y: c.y,
-                    vx: v.x,
-                    vy: v.y,
-                    damage: 30,
-                    ai0: 0.0,
-                    ai1: 0.0,
-                    scale: None,
-                });
+                // `NPC.cs:36160-36163` — `if (Main.netMode != 1)` wraps
+                // ONLY the 240 spawn; the reload reset above and the
+                // netUpdate below stay outside the gate.
+                if ctx.net_mode != 1 {
+                    out.shots.push(HostileShotAi {
+                        kind: 240,
+                        x: c.x,
+                        y: c.y,
+                        vx: v.x,
+                        vy: v.y,
+                        damage: 30,
+                        ai0: 0.0,
+                        ai1: 0.0,
+                        scale: None,
+                    });
+                }
                 npcs[me].net_update = true;
             } else {
                 // `:35789-35811` — the eight-ray aim: the CLOSEST of
@@ -863,23 +878,27 @@ pub fn style75_step(
         if t >= 440.0 && t < 440.0 + 140.0 {
             let rel = t - 440.0;
             if flag81 && rel % 20.0 == 0.0 {
-                // `:35842-35845` — the 448 missile, ONE NextDouble.
-                let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
-                let v = rotated_by(Vec2::new(num1056 as f32, 0.0), jitter) * 8.0;
                 let c = center(&npcs[me]);
-                let muzzle = Vec2::new(num1056 as f32 * 36.0, 8.0) + c;
-                out.shots.push(HostileShotAi {
-                    kind: 448,
-                    x: muzzle.x,
-                    y: muzzle.y,
-                    vx: v.x,
-                    vy: v.y,
-                    damage: dmg,
-                    ai0: 0.0,
-                    ai1: 20.0, // the arming delay (:35845)
-                    scale: None,
-                });
-                let c = center(&npcs[me]);
+                // `NPC.cs:36219-36226` — `if (Main.netMode != 1)` wraps the
+                // jitter NextDouble AND the 448 spawn; the Item39 play
+                // below (`:36227`) stays outside the gate.
+                if ctx.net_mode != 1 {
+                    // `:35842-35845` — the 448 missile, ONE NextDouble.
+                    let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
+                    let v = rotated_by(Vec2::new(num1056 as f32, 0.0), jitter) * 8.0;
+                    let muzzle = Vec2::new(num1056 as f32 * 36.0, 8.0) + c;
+                    out.shots.push(HostileShotAi {
+                        kind: 448,
+                        x: muzzle.x,
+                        y: muzzle.y,
+                        vx: v.x,
+                        vy: v.y,
+                        damage: dmg,
+                        ai0: 0.0,
+                        ai1: 20.0, // the arming delay (:35845)
+                        scale: None,
+                    });
+                }
                 out.sounds.push((39, c.x, c.y)); // Item39 (:36227)
                 // `NPC.cs:36227` — the play's case-2 pitch draw fires in
                 // the same arm, after the one NextDouble jitter, behind
@@ -920,22 +939,27 @@ pub fn style75_step(
         if flag83 {
             let rel = t - 280.0;
             if flag82 && rel % 6.0 == 0.0 {
-                // `:36267-36272` — the 449 ray, ONE NextDouble (/3).
-                let jitter = (rng.next_double() - 0.5) * 0.7853981852531433 / 3.0;
-                let v = rotated_by(to_rotation_vector2(npcs[me].ai[2]), jitter) * 16.0;
                 let c = center(&npcs[me]);
-                let muzzle = c + v; // vector141 * 1f (:36270)
-                out.shots.push(HostileShotAi {
-                    kind: 449,
-                    x: muzzle.x,
-                    y: muzzle.y,
-                    vx: v.x,
-                    vy: v.y,
-                    damage: dmg,
-                    ai0: 0.0,
-                    ai1: 0.0,
-                    scale: None,
-                });
+                // `NPC.cs:36265-36272` — `if (Main.netMode != 1)` wraps the
+                // jitter NextDouble AND the 449 spawn; the Item12 play
+                // below (`:36273`) stays outside the gate.
+                if ctx.net_mode != 1 {
+                    // `:36267-36272` — the 449 ray, ONE NextDouble (/3).
+                    let jitter = (rng.next_double() - 0.5) * 0.7853981852531433 / 3.0;
+                    let v = rotated_by(to_rotation_vector2(npcs[me].ai[2]), jitter) * 16.0;
+                    let muzzle = c + v; // vector141 * 1f (:36270)
+                    out.shots.push(HostileShotAi {
+                        kind: 449,
+                        x: muzzle.x,
+                        y: muzzle.y,
+                        vx: v.x,
+                        vy: v.y,
+                        damage: dmg,
+                        ai0: 0.0,
+                        ai1: 0.0,
+                        scale: None,
+                    });
+                }
                 out.sounds.push((12, c.x, c.y)); // Item12 (:36273)
                 // `NPC.cs:36273` — the play's case-2 default-arm pitch
                 // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
@@ -966,17 +990,21 @@ pub fn style75_step(
         let rel = t - 20.0;
         if flag84 && rel == 0.0 {
             let c = center(&npcs[me]);
-            out.shots.push(HostileShotAi {
-                kind: 447,
-                x: c.x,
-                y: c.y,
-                vx: 0.0,
-                vy: 0.0,
-                damage: dmg_ray,
-                ai0: npcs[me].uid as f32 + 1.0, // stable uid + 1 (:36299)
-                ai1: 0.0,
-                scale: None,
-            });
+            // `NPC.cs:36296-36300` — `if (Main.netMode != 1)` wraps ONLY
+            // the 447 spawn; the Item12 play below stays outside.
+            if ctx.net_mode != 1 {
+                out.shots.push(HostileShotAi {
+                    kind: 447,
+                    x: c.x,
+                    y: c.y,
+                    vx: 0.0,
+                    vy: 0.0,
+                    damage: dmg_ray,
+                    ai0: npcs[me].uid as f32 + 1.0, // stable uid + 1 (:36299)
+                    ai1: 0.0,
+                    scale: None,
+                });
+            }
             out.sounds.push((12, c.x, c.y)); // Item12 (:36301)
             // `NPC.cs:36301` — the play's case-2 default-arm pitch
             // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
@@ -1020,26 +1048,31 @@ pub fn style75_step(
     // `:36357-36384` — the turret-side (downward) emitters.
     if flag84 && flag85 {
         if flag86 && rng.next_max(max_value4) == 0 {
-            // `:36364-36367` — velocity X draw FIRST, then the
-            // rotation draw, then the two muzzle draws.
-            let vx = -1.0 * rng.next_double() as f32 * 3.0;
-            let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
-            let v = rotated_by(Vec2::new(vx, 1.0), jitter) * 3.0;
             let c = center(&npcs[me]);
-            let muzzle = c
-                + Vec2::new(-(rng.next_range(50, 70) as f32), 0.0)
-                + Vec2::new(0.0, rng.next_range(30, 45) as f32);
-            out.shots.push(HostileShotAi {
-                kind: 450,
-                x: muzzle.x,
-                y: muzzle.y,
-                vx: v.x,
-                vy: v.y,
-                damage: dmg_missile,
-                ai0: 0.0,
-                ai1: 0.0,
-                scale: None,
-            });
+            // `NPC.cs:36362-36369` — `if (Main.netMode != 1)` wraps the
+            // velocity/muzzle draws and the 450 spawn; the gate roll above
+            // and the Item39 play below (`:36370`) stay outside.
+            if ctx.net_mode != 1 {
+                // `:36364-36367` — velocity X draw FIRST, then the
+                // rotation draw, then the two muzzle draws.
+                let vx = -1.0 * rng.next_double() as f32 * 3.0;
+                let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
+                let v = rotated_by(Vec2::new(vx, 1.0), jitter) * 3.0;
+                let muzzle = c
+                    + Vec2::new(-(rng.next_range(50, 70) as f32), 0.0)
+                    + Vec2::new(0.0, rng.next_range(30, 45) as f32);
+                out.shots.push(HostileShotAi {
+                    kind: 450,
+                    x: muzzle.x,
+                    y: muzzle.y,
+                    vx: v.x,
+                    vy: v.y,
+                    damage: dmg_missile,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    scale: None,
+                });
+            }
             out.sounds.push((39, c.x, c.y)); // Item39 (:36370)
             // `NPC.cs:36370` — the case-2 pitch draw (`:632`) runs inside
             // the same arm, before the next gate and the dust block, behind
@@ -1048,25 +1081,29 @@ pub fn style75_step(
                 .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
         if flag87 && rng.next_max(max_value4) == 0 {
-            // `:36376-36379` — the right-side mirror (+X).
-            let vx = rng.next_double() as f32 * 3.0;
-            let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
-            let v = rotated_by(Vec2::new(vx, 1.0), jitter) * 3.0;
             let c = center(&npcs[me]);
-            let muzzle = c
-                + Vec2::new(rng.next_range(50, 70) as f32, 0.0)
-                + Vec2::new(0.0, rng.next_range(30, 45) as f32);
-            out.shots.push(HostileShotAi {
-                kind: 450,
-                x: muzzle.x,
-                y: muzzle.y,
-                vx: v.x,
-                vy: v.y,
-                damage: dmg_missile,
-                ai0: 0.0,
-                ai1: 0.0,
-                scale: None,
-            });
+            // `NPC.cs:36374-36381` — same `netMode != 1` gate; the Item39
+            // play below (`:36382`) stays outside.
+            if ctx.net_mode != 1 {
+                // `:36376-36379` — the right-side mirror (+X).
+                let vx = rng.next_double() as f32 * 3.0;
+                let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
+                let v = rotated_by(Vec2::new(vx, 1.0), jitter) * 3.0;
+                let muzzle = c
+                    + Vec2::new(rng.next_range(50, 70) as f32, 0.0)
+                    + Vec2::new(0.0, rng.next_range(30, 45) as f32);
+                out.shots.push(HostileShotAi {
+                    kind: 450,
+                    x: muzzle.x,
+                    y: muzzle.y,
+                    vx: v.x,
+                    vy: v.y,
+                    damage: dmg_missile,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    scale: None,
+                });
+            }
             out.sounds.push((39, c.x, c.y)); // Item39 (:36382)
             // `NPC.cs:36382` — the case-2 pitch draw (`:632`), behind the
             // PlaySound gate (`:369-436`).
@@ -1077,25 +1114,29 @@ pub fn style75_step(
     // `:36385-36412` — the cannon-side (upward) emitters.
     if flag84 && flag85 {
         if flag88 && rng.next_max(max_value5) == 0 {
-            // `:36392-36393` — the −Y velocity base.
-            let vx = -1.0 * rng.next_double() as f32 * 2.0;
-            let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
-            let v = rotated_by(Vec2::new(vx, -1.0), jitter) * 3.0;
             let c = center(&npcs[me]);
-            let muzzle = c
-                + Vec2::new(-(rng.next_range(30, 60) as f32), 0.0)
-                + Vec2::new(0.0, rng.next_range(-30, -10) as f32);
-            out.shots.push(HostileShotAi {
-                kind: 450,
-                x: muzzle.x,
-                y: muzzle.y,
-                vx: v.x,
-                vy: v.y,
-                damage: dmg_missile,
-                ai0: 0.0,
-                ai1: 0.0,
-                scale: None,
-            });
+            // `NPC.cs:36390-36397` — same `netMode != 1` gate; the Item39
+            // play below (`:36398`) stays outside.
+            if ctx.net_mode != 1 {
+                // `:36392-36393` — the −Y velocity base.
+                let vx = -1.0 * rng.next_double() as f32 * 2.0;
+                let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
+                let v = rotated_by(Vec2::new(vx, -1.0), jitter) * 3.0;
+                let muzzle = c
+                    + Vec2::new(-(rng.next_range(30, 60) as f32), 0.0)
+                    + Vec2::new(0.0, rng.next_range(-30, -10) as f32);
+                out.shots.push(HostileShotAi {
+                    kind: 450,
+                    x: muzzle.x,
+                    y: muzzle.y,
+                    vx: v.x,
+                    vy: v.y,
+                    damage: dmg_missile,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    scale: None,
+                });
+            }
             out.sounds.push((39, c.x, c.y)); // Item39 (:36398)
             // `NPC.cs:36398` — the case-2 pitch draw (`:632`), behind the
             // PlaySound gate (`:369-436`).
@@ -1103,25 +1144,29 @@ pub fn style75_step(
                 .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
         if flag89 && rng.next_max(max_value5) == 0 {
-            // `:36404-36405` — the right-side mirror.
-            let vx = rng.next_double() as f32 * 2.0;
-            let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
-            let v = rotated_by(Vec2::new(vx, -1.0), jitter) * 3.0;
             let c = center(&npcs[me]);
-            let muzzle = c
-                + Vec2::new(rng.next_range(30, 60) as f32, 0.0)
-                + Vec2::new(0.0, rng.next_range(-30, -10) as f32);
-            out.shots.push(HostileShotAi {
-                kind: 450,
-                x: muzzle.x,
-                y: muzzle.y,
-                vx: v.x,
-                vy: v.y,
-                damage: dmg_missile,
-                ai0: 0.0,
-                ai1: 0.0,
-                scale: None,
-            });
+            // `NPC.cs:36402-36409` — same `netMode != 1` gate; the Item39
+            // play below (`:36410`) stays outside.
+            if ctx.net_mode != 1 {
+                // `:36404-36405` — the right-side mirror.
+                let vx = rng.next_double() as f32 * 2.0;
+                let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
+                let v = rotated_by(Vec2::new(vx, -1.0), jitter) * 3.0;
+                let muzzle = c
+                    + Vec2::new(rng.next_range(30, 60) as f32, 0.0)
+                    + Vec2::new(0.0, rng.next_range(-30, -10) as f32);
+                out.shots.push(HostileShotAi {
+                    kind: 450,
+                    x: muzzle.x,
+                    y: muzzle.y,
+                    vx: v.x,
+                    vy: v.y,
+                    damage: dmg_missile,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    scale: None,
+                });
+            }
             out.sounds.push((39, c.x, c.y)); // Item39 (:36410)
             // `NPC.cs:36410` — the case-2 pitch draw (`:632`), behind the
             // PlaySound gate (`:369-436`).
@@ -2531,5 +2576,163 @@ mod tests {
                 "emitter {k}: velocity Y = −|Y|"
             );
         }
+    }
+
+    /// C0043 / `NPC.cs:36219-36227` + `:36265-36273` — on a `netMode == 1`
+    /// client the 394 cannon and 393 turret skip the jitter `NextDouble`
+    /// and the 448/449 spawn, but still play the Item39/Item12 cue and
+    /// consume its case-2 pitch draw (the PlaySound sits outside the
+    /// `Main.netMode != 1` block).
+    #[test]
+    fn a5_c0043_cannon_and_turret_skip_shots_and_jitter_on_client() {
+        let w = air();
+        let mut client = ctx();
+        client.net_mode = 1;
+        // 394 cannon: window 440..580, rel 20 → a fire tick.
+        let mut pool = pair(NpcKind::MartianSaucerCannon, NpcKind::MartianSaucerCore);
+        pool[0].ai[0] = 1.0;
+        pool[0].ai[1] = 1.0;
+        pool[1].ai[3] = 460.0;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut oracle = rng.clone();
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &client, &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert!(out.shots.is_empty(), "client skips the 448 spawn");
+        assert_eq!(
+            out.sounds,
+            vec![(39, 2109.0, 1532.0)],
+            "Item39 stays outside the gate"
+        );
+        let _ = oracle.next_range(-6, 7); // the Item39 pitch draw only
+        assert_eq!(rng, oracle, "no jitter NextDouble on the client");
+        // SP keeps the shot (same seed): one jitter + one pitch draw.
+        let mut pool_sp = pair(NpcKind::MartianSaucerCannon, NpcKind::MartianSaucerCore);
+        pool_sp[0].ai[0] = 1.0;
+        pool_sp[0].ai[1] = 1.0;
+        pool_sp[1].ai[3] = 460.0;
+        let mut rng_sp = UnifiedRandom::new(7);
+        let mut oracle_sp = rng_sp.clone();
+        let out = style75_step(
+            &mut pool_sp, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut dust, &dust_ctx(),
+            &mut rng_sp,
+        );
+        assert_eq!(out.shots.len(), 1);
+        assert_eq!(out.shots[0].kind, 448);
+        let _ = oracle_sp.next_double();
+        let _ = oracle_sp.next_range(-6, 7);
+        assert_eq!(rng_sp, oracle_sp);
+        // 393 turret: window 280..420, rel 6 → a fire tick.
+        let mut pool = pair(NpcKind::MartianSaucerTurret, NpcKind::MartianSaucerCore);
+        pool[0].ai[0] = 1.0;
+        pool[0].ai[1] = 1.0;
+        pool[1].ai[3] = 286.0;
+        let mut rng = UnifiedRandom::new(6);
+        let mut oracle = rng.clone();
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &client, &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert!(out.shots.is_empty(), "client skips the 449 spawn");
+        assert_eq!(
+            out.sounds,
+            vec![(12, 2120.0, 1574.0)],
+            "Item12 stays outside the gate"
+        );
+        let _ = oracle.next_range(-6, 7); // the Item12 pitch draw only
+        assert_eq!(rng, oracle, "no jitter NextDouble on the client");
+    }
+
+    /// C0043 / `NPC.cs:36296-36301` + `:36362-36410` — the 392 shell on a
+    /// client skips the 447 spawn (Item12 + pitch draw stay), and the
+    /// battery keeps its four `Next(maxValue)` gate rolls and Item39
+    /// cues but skips the per-hit velocity/muzzle draws and the 450 spawn.
+    #[test]
+    fn a5_c0043_shell_deathray_and_battery_are_netmode_gated() {
+        let w = air();
+        let mut client = ctx();
+        client.net_mode = 1;
+        // 447 deathray entry tick with a live crew (dust gates shut).
+        let mut pool = vec![
+            member(NpcKind::MartianSaucer, 100.0, 100.0),
+            member(NpcKind::MartianSaucerCore, 2000.0, 1500.0),
+            member(NpcKind::MartianSaucerTurret, 0.0, 0.0),
+            member(NpcKind::MartianSaucerTurret, 0.0, 0.0),
+            member(NpcKind::MartianSaucerCannon, 0.0, 0.0),
+            member(NpcKind::MartianSaucerCannon, 0.0, 0.0),
+        ];
+        pool[0].ai[0] = 1.0;
+        pool[0].local_ai = [2.0, 3.0, 4.0, 5.0];
+        pool[1].ai[3] = 20.0;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(9);
+        let mut oracle = rng.clone();
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &client, &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert!(out.shots.is_empty(), "client skips the 447 spawn");
+        assert_eq!(out.sounds.len(), 1);
+        assert_eq!(out.sounds[0].0, 12);
+        let _ = oracle.next_range(-6, 7); // the Item12 pitch draw
+        assert_eq!(rng, oracle, "only the Item12 pitch draw on the client");
+        // Battery: all four crew slots dead → all four emitters open.
+        let mut seed = 0;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(120) == 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let mut pool = pair(NpcKind::MartianSaucer, NpcKind::MartianSaucerCore);
+        pool[0].ai[0] = 1.0;
+        pool[0].local_ai = [9.0, 9.0, 9.0, 9.0];
+        pool[1].ai[0] = 2.0; // the gun phase → 120/120
+        pool[1].ai[3] = 10.0;
+        let mut rng = UnifiedRandom::new(seed);
+        let mut oracle = rng.clone();
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &client, &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert!(out.shots.is_empty(), "client skips every 450 spawn");
+        let mut hits = 0;
+        for _ in 0..4 {
+            if oracle.next_max(120) == 0 {
+                hits += 1;
+                let _ = oracle.next_range(-6, 7); // Item39 pitch draw only
+            }
+        }
+        assert!(hits >= 1, "seed guarantees the first gate hits");
+        assert_eq!(out.sounds.len(), hits, "Item39 cues stay on the client");
+        assert!(out.sounds.iter().all(|s| s.0 == 39));
+        for upper in [false, false, true, true] {
+            if oracle.next_max(8) == 0 {
+                let _ = replay_dust_hit(&mut oracle, upper);
+            }
+        }
+        assert_eq!(rng, oracle, "gate rolls + pitch draws + dust only on the client");
+    }
+
+    /// C0043 / `NPC.cs:36160-36163` — on a client the 492 Dutchman cannon
+    /// still resets `ai[3]` and raises netUpdate, but skips the 240 spawn.
+    #[test]
+    fn a5_c0043_dutchman_cannon_skips_the_shell_on_client() {
+        let w = air();
+        let mut client = ctx();
+        client.net_mode = 1;
+        let mut pool = pair(NpcKind::FlyingDutchmanCannon, NpcKind::FlyingDutchman);
+        pool[0].ai[0] = 1.0;
+        pool[0].ai[3] = 239.0;
+        pool[1].sprite_dir = 1;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(8);
+        let witness = rng.clone();
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &client, &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert!(out.shots.is_empty(), "client skips the 240 spawn");
+        assert_eq!(pool[0].ai[3], 0.0, "the reload reset stays outside the gate");
+        assert!(pool[0].net_update, "the netUpdate stays outside the gate");
+        assert_eq!(rng, witness, "the 492 block draws nothing on a client either");
     }
 }

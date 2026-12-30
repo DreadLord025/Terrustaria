@@ -124,6 +124,31 @@ fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
+/// `ParticleOrchestrator.RequestParticleSpawn(clientOnly: true,
+/// RainbowBoulderPetBounce, ...)` → `Spawn_RainbowBoulder4(pet: true)`
+/// (`ParticleOrchestrator.cs:1435-1504`): the 152 `Main.rand` draws A05
+/// C0079 restores on the 0→1 far-flight transition (`Projectile.cs:50691`).
+/// The dust/sparkle visuals are the renderer skip (no dust pool in this
+/// lane), the draws stay in C# order: 8 × (hsl `NextFloat` argument + the 6
+/// `Dust.NewDust(0, 0, 66, …)` internals + `NextVector2Circular(30,30)`
+/// 2 `NextFloat`) = 72, then 10 × (`Next(20,40)` + hsl `NextFloat` +
+/// `NextVector2FromRectangle` 2 + 2 scale `NextFloat` +
+/// `NextVector2FromRectangle` 2) = 80.
+fn rainbow_boulder_pet_bounce_draws(rng: &mut dyn DropRng) {
+    for _ in 0..8 {
+        let _ = rng.next_float(); // `:1450` hsl hue argument
+        dust_new_dust_draws(rng, 0, 0); // `Dust.NewDust(..., 0, 0, 66, ...)`
+        let _ = (rng.next_float(), rng.next_float()); // `:1455` NextVector2Circular(30,30)
+    }
+    for _ in 0..10 {
+        let _ = rng.next_range(20, 40); // `:1473` num7
+        let _ = rng.next_float(); // `:1474` hsl hue argument
+        let _ = (rng.next_float(), rng.next_float()); // `:1475` NextVector2FromRectangle(rect)
+        let _ = (rng.next_float(), rng.next_float()); // `:1477` Scale ×2
+        let _ = (rng.next_float(), rng.next_float()); // `:1490` NextVector2FromRectangle(rect)
+    }
+}
+
 impl Projectile {
     /// `AI_067_FreakingPirates` (`Projectile.cs:49997-52091`) for the three
     /// slice-B pets (500/1018/1056). The sibling's `ai_freaking_pirates`
@@ -242,9 +267,13 @@ impl Projectile {
             // `:50622-50630` — the 1090's shimmer particle (W4-d7 F3): the
             // miscCounter%2 gate, the NextVector2CircularEdge(w/2,h/2) draw
             // (ONE NextFloat via NextVector2Unit, Utils.cs:1298-1301 /
-            // 1288-1291) stays on the stream; the particle body is the render skip.
+            // 1288-1291) plus the synchronous `Spawn_ShimmerBlock` body rolls
+            // (`ParticleOrchestrator.cs:2370/2374/2375`: hue, rotation,
+            // scale — 3 more NextFloat) stay on the stream; the particle body
+            // is the render skip (A05 C0402: all 4 draws).
             if self.kind == RAINBOW_BOULDER_PET && p_misc_counter % 2 == 0 {
                 let _ = rng.next_float();
+                let _ = (rng.next_float(), rng.next_float(), rng.next_float());
             }
             self.tile_collide = false;
             let num17 = 0.2f32;
@@ -300,7 +329,8 @@ impl Projectile {
                 // `:50681-50733` — far: steer at the owner. The 1090's
                 // `RotatedByRandom(0.5236)` arm (`:50685-50697`, W4-d7 F3)
                 // replaces the per-axis accel: TWO NextDouble draws
-                // (Utils.cs:1777-1780), the bounce particle skipped.
+                // (Utils.cs:1777-1780), then the `RainbowBoulderPetBounce`
+                // particle's 152 draws on the 0→1 transition (A05 C0079).
                 if self.kind == RAINBOW_BOULDER_PET {
                     // `:50683-50684` `spinninpoint.Normalize() *
                     // num19` — the exact XNA sequence (F617 c1893;
@@ -311,6 +341,8 @@ impl Projectile {
                     self.vel = crate::bow_launch::rotated_by(aim, a);
                     if self.local_ai[0] == 0.0 {
                         self.local_ai[0] = 1.0;
+                        // `:50691-50695` RequestParticleSpawn(RainbowBoulderPetBounce)
+                        rainbow_boulder_pet_bounce_draws(rng);
                     }
                 } else {
                 let aim = crate::bow_launch::safe_normalize(spinninpoint, Vec2::ZERO) * num18;
@@ -1256,11 +1288,115 @@ mod s1_d_4b_12_tests {
         let mut rng = tr_core::UnifiedRandom::new(1090);
         let mut oracle = tr_core::UnifiedRandom::new(1090);
         proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
-        // The two RotatedByRandom draws (the f64 seam).
+        // The two RotatedByRandom draws (the f64 seam), then the 0→1
+        // RainbowBoulderPetBounce particle's 152 draws (A05 C0079).
         let _ = oracle.next_double();
         let _ = oracle.next_double();
-        assert_eq!(rng.next_range(0, 1), oracle.next_range(0, 1), "exactly two draws");
+        for _ in 0..8 {
+            let _ = oracle.next_float();
+            let _ = oracle.next_range(0, 1);
+            let _ = oracle.next_range(0, 1);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_range(0, 3);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_float();
+            let _ = oracle.next_float();
+        }
+        for _ in 0..10 {
+            let _ = oracle.next_range(20, 40);
+            for _ in 0..7 {
+                let _ = oracle.next_float();
+            }
+        }
+        assert_eq!(rng.next_range(0, 1), oracle.next_range(0, 1), "exactly 2 + 152 draws");
         assert_eq!(proj.local_ai[0], 1.0, "the bounce-particle latch");
+    }
+
+    /// A05 C0079 — the 1090's far-arm 0→1 transition replays
+    /// `Spawn_RainbowBoulder4(pet: true)` (`ParticleOrchestrator.cs:1435-1504`):
+    /// 8 × (hsl + six `Dust.NewDust(0,0,66)` internals + circular(30,30) 2)
+    /// + 10 × (`Next(20,40)` + hsl + from-rect 2 + scale 2 + from-rect 2)
+    /// = 152 `Main.rand` draws after the two `RotatedByRandom` doubles; the
+    /// latch holds on every later far tick (only the two doubles).
+    #[test]
+    fn a5_c0079_rainbow_boulder_pet_bounce_consumes_152_draws() {
+        let w = world();
+        let mut p = player(&w);
+        let (cx, cy) = p.center();
+        p.misc_counter = 1; // odd → no shimmer draw
+        let mut proj = pet(RAINBOW_BOULDER_PET, 32.0, 32.0, Vec2::new(cx + 500.0, cy));
+        proj.ai[0] = 1.0;
+        let mut rng = tr_core::UnifiedRandom::new(1090);
+        let mut oracle = tr_core::UnifiedRandom::new(1090);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
+        assert_eq!(proj.local_ai[0], 1.0, "the bounce latch");
+        let _ = oracle.next_double();
+        let _ = oracle.next_double();
+        let mut range_draws = 0usize;
+        let mut float_draws = 0usize;
+        for _ in 0..8 {
+            let _ = oracle.next_float();
+            float_draws += 1;
+            let _ = oracle.next_range(0, 1);
+            let _ = oracle.next_range(0, 1);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_range(0, 3);
+            let _ = oracle.next_range(-20, 21);
+            range_draws += 6;
+            let _ = oracle.next_float();
+            let _ = oracle.next_float();
+            float_draws += 2;
+        }
+        for _ in 0..10 {
+            let _ = oracle.next_range(20, 40);
+            range_draws += 1;
+            for _ in 0..7 {
+                let _ = oracle.next_float();
+                float_draws += 1;
+            }
+        }
+        assert_eq!((range_draws, float_draws), (58, 94), "152 draws = 58 ranges + 94 floats");
+        assert_eq!(rng.peek(), oracle.peek(), "the 0→1 bounce particle draws match the oracle");
+        // Later far ticks: local_ai[0] is latched, only the two steering doubles.
+        p.misc_counter = 1;
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
+        let _ = oracle.next_double();
+        let _ = oracle.next_double();
+        assert_eq!(rng.peek(), oracle.peek(), "the latched tick draws only the steering pair");
+    }
+
+    /// A05 C0402 — the 1090's shimmer particle replays
+    /// `NextVector2CircularEdge` (1 float) + `Spawn_ShimmerBlock` (hue,
+    /// rotation, scale = 3 floats): 4 `NextFloat` every 2nd fly-back tick,
+    /// matching the 1047 boulder sibling (`projectile_ai_boulder.rs`).
+    #[test]
+    fn a5_c0402_rainbow_boulder_pet_shimmer_consumes_four_floats() {
+        let w = world();
+        let mut p = player(&w);
+        let (cx, cy) = p.center();
+        // Close arm (250 px, inside the 350 radius) with local_ai[0] latched:
+        // no steering/bounce draws, only the shimmer particle.
+        p.misc_counter = 0; // even → shimmer draw
+        let mut proj = pet(RAINBOW_BOULDER_PET, 32.0, 32.0, Vec2::new(cx + 234.0, cy - 16.0));
+        proj.ai[0] = 1.0;
+        proj.local_ai[0] = 1.0;
+        let mut rng = tr_core::UnifiedRandom::new(1090);
+        let mut oracle = tr_core::UnifiedRandom::new(1090);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
+        for _ in 0..4 {
+            let _ = oracle.next_float();
+        }
+        assert_eq!(
+            rng.peek(),
+            oracle.peek(),
+            "1 position + 3 Spawn_ShimmerBlock NextFloat draws"
+        );
+        // Odd tick: the miscCounter%2 gate skips the particle entirely.
+        p.misc_counter = 1;
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
+        assert_eq!(rng.peek(), oracle.peek(), "odd tick draws nothing");
     }
 
     /// F617 c1893 — the pet home steering uses XNA's exact

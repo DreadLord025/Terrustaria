@@ -643,6 +643,20 @@ pub(crate) fn ime_composition_color() -> [f32; 4] {
     ]
 }
 
+/// The shadow colour `DrawColorCodedStringShadow` hands every snippet's
+/// `UniqueDraw` (`ChatManager.cs:251,337`): `baseColor.MultiplyRGBA(Color.Black)`
+/// = `(0,0,0,num)`. XNA `Color.Black` is `(0,0,0,255)`, so glyph/item snippets
+/// still draw in the four shadow passes while `num < 255` (`GlyphTagHandler.cs:
+/// 123`, `ItemTagHandler.cs:42`); `None` is the `color == Color.Black` skip
+/// (only when `mouseTextColor == 255`, so `num == 255`).
+fn shadow_unique_color(num: i32) -> Option<[f32; 4]> {
+    if num < 255 {
+        Some([0.0, 0.0, 0.0, num as f32 / 255.0])
+    } else {
+        None
+    }
+}
+
 /// `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`) — the text-only port:
 /// the two `ChatBack` splices at `Color(200,200,200,200)` (`:62`, `:71-72`),
 /// the wrapped lines at `+(20,20)` stepping 30 px (`DrawText` `:217-235`)
@@ -726,8 +740,44 @@ pub(crate) fn draw_panel(
                 let mut sx = lx;
                 for span in &spans {
                     match span.kind {
-                        crate::chat::ChatSnippetKind::Glyph { .. } => sx += 26.0,
-                        crate::chat::ChatSnippetKind::Item => sx += 24.0,
+                        crate::chat::ChatSnippetKind::Glyph { index, style } => {
+                            // C0990: `GlyphSnippet.UniqueDraw` draws the shadow
+                            // silhouette in `color = (0,0,0,num)` when
+                            // `num < 255` (`GlyphTagHandler.cs:123-141`).
+                            if let Some(sc) = shadow_unique_color(num) {
+                                super::draw_chat_glyph(
+                                    r,
+                                    lookups,
+                                    index,
+                                    style,
+                                    sx + dx,
+                                    ly + dy,
+                                    1.0,
+                                    glyph_style,
+                                    pulse.global_time,
+                                    sc,
+                                );
+                            }
+                            sx += 26.0;
+                        }
+                        crate::chat::ChatSnippetKind::Item => {
+                            // `ItemSnippet.UniqueDraw` ignores `color` for the
+                            // icon (`Color.White`) but still draws it in every
+                            // shadow pass while `color != Color.Black`
+                            // (`ItemTagHandler.cs:42-47`).
+                            if shadow_unique_color(num).is_some() {
+                                super::draw_chat_item_icon(
+                                    r,
+                                    lookups,
+                                    span,
+                                    sx + dx,
+                                    ly + dy,
+                                    1.0,
+                                    pulse,
+                                );
+                            }
+                            sx += 24.0;
+                        }
                         _ => {
                             sx += text::hud_text_run(
                                 r,
@@ -750,8 +800,8 @@ pub(crate) fn draw_panel(
                         // the fill pass's `GetVisibleColor` is
                         // `ChatManager.WaveColor(Color.White)` (`GlyphSnippet` sets
                         // `Color = Color.White`, `:73`; `TextSnippet.cs:47`), i.e.
-                        // `Main.mouseTextColor` wave over white. The shadow
-                        // passes above skip it (`color != Color.Black`, `:123`).
+                        // `Main.mouseTextColor` wave over white. (C0990: the shadow
+                        // pass above draws its own `(0,0,0,num)` silhouette.)
                         let gc = super::chat_wave_color([255, 255, 255], m.clamp(0, 255) as u8);
                         super::draw_chat_glyph(
                             r,
@@ -2158,6 +2208,30 @@ mod tests {
         assert!(body.contains("let screen_pos = camera - screen * 0.5;"));
         assert!(body.contains("sign_bubble_anchor("));
         assert!(!body.contains("dx * zoom + screen.x * 0.5"));
+    }
+
+    /// C0990 — `ChatManager.cs:337` shadow colour is `(0,0,0,num)`, equal to
+    /// XNA `Color.Black` only at `num == 255`; when `num < 255` glyph/item
+    /// snippets are drawn in every shadow pass (`GlyphTagHandler.cs:123`,
+    /// `ItemTagHandler.cs:42`).
+    #[test]
+    fn a5_c0990_shadow_pass_draws_glyph_and_item_when_num_below_255() {
+        assert_eq!(shadow_unique_color(254), Some([0.0, 0.0, 0.0, 254.0 / 255.0]));
+        assert_eq!(shadow_unique_color(170), Some([0.0, 0.0, 0.0, 170.0 / 255.0]));
+        assert_eq!(shadow_unique_color(0), Some([0.0, 0.0, 0.0, 0.0]));
+        assert_eq!(shadow_unique_color(255), None, "shadow == Color.Black: skipped");
+        let src = include_str!("npc_chat.rs");
+        let start = src.find("for [dx, dy] in SHADOW_RING {").expect("shadow ring");
+        let rest = &src[start..];
+        let first_sx = rest.find("let mut sx = lx;").expect("shadow pass cursor");
+        let fill = first_sx
+            + 1
+            + rest[first_sx + 1..]
+                .find("let mut sx = lx;")
+                .expect("fill pass");
+        let body = &rest[..fill];
+        assert!(body.contains("draw_chat_glyph("), "glyph silhouette in shadow pass");
+        assert!(body.contains("draw_chat_item_icon("), "item icon in shadow pass");
     }
 
     /// A08-0367 — `ColorTagHandler.cs:16` + `PlainTagHandler.cs:20-23`:

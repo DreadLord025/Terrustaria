@@ -429,9 +429,23 @@ pub fn world_icon_size(flags: &WorldIconFlags) -> [f32; 2] {
     if flags.zenith {
         return [62.0, 60.0];
     }
-    match world_icon_sheet_name(flags, 0.0).as_str() {
-        "UI/IconHallowCrimson" | "UI/IconHallowCorruption" => [59.0, 58.0],
-        _ => [60.0, 58.0],
+    // At `anim_time = 0` the cycling icon shows `icon_name_list(flags)[0]`;
+    // the only 59-wide sheets (`IconHallowCrimson`/`IconHallowCorruption`) are
+    // the plain hardmode icons, with no seed-flag variant prefix/suffix. Check
+    // the flags directly instead of materializing the icon-name list per card
+    // (C0541: the old path allocated a Vec<String> twice per `hit`/`draw` row).
+    let special = flags.drunk
+        || flags.ftw
+        || flags.bees
+        || flags.anniversary
+        || flags.dont_starve
+        || flags.remix
+        || flags.no_traps
+        || flags.skyblock;
+    if flags.hardmode && !special {
+        [59.0, 58.0]
+    } else {
+        [60.0, 58.0]
     }
 }
 
@@ -441,7 +455,30 @@ pub fn world_icon_size(flags: &WorldIconFlags) -> [f32; 2] {
 /// (`:69` - the handler compares `listeningElement == evt.Target`).
 pub fn mixed_seed_overlay(entry: &save_list::WorldEntry) -> bool {
     let flags = WorldIconFlags::from_entry(entry);
-    !flags.zenith && icon_name_list(&flags).len() >= 2
+    mixed_seed_overlay_flags(&flags)
+}
+
+/// [`mixed_seed_overlay`] over already-parsed flags: `icon_name_list` pushes
+/// one entry per set seed flag and one fallback when none is set, so the
+/// count is `>= 2` exactly when at least two seed flags are set (no allocation).
+fn mixed_seed_overlay_flags(flags: &WorldIconFlags) -> bool {
+    if flags.zenith {
+        return false;
+    }
+    [
+        flags.drunk,
+        flags.ftw,
+        flags.bees,
+        flags.anniversary,
+        flags.dont_starve,
+        flags.remix,
+        flags.no_traps,
+        flags.skyblock,
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count()
+        >= 2
 }
 
 /// The zenith glitch animation's state (`AWorldListItem.cs:15-19`) - the
@@ -1489,6 +1526,135 @@ fn elements(l: &Layout, favorites: &[bool], mixed: &[bool]) -> Vec<super::framew
 /// matching `PART_BODY`'s `DoubleClickPlay` arm (`:363`
 /// `listeningElement == evt.Target`). `played`/`newly` carry the per-card
 /// status flags; an empty slice means "no icon" for every row.
+/// The half-open card range that overlaps the `UIList` viewport at `scroll`:
+/// row `i` spans `[list.y - scroll + i*CARD_PITCH, + CARD_H]` and is painted
+/// and hit-testable only when its AABB intersects `l.list` (`UIList.cs:21-33`'s
+/// `CheckAABBvAABBCollision` in `DrawChildren`; the same ancestor gate in
+/// `GetElementAt` via `framework::has_ignored_ancestor`). Used by the draw
+/// cull (C0542) and the visible-only hit table (C0541).
+fn visible_card_range(l: &Layout, cards: usize, scroll: f32) -> std::ops::Range<usize> {
+    if cards == 0 || l.list[3] <= 0.0 {
+        return 0..0;
+    }
+    let scroll = scroll.max(0.0);
+    // First i with `i*CARD_PITCH + CARD_H > scroll` (strict overlap: a card
+    // touching the viewport edge is outside, like the C# AABB test).
+    let first = if scroll < CARD_H {
+        0
+    } else {
+        (((scroll - CARD_H) / CARD_PITCH).floor() as usize) + 1
+    };
+    // Exclusive end: first i with `i*CARD_PITCH >= scroll + view_h`.
+    let last = (((scroll + l.list[3]) / CARD_PITCH).ceil() as usize).min(cards);
+    first.min(last)..last
+}
+
+/// One card's hit elements in `UIWorldListItem`'s append order
+/// (`UIWorldListItem.cs:69-200`): body, world icon, optional mixed-seed
+/// overlay, play/favorite, optional seed button, rename/delete, and the
+/// played/newly status icons.
+#[allow(clippy::too_many_arguments)]
+fn push_card_elements(
+    out: &mut Vec<super::framework::Element>,
+    l: &Layout,
+    rows: [f32; 4],
+    i: usize,
+    cards: usize,
+    mixed_i: bool,
+    played_i: bool,
+    newly_i: bool,
+    has_seed: bool,
+    icon: [f32; 2],
+) {
+    let c = card_layout_for_icon(rows, i, played_i, false, has_seed, icon);
+    // The body first: the buttons are the card's appended children
+    // (`UIWorldListItem.cs:94-158`), so the reverse walk tests them before
+    // the panel they sit on. Each button carries the panel as its `Parent`
+    // so a click on one bubbles to the card (`UIElement.cs:444-447`).
+    let body = select_hit::card_part(i, select_hit::PART_BODY);
+    out.push(super::framework::Element::row(c.card, body, l.list));
+    // The 60x58 world icon (`_worldIcon`, `UIWorldListItem.cs:69-71`):
+    // appended before the buttons and hit-testable on its own, so the
+    // icon and the card panel carry separate ids (`PlayGame`'s
+    // `listeningElement == evt.Target` double-click identity).
+    let icon_id = world_icon_id(i, cards);
+    out.push(super::framework::Element::row_child(
+        c.icon,
+        icon_id,
+        body,
+        l.list,
+    ));
+    // `IconMixedSeed` is a child of the world icon, appended before the
+    // buttons (`UIWorldListItem.cs:83-93`). It captures its 22x18 rect and
+    // bubbles through the icon to the card without being the panel the
+    // double-click handler listens on (row 13 of `reviews/deep_ui_world.md`).
+    if mixed_i {
+        out.push(super::framework::Element::row_child(
+            overlay_rects(c.card, c.icon, false)[1],
+            select_hit::mixed_overlay(i, cards),
+            icon_id,
+            l.list,
+        ));
+    }
+    out.push(super::framework::Element::row_child(
+        c.play,
+        select_hit::card_part(i, select_hit::PART_PLAY),
+        body,
+        l.list,
+    ));
+    out.push(super::framework::Element::row_child(
+        c.favorite,
+        select_hit::card_part(i, select_hit::PART_FAVORITE),
+        body,
+        l.list,
+    ));
+    // The conditional seed button (`UIWorldListItem.cs:126-136`): its own
+    // `UIImageButton` child after the favourite (the cloud slot stays
+    // skipped), with its id in the block after the status icons' so the
+    // shared `PARTS` stride is untouched.
+    if let Some(seed_rect) = c.seed {
+        out.push(super::framework::Element::row_child(
+            seed_rect,
+            seed_button_id(i, cards),
+            body,
+            l.list,
+        ));
+    }
+    out.push(super::framework::Element::row_child(
+        c.rename,
+        select_hit::card_part(i, select_hit::PART_RENAME),
+        body,
+        l.list,
+    ));
+    out.push(super::framework::Element::row_child(
+        c.delete,
+        select_hit::card_part(i, select_hit::PART_DELETE),
+        body,
+        l.list,
+    ));
+    // The status icons are the card's last appended children
+    // (`UIWorldListItem.cs:171-200`), so the reverse walk meets them
+    // before the body; their ids sit in the block after the mixed-seed
+    // overlay's. Element box (not the `ImageScale` draw) for the hit
+    // rect: `ContainsPoint` reads `_dimensions` (`UIElement.cs:354-357`).
+    if let Some(rect) = c.played_icon {
+        out.push(super::framework::Element::row_child(
+            unshrink_draw(rect),
+            played_icon_id(i, cards),
+            body,
+            l.list,
+        ));
+    }
+    if newly_i {
+        out.push(super::framework::Element::row_child(
+            unshrink_draw(overlay_rects_for(c.card, c.icon, played_i)[2]),
+            newly_generated_id(i, cards),
+            body,
+            l.list,
+        ));
+    }
+}
+
 fn elements_with(
     l: &Layout,
     favorites: &[bool],
@@ -1498,8 +1664,9 @@ fn elements_with(
     seed: &[bool],
     icons: &[[f32; 2]],
 ) -> Vec<super::framework::Element> {
+    let cards = favorites.len();
     let mut out =
-        Vec::with_capacity(favorites.len() * (select_hit::PARTS as usize + 3) + 3);
+        Vec::with_capacity(cards * (select_hit::PARTS as usize + 3) + 3);
     // The rows ride the list's translated inner rect at the LAST DRAWN offset:
     // `UIList.DrawSelf` (`UIList.cs:179-186`) is what applies `_innerList.Top`
     // from the scrollbar value, while `UserInterface.Update`'s `GetElementAt`
@@ -1507,107 +1674,62 @@ fn elements_with(
     // `ViewPosition` (`Layout::input_list`, `a02-085`); the viewport stays the
     // `UIList`'s own rect (`UIList.cs:59`).
     let rows = l.input_list();
-    for i in 0..favorites.len() {
-        let played_i = played.get(i).copied().unwrap_or(false);
-        let has_seed = seed.get(i).copied().unwrap_or(false);
-        let c = card_layout_for_icon(
+    for i in 0..cards {
+        push_card_elements(
+            &mut out,
+            l,
             rows,
             i,
-            played_i,
-            false,
-            has_seed,
+            cards,
+            mixed.get(i).copied().unwrap_or(false),
+            played.get(i).copied().unwrap_or(false),
+            newly.get(i).copied().unwrap_or(false),
+            seed.get(i).copied().unwrap_or(false),
             icons.get(i).copied().unwrap_or([60.0, 58.0]),
         );
-        // The body first: the buttons are the card's appended children
-        // (`UIWorldListItem.cs:94-158`), so the reverse walk tests them before
-        // the panel they sit on. Each button carries the panel as its `Parent`
-        // so a click on one bubbles to the card (`UIElement.cs:444-447`).
-        let body = select_hit::card_part(i, select_hit::PART_BODY);
-        out.push(super::framework::Element::row(c.card, body, l.list));
-        // The 60x58 world icon (`_worldIcon`, `UIWorldListItem.cs:69-71`):
-        // appended before the buttons and hit-testable on its own, so the
-        // icon and the card panel carry separate ids (`PlayGame`'s
-        // `listeningElement == evt.Target` double-click identity).
-        let icon_id = world_icon_id(i, favorites.len());
-        out.push(super::framework::Element::row_child(
-            c.icon,
-            icon_id,
-            body,
-            l.list,
-        ));
-        // `IconMixedSeed` is a child of the world icon, appended before the
-        // buttons (`UIWorldListItem.cs:83-93`). It captures its 22x18 rect and
-        // bubbles through the icon to the card without being the panel the
-        // double-click handler listens on (row 13 of `reviews/deep_ui_world.md`).
-        if mixed.get(i).copied().unwrap_or(false) {
-            out.push(super::framework::Element::row_child(
-                overlay_rects(c.card, c.icon, false)[1],
-                select_hit::mixed_overlay(i, favorites.len()),
-                icon_id,
-                l.list,
-            ));
-        }
-        out.push(super::framework::Element::row_child(
-            c.play,
-            select_hit::card_part(i, select_hit::PART_PLAY),
-            body,
-            l.list,
-        ));
-        out.push(super::framework::Element::row_child(
-            c.favorite,
-            select_hit::card_part(i, select_hit::PART_FAVORITE),
-            body,
-            l.list,
-        ));
-        // The conditional seed button (`UIWorldListItem.cs:126-136`): its own
-        // `UIImageButton` child after the favourite (the cloud slot stays
-        // skipped), with its id in the block after the status icons' so the
-        // shared `PARTS` stride is untouched.
-        if let Some(seed_rect) = c.seed {
-            out.push(super::framework::Element::row_child(
-                seed_rect,
-                seed_button_id(i, favorites.len()),
-                body,
-                l.list,
-            ));
-        }
-        out.push(super::framework::Element::row_child(
-            c.rename,
-            select_hit::card_part(i, select_hit::PART_RENAME),
-            body,
-            l.list,
-        ));
-        out.push(super::framework::Element::row_child(
-            c.delete,
-            select_hit::card_part(i, select_hit::PART_DELETE),
-            body,
-            l.list,
-        ));
-        // The status icons are the card's last appended children
-        // (`UIWorldListItem.cs:171-200`), so the reverse walk meets them
-        // before the body; their ids sit in the block after the mixed-seed
-        // overlay's. Element box (not the `ImageScale` draw) for the hit
-        // rect: `ContainsPoint` reads `_dimensions` (`UIElement.cs:354-357`).
-        if let Some(rect) = c.played_icon {
-            out.push(super::framework::Element::row_child(
-                unshrink_draw(rect),
-                played_icon_id(i, favorites.len()),
-                body,
-                l.list,
-            ));
-        }
-        if newly.get(i).copied().unwrap_or(false) {
-            out.push(super::framework::Element::row_child(
-                unshrink_draw(overlay_rects_for(c.card, c.icon, played_i)[2]),
-                newly_generated_id(i, favorites.len()),
-                body,
-                l.list,
-            ));
-        }
     }
     // The header is appended after the container (the list/cards) and before
     // Back/New (`UIWorldSelect.cs:62-67`), so it wins the ~3.6 px overlap over
     // the first card's top; the reverse walk below reproduces that order.
+    out.push(super::framework::Element::hit(l.header, select_hit::HEADER));
+    out.push(super::framework::Element::hit(l.back, select_hit::BACK));
+    out.push(super::framework::Element::hit(l.new, select_hit::NEW));
+    out
+}
+
+/// [`elements_with`] for the live world list over only the visible card rows
+/// (C0541): `hit_element_worlds` is called every frame by the hover pass, and
+/// rows outside the `UIList` viewport can never be hit (`GetElementAt`
+/// descends only through ancestors whose AABB contains the pointer, so
+/// `framework::has_ignored_ancestor` drops them), so building their ~8N
+/// elements and N flag/icon Vec entries was pure per-frame waste. The ids
+/// keep the full `worlds.len()` stride.
+fn elements_for_worlds_range(
+    l: &Layout,
+    worlds: &[save_list::WorldEntry],
+    range: std::ops::Range<usize>,
+) -> Vec<super::framework::Element> {
+    let cards = worlds.len();
+    let mut out = Vec::with_capacity(
+        range.end.saturating_sub(range.start) * (select_hit::PARTS as usize + 3) + 3,
+    );
+    let rows = l.input_list();
+    for i in range {
+        let entry = &worlds[i];
+        let flags = WorldIconFlags::from_entry(entry);
+        push_card_elements(
+            &mut out,
+            l,
+            rows,
+            i,
+            cards,
+            mixed_seed_overlay_flags(&flags),
+            entry.has_been_played,
+            entry.newly_generated,
+            entry.has_seed,
+            world_icon_size(&flags),
+        );
+    }
     out.push(super::framework::Element::hit(l.header, select_hit::HEADER));
     out.push(super::framework::Element::hit(l.back, select_hit::BACK));
     out.push(super::framework::Element::hit(l.new, select_hit::NEW));
@@ -1637,15 +1759,16 @@ pub fn hit_element_worlds(
     worlds: &[save_list::WorldEntry],
     mouse: Vec2,
 ) -> Option<u32> {
-    let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
-    let icons = world_card_icon_sizes(worlds);
-    if let Some(handle) = super::char_select::scrollbar_hit(l, favorites.len(), mouse) {
+    let cards = worlds.len();
+    if let Some(handle) = super::char_select::scrollbar_hit(l, cards, mouse) {
         return Some(handle);
     }
-    super::framework::get_element_at(
-        &elements_with(l, &favorites, &mixed, &played, &newly, &seed, &icons),
-        mouse,
-    )
+    // C0541 — only the card rows inside the `UIList` viewport can be hit
+    // (`UIList.cs:21-33`'s AABB gate; the rows outside are unreachable in
+    // `UIElement.GetElementAt` too); build the element table for those rows
+    // only instead of ~8N elements + 6N flag/icon Vec entries every frame.
+    let range = visible_card_range(l, cards, l.input_scroll());
+    super::framework::get_element_at(&elements_for_worlds_range(l, worlds, range), mouse)
 }
 
 /// The rect of the element `id` in the live hit table (`UserInterface.cs:246`).
@@ -2147,7 +2270,11 @@ pub fn draw(
     // bottom edge is painted only down to that edge, exactly as the C# device
     // scissor clips it.
     r.push_clip(l.list);
-    for (i, entry) in worlds.iter().enumerate() {
+    // C0542 — `UIList.DrawChildren` (`UIList.cs:21-33`) culls every child
+    // whose AABB misses the list viewport; only the visible card rows are
+    // built/painted, never the whole (up to 1000-world) list.
+    for i in visible_card_range(&l, worlds.len(), l.scroll) {
+        let entry = &worlds[i];
         draw_card(
             r,
             lookups,
@@ -3720,6 +3847,90 @@ mod tests {
             Some(select_hit::card_part(0, select_hit::PART_BODY))
         );
         assert_eq!(element_rect_worlds(&l1, &[plain], played_icon_id(0, 1)), None);
+    }
+
+    /// C0541 — the per-frame hover table (`hit_element_worlds`) only builds
+    /// the visible card rows (`UIList.cs:21-33`) while keeping the full-list
+    /// ids, so a scrolled mid-list card still resolves and off-range rows are
+    /// never materialized.
+    #[test]
+    fn a5_c0541_hit_element_worlds_builds_only_visible_rows() {
+        let worlds: Vec<_> = (0..200)
+            .map(|i| world(&format!("W{i}"), 0, false, false))
+            .collect();
+        let l = resolved_layout(SCREEN, 100.0, worlds.len()).with_scroll(5000.0, 200);
+        let range = visible_card_range(&l, 200, l.input_scroll());
+        assert!(range.start > 0 && range.end < 200, "scrolled mid-list: {range:?}");
+        assert_eq!(range.end - range.start, 6, "546 px viewport / 101 px pitch");
+        let i = range.start + 1;
+        let c = card_layout(l.input_list(), i, false);
+        assert_eq!(
+            hit_element_worlds(&l, &worlds, center(c.card)),
+            Some(select_hit::card_part(i, select_hit::PART_BODY)),
+            "the full-list id stride survives the visible-only table"
+        );
+        // The root chrome (`header`/`back`/`new`) and the scrollbar handle stay
+        // live in the visible-only table.
+        assert_eq!(
+            hit_element_worlds(&l, &worlds, center(l.new)),
+            Some(select_hit::NEW)
+        );
+        let handle = panel::scrollbar_handle_at(
+            l.scrollbar,
+            l.list[3],
+            list_content_height(worlds.len()),
+            l.input_scroll(),
+        );
+        assert_eq!(
+            hit_element_worlds(&l, &worlds, center(handle)),
+            Some(select_hit::SCROLLBAR)
+        );
+
+        // Source pin: the entry point uses the visible range and no longer
+        // allocates the full flag/icon columns.
+        let src = include_str!("world_select.rs").replace("\r\n", "\n");
+        let at = src.find("pub fn hit_element_worlds(").expect("hit_element_worlds");
+        let end = src[at..].find("\n}\n").expect("end") + at;
+        let body = &src[at..end];
+        assert!(body.contains("visible_card_range(l, cards, l.input_scroll())"));
+        assert!(body.contains("elements_for_worlds_range(l, worlds, range)"));
+        assert!(!body.contains("world_card_flags"));
+        assert!(!body.contains("world_card_icon_sizes"));
+        assert!(!body.contains("elements_with("));
+    }
+
+    /// C0542 — the draw loop culls cards to the visible range like
+    /// `UIList.DrawChildren` (`UIList.cs:21-33`) instead of painting all
+    /// (up to 1000) rows behind the scissor.
+    #[test]
+    fn a5_c0542_draw_culls_to_visible_card_range() {
+        let l = resolved_layout(SCREEN, 100.0, 200);
+        assert_eq!(
+            visible_card_range(&l, 200, 0.0),
+            0..6,
+            "546 / 101 rounded up = 6 cards at the top"
+        );
+        let l = l.with_scroll(5000.0, 200);
+        let r = visible_card_range(&l, 200, l.scroll);
+        assert!(r.start > 0 && r.end < 200, "mid-list window: {r:?}");
+        assert_eq!(r.end - r.start, 6);
+        // Edge-touching cards do not overlap (`CheckAABBvAABBCollision`).
+        assert_eq!(visible_card_range(&l, 200, CARD_H), 1..7);
+        assert_eq!(visible_card_range(&l, 200, 0.0).start, 0);
+        assert!(visible_card_range(&l, 0, 0.0).is_empty());
+
+        let src = include_str!("world_select.rs").replace("\r\n", "\n");
+        let at = src.find("pub fn draw(").expect("draw");
+        let end = src[at..].find("\n}\n").expect("end") + at;
+        let body = &src[at..end];
+        assert!(
+            body.contains("for i in visible_card_range(&l, worlds.len(), l.scroll)"),
+            "draw iterates only the visible card range"
+        );
+        assert!(
+            !body.contains("worlds.iter().enumerate()"),
+            "no full-list draw loop remains"
+        );
     }
 
     /// c23612 — `UIWorldListItem.cs:69-71`: `_worldIcon` is its own

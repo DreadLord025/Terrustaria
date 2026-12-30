@@ -1123,21 +1123,22 @@ pub(crate) fn spread_wall2(world: &mut World, x: i32, y: i32, wall_type: u16, bu
             if let Some(t) = world.tile_mut(cx, cy) {
                 t.wall = wall_type;
             }
-            let mut neighbours = vec![(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)];
-            if stops_at_air {
-                neighbours.extend([
-                    (cx - 1, cy - 1),
-                    (cx + 1, cy - 1),
-                    (cx - 1, cy + 1),
-                    (cx + 1, cy + 1),
-                    (cx - 2, cy),
-                    (cx + 2, cy),
-                ]);
-            }
-            for (nx, ny) in neighbours {
+            let mut push = |nx: i32, ny: i32| {
                 if !seen.contains(&(nx, ny)) {
                     queue.push_back((nx, ny));
                 }
+            };
+            push(cx - 1, cy);
+            push(cx + 1, cy);
+            push(cx, cy - 1);
+            push(cx, cy + 1);
+            if stops_at_air {
+                push(cx - 1, cy - 1);
+                push(cx + 1, cy - 1);
+                push(cx - 1, cy + 1);
+                push(cx + 1, cy + 1);
+                push(cx - 2, cy);
+                push(cx + 2, cy);
             }
         } else if active_at(world, cx, cy) {
             if let Some(t) = world.tile_mut(cx, cy) {
@@ -1791,6 +1792,22 @@ mod tests {
         // The air beyond the corridor stays wall 0 (the flood stops at air).
         assert_eq!(w.tiles[w.index(85, 60)].wall, 0);
         assert_eq!(w.tiles[w.index(50, 55)].wall, 0);
+    }
+
+    /// A5 C1131: the `stops_at_air` flood still pushes the 8-way diagonal and
+    /// the ±2 x arms directly into the queue (the former temporary neighbour
+    /// Vec had the same order).
+    #[test]
+    fn a5_c1131_spread_wall2_pushes_diagonal_and_arm_neighbours() {
+        let mut w = air(120, 120, 40.0, 60.0);
+        wall(&mut w, 50, 60, 1);
+        wall(&mut w, 49, 59, 1); // diagonal
+        wall(&mut w, 52, 60, 1); // ±2 x arm
+        spread_wall2(&mut w, 50, 60, WALL_SPIDER, false);
+        assert_eq!(w.tiles[w.index(50, 60)].wall, WALL_SPIDER);
+        assert_eq!(w.tiles[w.index(49, 59)].wall, WALL_SPIDER, "diagonal spread");
+        assert_eq!(w.tiles[w.index(52, 60)].wall, WALL_SPIDER, "±2 arm spread");
+        assert_eq!(w.tiles[w.index(48, 58)].wall, 0, "air still stops the flood");
     }
 
     /// `Spread.Wall2`'s solid-cell arm (`:3445-3448`): a solid cell takes the

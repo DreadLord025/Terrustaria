@@ -50,8 +50,8 @@ fn is_rope_item(kind: u16) -> bool {
 
 /// `Player.GetBestPickaxe` (`Player.cs:40492-40503`): the highest-pick
 /// item in the 50-slot grid (the first wins ties — the C#'s strict `>`).
-fn best_pickaxe(app: &App) -> Option<(u16, i32)> {
-    let mut best: Option<(u16, i32)> = None;
+fn best_pickaxe(app: &App) -> Option<(crate::item::ItemSlot, i32)> {
+    let mut best: Option<(crate::item::ItemSlot, i32)> = None;
     for slot in &app.inventory {
         if slot.count == 0 {
             continue;
@@ -61,7 +61,9 @@ fn best_pickaxe(app: &App) -> Option<(u16, i32)> {
         };
         let pick = i32::from(def.pick);
         if pick > 0 && best.is_none_or(|(_, b)| pick > b) {
-            best = Some((slot.kind, pick));
+            // A05-C0560: keep the whole slot so the prefixed `useTime`
+            // (`bestPickaxe.useTime`) reaches the block-swap timers.
+            best = Some((*slot, pick));
         }
     }
     best
@@ -291,18 +293,26 @@ fn replacement_drop_item(app: &mut App, x: i32, y: i32, tile: &tr_core::tile::Ti
         // house genRand stand-in (seeded from one `Main.rand` throw) and the
         // short-circuited `Main.rand.Next(3) == 0` second chance.
         5 | 596 | 616 | 634 => {
-            let (tree_type, _, _) = tr_core::tree::tree_type_and_bottom(&app.world, x, y);
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            super::trunk_tree_drops(
-                tree_type,
-                tile.frame_x,
-                tile.frame_y,
-                axe_power,
-                rng,
-            )
-            .into_iter()
-            .find(|&(id, _)| id != 27)
-            .map(|(id, _)| id)
+            // `KillTile_GetTreeDrops` (`WorldGen.cs:66828-66848`): the
+            // canopy-marker acorn roll (`frameX >= 22 && frameY >= 198`) is
+            // gated behind `Main.netMode != 1`; on a net client it draws
+            // nothing and `dropItem` stays 0 (early return before wood).
+            if app.is_client() && tile.frame_x >= 22 && tile.frame_y >= 198 {
+                None
+            } else {
+                let (tree_type, _, _) = tr_core::tree::tree_type_and_bottom(&app.world, x, y);
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                super::trunk_tree_drops(
+                    tree_type,
+                    tile.frame_x,
+                    tile.frame_y,
+                    axe_power,
+                    rng,
+                )
+                .into_iter()
+                .find(|&(id, _)| id != 27)
+                .map(|(id, _)| id)
+            }
         }
         // `case 323` (`WorldGen.cs:65864-65898`): palm — `dropItem = 2504`, the
         // tenthAnniversary `genRand.Next(2, 5)` roll, then the ground-walk
@@ -809,7 +819,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         return SwapOutcome::Proceed;
     }
     // `:39850-39854` — the best pickaxe.
-    let Some((pick_kind, pick_power)) = best_pickaxe(app) else {
+    let Some((pick_slot, pick_power)) = best_pickaxe(app) else {
         return SwapOutcome::Blocked;
     };
     let Some(tile) = app.world.tile(tx, ty).copied() else {
@@ -864,7 +874,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         // scaled useTime for both (the C# passes `bestPickaxe.useTime` to
         // the animation too, NOT useAnimation).
         let pick_speed = app.player.as_ref().map_or(1.0, |p| p.pick_speed());
-        let use_time = i32::from(registry::get(pick_kind).map_or(0, |d| d.use_time));
+        let use_time = super::held_use_time_ticks(pick_slot);
         let mut val = (use_time as f32 * pick_speed) as i32;
         if use_time > 0 {
             val = val.max(1);
@@ -1001,13 +1011,12 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         }
         app.send_hit_switch(ax, ay);
     }
-    // `:62578` — the write itself.
-    let chests = app.world_chests.clone();
-    let holds = |x: i32, y: i32| {
-        chests
-            .iter()
-            .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.kind > 0 && s.count > 0))
-    };
+    // `:62578` — the write itself. `Chest.CanDestroyChest` reads the live
+    // `_chestsByCoords`; `World::stocked_chests` is the per-tick occupied-anchor
+    // snapshot of that store, so clone only the small anchor set instead of
+    // every chest + its slots.
+    let stocked = app.world.stocked_chests.clone();
+    let holds = |x: i32, y: i32| stocked.contains(&(x, y));
     // c2760 — pre-write frame snapshot for the natural-extras cells
     // `(ax, ay±1)` (`WorldGen.cs:63263-63270` kills the live tiles). The
     // `TileKill` records carry no frames, so capture them here for the
@@ -1139,10 +1148,11 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     app.request_replace_tile(tx, ty, target, style);
     let pick_speed = app.player.as_ref().map_or(1.0, |p| p.pick_speed());
     let tile_speed = app.player.as_ref().map_or(1.0, |p| p.tile_speed_multiplier());
-    let pick_use_time = i32::from(registry::get(pick_kind).map_or(0, |d| d.use_time));
+    // `:40301` — the prefix-scaled instance `useTime`: `bestPickaxe.useTime`
+    // and `HeldItem.useTime` (`prefix::prefixed_stats` scales `spd`).
+    let pick_use_time = super::held_use_time_ticks(pick_slot);
     let pick_time = (pick_use_time as f32 * pick_speed) as i32;
-    let held_time = (i32::from(registry::get(held.kind).map_or(0, |d| d.use_time)) as f32
-        * tile_speed) as i32;
+    let held_time = (super::held_use_time_ticks(held) as f32 * tile_speed) as i32;
     let item_secs = (pick_time + held_time) as f32 * ONE_TICK_SECS;
     let mut anim = (pick_use_time as f32 * pick_speed) as i32;
     if pick_use_time > 0 {
@@ -1580,5 +1590,187 @@ mod tests {
         assert_eq!(app.inventory[app.selected].kind, 832, "the wand survives");
         assert_eq!(app.inventory[app.selected].count, 1, "the wand is not consumed");
         assert_eq!(app.inventory[7].count, 1, "one Wood was spent");
+    }
+
+    /// C0129 (REFUTED) — a block swap can never SUCCEED on a tree trunk,
+    /// palm, gem tree, glowing-mushroom tree, mushroom tree or cactus cell,
+    /// so the success drop switch (`block_swap.rs:944`) never sees those
+    /// kinds and no items are lost. `PlaceThing_ValidTileForReplacement`
+    /// gates on `WorldGen.WouldTileReplacementWork` (`Player.cs:40435-40438`
+    /// → `WorldGen.cs:63343-63350`): for a source that is in none of the
+    /// valid-solid / platform / torch / campfire / chest / dresser families
+    /// all seven terms of the AND chain are true (returns false) for EVERY
+    /// target. None of `5 | 71 | 72 | 80 | 323 | 583..=589 | 596 | 616 | 634`
+    /// is in `Main.tileSolid` (`ReplaceTile_IsValidSolid`,
+    /// `WorldGen.cs:63353-63364`), `TileID.Sets.Platforms`, `Torches`,
+    /// `Campfires`, `BasicChest` or `BasicDresser` (generated tables,
+    /// `tr-core/src/tiledata/sets.rs`). The Rust gate chain is identical
+    /// (`tr-core/src/edit/replace.rs:89-138`; `block_swap.rs:236`), and the
+    /// success path re-checks it (`:900`, `:1024`). The drop-equals-held
+    /// probe still runs before the gate (`:229-235`, C# `:40429` before
+    /// `:40435`) — that is C#-faithful, not a drop path.
+    #[test]
+    fn a5_c0129_tree_kinds_refused_before_the_swap_drop_path() {
+        let kinds = [5u16, 71, 72, 80, 323, 583, 588, 589, 596, 616, 634];
+        for kind in kinds {
+            let mut app = swapper_app();
+            // Positive control: the same fixture with stone (kind 1) passes.
+            assert!(
+                tr_core::edit::would_tile_replacement_work(&app.world, 0, 10, 19),
+                "kind {kind}: fixture sanity (dirt over plain stone is allowed)"
+            );
+            let i = app.world.index(10, 19);
+            app.world.tiles[i] = tr_core::tile::Tile {
+                kind,
+                ..Default::default()
+            };
+            app.world.tiles[i].flags |= FLAG_ACTIVE;
+            assert!(
+                !tr_core::edit::would_tile_replacement_work(&app.world, 0, 10, 19),
+                "kind {kind}: dirt target refused by WouldTileReplacementWork"
+            );
+            assert!(
+                !tr_core::edit::would_tile_replacement_work(&app.world, 4, 10, 19),
+                "kind {kind}: torch target refused too (all seven terms true)"
+            );
+            app.items.clear();
+            for hit in 0..3 {
+                assert!(
+                    matches!(
+                        try_replacing_tiles(&mut app, 10, 19, true),
+                        SwapOutcome::Proceed
+                    ),
+                    "kind {kind}: attempt {hit} is refused before the damage book"
+                );
+            }
+            assert_eq!(
+                app.world.tile(10, 19).unwrap().kind,
+                kind,
+                "kind {kind}: the cell is not destroyed"
+            );
+            assert!(
+                app.items.is_empty(),
+                "kind {kind}: nothing destroyed, no drops expected"
+            );
+        }
+    }
+
+    /// A05-C0560 — the block-swap timers read the PREFIX-SCALED instance
+    /// `useTime` (`Player.cs:40280-40281`, `:40301-40304`): `bestPickaxe.useTime`
+    /// and `HeldItem.useTime` on both the fail tick and the swap success.
+    #[test]
+    fn a5_c0560_block_swap_timers_use_prefixed_use_time() {
+        let pick_raw = i32::from(registry::get(1).expect("Iron Pickaxe").use_time);
+        let pick_prefixed = crate::prefix::prefixed_stats(1, 45)
+            .expect("Iron Pickaxe prefixed")
+            .use_time;
+        assert_ne!(pick_prefixed, pick_raw, "Quick 45 scales useTime");
+        let held_raw = i32::from(registry::get(2).expect("Dirt Block").use_time);
+        let held_prefixed = crate::prefix::prefixed_stats(2, 47)
+            .expect("Dirt Block prefixed")
+            .use_time;
+        assert_ne!(held_prefixed, held_raw, "prefix 47 scales held useTime");
+
+        // Fail tick (`:40280-40281`): ApplyItemTime + SetItemAnimation both
+        // read bestPickaxe.useTime * pickSpeed.
+        let mut app = swapper_app();
+        app.inventory[5].prefix = 45;
+        let pick_speed = app.player.as_ref().map_or(1.0, |p| p.pick_speed());
+        let expected_fail = (pick_prefixed as f32 * pick_speed) as i32;
+        let SwapOutcome::Timed(swing, item) = try_replacing_tiles(&mut app, 10, 19, true) else {
+            panic!("the below-100 hit returns Timed");
+        };
+        assert_eq!(swing, expected_fail as f32 * ONE_TICK_SECS);
+        assert_eq!(item, expected_fail as f32 * ONE_TICK_SECS);
+
+        // Success (`:40301-40304`): SetItemTime(pick * pickSpeed + held *
+        // tileSpeed) and SetItemAnimation(pick, pickSpeed).
+        let mut app = swapper_app();
+        app.inventory[5].prefix = 45;
+        app.inventory[app.selected].prefix = 47;
+        let pick_speed = app.player.as_ref().map_or(1.0, |p| p.pick_speed());
+        let tile_speed = app.player.as_ref().map_or(1.0, |p| p.tile_speed_multiplier());
+        let mut out = SwapOutcome::Proceed;
+        for _ in 0..3 {
+            out = try_replacing_tiles(&mut app, 10, 19, true);
+        }
+        let SwapOutcome::Timed(swing, item) = out else {
+            panic!("the third hit lands the swap");
+        };
+        let pick_time = (pick_prefixed as f32 * pick_speed) as i32;
+        let held_time = (held_prefixed as f32 * tile_speed) as i32;
+        assert_eq!(item, (pick_time + held_time) as f32 * ONE_TICK_SECS);
+        let mut anim = pick_time;
+        if pick_prefixed > 0 {
+            anim = anim.max(1);
+        }
+        assert_eq!(swing, anim as f32 * ONE_TICK_SECS);
+        assert_eq!(app.world.tile(10, 19).unwrap().kind, 0, "dirt replaced stone");
+    }
+
+    /// C1014 — the `Chest.CanDestroyChest` probe passed to the replacement
+    /// write reads the occupied-anchor snapshot (`World::stocked_chests`) and
+    /// no longer clones the whole `world_chests` store per swap.
+    #[test]
+    fn a5_c1014_swap_holds_uses_stocked_snapshot_not_chest_clone() {
+        let src = include_str!("block_swap.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(
+            !prod.contains("app.world_chests.clone()"),
+            "no whole-store clone on the block-swap path"
+        );
+        assert!(
+            prod.contains("let stocked = app.world.stocked_chests.clone();"),
+            "the holds closure reads the small stocked-anchor snapshot"
+        );
+        let mut app = swapper_app();
+        app.world.stocked_chests.insert((10, 19));
+        let mut out = SwapOutcome::Proceed;
+        for _ in 0..3 {
+            out = try_replacing_tiles(&mut app, 10, 19, true);
+        }
+        assert!(matches!(out, SwapOutcome::Timed(_, _)), "swap still lands");
+        assert_eq!(app.world.tile(10, 19).unwrap().kind, 0);
+    }
+
+    /// C1015 — `WorldGen.KillTile_GetTreeDrops` (`WorldGen.cs:66828-66848`):
+    /// on a net client (`Main.netMode == 1`) the canopy-marker trunk probe
+    /// draws no `UpdatePlayers` roll and returns `dropItem` 0.
+    #[test]
+    fn a5_c1015_client_canopy_trunk_probe_draws_no_rng() {
+        use crate::app::RngKey;
+        let trunk = tr_core::tile::Tile {
+            kind: 5,
+            frame_x: 22,
+            frame_y: 198,
+            ..Default::default()
+        };
+
+        // Host/server path: the canopy Next(2) roll consumes the stream and
+        // the probe yields the trunk's wood drop (9).
+        let mut server = swapper_app();
+        let si = server.world.index(10, 19);
+        server.world.tiles[si] = trunk;
+        server.world.tiles[si].flags |= FLAG_ACTIVE;
+        assert_eq!(replacement_drop_item(&mut server, 10, 19, &trunk), Some(9));
+        let server_next = server.rngs.stream(RngKey::UpdatePlayers).next();
+        let mut fresh = swapper_app();
+        let baseline = fresh.rngs.stream(RngKey::UpdatePlayers).next();
+        assert_ne!(server_next, baseline, "host probe consumed the canopy roll");
+
+        // Net client path: `if (Main.netMode != 1)` skips the draw and
+        // returns before wood (`dropItem` stays 0).
+        let mut client = swapper_app();
+        let ci = client.world.index(10, 19);
+        client.world.tiles[ci] = trunk;
+        client.world.tiles[ci].flags |= FLAG_ACTIVE;
+        let listener = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = listener.addr().to_string();
+        client.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        assert_eq!(replacement_drop_item(&mut client, 10, 19, &trunk), None);
+        let client_next = client.rngs.stream(RngKey::UpdatePlayers).next();
+        assert_eq!(client_next, baseline, "client probe drew nothing");
     }
 }

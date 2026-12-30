@@ -23,8 +23,10 @@
 //! The stack decrement runs on the grant tick (`:43728-43731`); the
 //! 0-stack slot keeps its type through the swing and `TurnToAir`s at the
 //! `itemAnimation == 0` head (`:43234-43238`, the `buckets.rs:89-99` fold).
-//! The `NetMessage.SendData` rows are MP-only — the port is single-player
-//! (`chat.rs`'s netMode-0 note), so they fold out.
+//! The `NetMessage.SendData` rows are no longer folded out: `4 PlayerInfo`
+//! rides `App::send_player_identity_push`, `61` selectors ride
+//! `C2s::SpawnBossEvent` from clients, and the host broadcasts the world
+//! line + `7 WorldInfo` (`use_combat_book` shape; C0350-C0354).
 //!
 //! Achievement targeting (W4-a6 reconcile fix): the C#'s
 //! `HandleSpecialEvent` completes ONE row's condition
@@ -39,6 +41,7 @@ use crate::app::App;
 use crate::item::ItemSlot;
 use crate::registry;
 use crate::world_sim::editing::start_swing_extras;
+use crate::app::netmodules::ModuleBody as _;
 
 /// One 60 Hz tick in seconds (the `editing.rs` constant).
 const ONE_TICK_SECS: f32 = 1.0 / 60.0;
@@ -182,15 +185,19 @@ fn use_life_fruit(app: &mut App) -> bool {
 /// `Player.ItemCheck_UseArtisanLoaf` (`Player.cs:45688-45696`):
 /// `!ateArtisanBread` → `ateArtisanBread = true` — the permanent +4-tile
 /// crafting reach (`AdjTiles`, `:36008`, the `craft.rs` consumer). The
-/// `SendData(4)` sync (`:45694`) is MP-only.
+/// `SendData(4)` sync (`:45694`) rides `App::send_player_identity_push`
+/// (client sends its `4 PlayerInfo`, host broadcasts it, SP is a no-op).
 fn use_artisan_loaf(app: &mut App) -> bool {
-    let Some(p) = app.player.as_mut() else {
-        return false;
-    };
-    if p.ate_artisan_bread {
-        return false;
+    {
+        let Some(p) = app.player.as_mut() else {
+            return false;
+        };
+        if p.ate_artisan_bread {
+            return false;
+        }
+        p.ate_artisan_bread = true;
     }
-    p.ate_artisan_bread = true;
+    app.send_player_identity_push(); // `:45694`
     true
 }
 
@@ -245,18 +252,37 @@ fn use_combat_book(app: &mut App, kind: u16) -> bool {
 
 /// `Player.ItemCheck_UsePeddlersSatchel` (`Player.cs:45840-45855`):
 /// `!NPC.peddlersSatchelWasUsed` → the flag + the `Misc.PeddlersSatchelUsed`
-/// World-colour line (the SP arm; the `SendData(61, -18)` MP leg folds
-/// out). The travel shop's permanent extra stock slot reads the flag
-/// (`Chest.cs:1299-1302`, `shop.rs::setup_travel_shop`).
+/// World-colour line on the SP/host arm; a client sends `61` with the -18
+/// selector (C0351/C0352, the `use_combat_book` shape). The travel shop's
+/// permanent extra stock slot reads the flag (`Chest.cs:1299-1302`,
+/// `shop.rs::setup_travel_shop`).
 fn use_peddlers_satchel(app: &mut App) -> bool {
     if app.world.peddlers_satchel_was_used {
         return false;
     }
+    if matches!(app.net, crate::app::NetRole::Client(_)) {
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
+                player: app.local_id as i16,
+                event: -18,
+            }));
+        }
+        return true;
+    }
     app.world.peddlers_satchel_was_used = true; // `:45847`
-    app.chat.new_text(
-        crate::lang::text("Misc.PeddlersSatchelUsed"),
+    let text = crate::lang::text("Misc.PeddlersSatchelUsed");
+    let host = match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    };
+    crate::chat::broadcast_world_text(
+        &mut app.chat,
+        host,
+        false,
+        &text,
         crate::chat::COLOR_WORLD,
     );
+    app.net_world_repush(); // `:45852` `TrySendData(7)` on the host handler
     true
 }
 
@@ -264,10 +290,13 @@ fn use_peddlers_satchel(app: &mut App) -> bool {
 /// `NPC.UnlockOrExchangePet` (`Player.cs:45824-45838`, `:45910-45917`,
 /// `NPC.cs:81873-81897`): the mid-swing gate is `ItemTimeIsZero &&
 /// (!petBoughtFlag || NPC.AnyNPCs(npcType))` — a bought license only
-/// re-fires while its pet is resident (the EXCHANGE path). The SP
-/// (`netMode != 1`) purchase arm (`:81883-81888`) raises the bought flag
-/// and prints the `Misc.License*Used` line in the World colour; the
-/// `TrySendData(7)` world sync is MP-only.
+/// re-fires while its pet is resident (the EXCHANGE path). On a client
+/// (`netMode == 1`) the arm only sends `61` with the license selector
+/// (-12/-13/-14) and leaves the world flags/NPCs alone (`:81876-81881`);
+/// the SP/host purchase arm (`:81883-81888`) raises the bought flag,
+/// broadcasts the `Misc.License*Used` World line and re-pushes `7
+/// WorldInfo` (`TrySendData(7)`), and the exchange arm (`:81889-81896`)
+/// rerolls + announces Success/Fail and pushes the rerolled `56` (C0353/C0354).
 ///
 /// W4-f43b (research/138 §12.2's contract, leg 3 — the a6 else-arm
 /// one-line dispatch): the g10 kinds carry 637/638/656 now, so the LIVE
@@ -277,7 +306,7 @@ fn use_peddlers_satchel(app: &mut App) -> bool {
 /// adapter — first resident, the ≤100-draw `Main.rand.Next(6)` reroll on
 /// `RngKey::UpdatePlayers` (§10.2's use-context precedent), the
 /// no-profile false, the legacy-0 roll, the heal + the genRand re-name)
-/// and posts `Misc.PetExchangeSuccess` on true / `Misc.PetExchangeFail`
+/// and broadcasts `Misc.PetExchangeSuccess` on true / `Misc.PetExchangeFail`
 /// on false (`NPC.cs:81889-81896`) — the C# ALWAYS chats on the exchange
 /// and consumes either way (`:45914`); no flag re-raise, no license
 /// re-print. The bought flags are World fields (the
@@ -291,10 +320,10 @@ fn use_pet_license_with(
     kind: u16,
     exchange: impl FnOnce(&mut App, i32) -> bool,
 ) -> bool {
-    let (npc_type, key) = match kind {
-        4829 => (637, "Misc.LicenseCatUsed"),
-        4830 => (638, "Misc.LicenseDogUsed"),
-        4910 => (656, "Misc.LicenseBunnyUsed"),
+    let (npc_type, key, net_event) = match kind {
+        4829 => (637, "Misc.LicenseCatUsed", -12),
+        4830 => (638, "Misc.LicenseDogUsed", -13),
+        4910 => (656, "Misc.LicenseBunnyUsed", -14),
         _ => return false,
     };
     let bought = match kind {
@@ -312,14 +341,24 @@ fn use_pet_license_with(
     if bought && !any {
         return false; // `:45912` — no resident pet, no exchange
     }
+    // `NPC.cs:81876-81881` — a client only requests the unlock/exchange via
+    // `61` (`netMessageData` -12/-13/-14); the host applies it.
+    if matches!(app.net, crate::app::NetRole::Client(_)) {
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
+                player: app.local_id as i16,
+                event: net_event,
+            }));
+        }
+        return true;
+    }
+    let mut line_key = key;
     if !bought {
         match kind {
             4829 => app.world.bought_cat = true,
             4830 => app.world.bought_dog = true,
             _ => app.world.bought_bunny = true,
         }
-        app.chat
-            .new_text(crate::lang::text(key), crate::chat::COLOR_WORLD);
     } else {
         // `RerollVariationForNPCType` (`:81889`) finds the resident pet
         // and rerolls it (`:81889-81896` — f43's wired
@@ -328,15 +367,63 @@ fn use_pet_license_with(
         // consume one (`:45914`); no flag re-raise, no license re-print.
         // The burst rides the SAME use-context stream after the re-name
         // (`NPC.cs:81930-81938` SP arm; g10's kept gore half, batch-L).
+        let resident = app
+            .npcs
+            .iter()
+            .position(|n| n.hp > 0 && n.kind.net_id() == npc_type);
         let success = exchange(app, npc_type);
-        app.chat.new_text(
-            crate::lang::text(if success {
-                "Misc.PetExchangeSuccess" // `NPC.cs:81889-81891`
-            } else {
-                "Misc.PetExchangeFail" // `:81893-81896`
-            }),
-            crate::chat::COLOR_WORLD,
-        );
+        if success {
+            // `NPC.cs:81930-81939` — on the host a rerolled resident pushes
+            // `56 UniqueTownNpcInfo` and broadcasts the PetExchange burst
+            // (the `host_unlock_or_exchange_pet` shape in netglue.rs).
+            if let crate::app::NetRole::Host(server) = &app.net {
+                if let Some(idx) = resident {
+                    if let Some(npc) = app.npcs.get(idx) {
+                        server.broadcast(&crate::net::S2c::UniqueTownNpcInfo(
+                            crate::net::UniqueTownNpcInfo {
+                                npc: idx as i16,
+                                info: Some((npc.given_name.clone(), npc.variation_index)),
+                            },
+                        ));
+                        let (cx, cy) = npc.center();
+                        let body = crate::app::netmodules::Particles {
+                            kind: crate::orchestrator_dust::orchestra_kind::PET_EXCHANGE,
+                            x: cx,
+                            y: cy,
+                            vx: npc.vx,
+                            vy: npc.vy,
+                            info: 0,
+                            invoker: app.local_id as u8,
+                        }
+                        .encode();
+                        server.broadcast(&crate::net::S2c::NetModule {
+                            module: crate::app::netmodules::module_id::PARTICLES,
+                            body,
+                        });
+                    }
+                }
+            }
+        }
+        line_key = if success {
+            "Misc.PetExchangeSuccess" // `NPC.cs:81889-81891`
+        } else {
+            "Misc.PetExchangeFail" // `:81893-81896`
+        };
+    }
+    let text = crate::lang::text(line_key);
+    let host = match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    };
+    crate::chat::broadcast_world_text(
+        &mut app.chat,
+        host,
+        false,
+        &text,
+        crate::chat::COLOR_WORLD,
+    );
+    if !bought {
+        app.net_world_repush(); // `NPC.cs:81887` `TrySendData(7)`
     }
     true
 }
@@ -1728,6 +1815,269 @@ mod tests {
             "with the map closed the kill fires"
         );
         assert!(!app.mine_released, "releaseUseItem = false");
+    }
+
+    // ---- A05 fix7 batch md-51 (C0350-C0354): power-up net arms ----
+
+    /// A fresh localhost server with one raw client attached as this app's
+    /// `NetRole::Client` (the `journey_clicks`/`net_apply` shape).
+    fn attach_client(app: &mut App) -> crate::net::Server {
+        let server = crate::net::Server::start(0, String::new()).expect("server");
+        let raw = crate::net::Client::connect(&server.addr().to_string()).expect("connect");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "client connected");
+        let id = server.slot_ids()[0];
+        server.set_state(id, crate::net::slot_state::IN_WORLD);
+        app.net = crate::app::NetRole::Client(raw);
+        app.local_id = id;
+        server
+    }
+
+    /// A localhost server as this app's `NetRole::Host` with one raw client
+    /// that receives the host broadcasts.
+    fn attach_host(app: &mut App) -> crate::net::Client {
+        let server = crate::net::Server::start(0, String::new()).expect("server");
+        let raw = crate::net::Client::connect(&server.addr().to_string()).expect("connect");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "client connected");
+        let id = server.slot_ids()[0];
+        server.set_state(id, crate::net::slot_state::IN_WORLD);
+        app.net = crate::app::NetRole::Host(server);
+        raw
+    }
+
+    /// Wait (≤5 s) for a `C2s` frame matching `pred` on the server.
+    fn recv_c2s(server: &crate::net::Server, mut pred: impl FnMut(&crate::net::C2s) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "expected C2S frame did not arrive");
+            match server.events.recv_timeout(left) {
+                Ok(crate::net::ServerEvent::Frame { msg, .. }) if pred(&msg) => return,
+                Ok(_) => {}
+                Err(_) => panic!("expected C2S frame did not arrive"),
+            }
+        }
+    }
+
+    /// Wait (≤5 s) for an `S2c` frame matching `pred` on the raw client.
+    fn recv_s2c(
+        client: &crate::net::Client,
+        mut pred: impl FnMut(&crate::net::S2c) -> bool,
+    ) -> Vec<crate::net::S2c> {
+        let mut seen = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(
+                !left.is_zero(),
+                "expected S2C frame did not arrive; seen ids: {:?}",
+                seen.iter().map(|m: &crate::net::S2c| m.msg_id()).collect::<Vec<_>>()
+            );
+            match client.events.recv_timeout(left) {
+                Ok(crate::net::ClientEvent::Frame(msg)) => {
+                    let hit = pred(&msg);
+                    seen.push(msg);
+                    if hit {
+                        return seen;
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => panic!("expected S2C frame did not arrive"),
+            }
+        }
+    }
+
+    /// Run the arm directly with the swing gate open (the
+    /// `a_cat_license_exchange_fail_chats_and_consumes_one` shape).
+    fn fire_arm(app: &mut App) -> bool {
+        let held = app.inventory[app.selected];
+        app.swing = ONE_TICK_SECS;
+        app.item_time = 0.0;
+        run_powerup_arm_with(app, held, |_, _| false)
+    }
+
+    /// C0350 / `Player.cs:45690-45695`: Artisan Loaf sets the flag AND sends
+    /// `4 PlayerInfo` (flags3 bit 6) — a client pushes `C2s::PlayerInfo` to
+    /// the server; a host broadcasts `S2c::PlayerInfo` to its clients.
+    #[test]
+    fn a5_c0350_artisan_loaf_pushes_player_info() {
+        let mut app = rig(5326, 2);
+        let server = attach_client(&mut app);
+        assert!(fire_arm(&mut app));
+        assert!(app.player.as_ref().unwrap().ate_artisan_bread);
+        assert_eq!(app.inventory[app.selected].count, 1, "one consumed");
+        recv_c2s(&server, |m| {
+            matches!(m, crate::net::C2s::PlayerInfo(pi) if pi.flags3.get(6))
+        });
+
+        let mut host = rig(5326, 2);
+        let raw = attach_host(&mut host);
+        assert!(fire_arm(&mut host));
+        assert!(host.player.as_ref().unwrap().ate_artisan_bread);
+        recv_s2c(&raw, |m| {
+            matches!(m, crate::net::S2c::PlayerInfo(pi) if pi.flags3.get(6))
+        });
+    }
+
+    /// C0351 / `Player.cs:45850-45853`: a client's Peddler's Satchel sends
+    /// `61 SpawnBossEvent` selector -18 with its own slot; it neither flips
+    /// the local world flag nor prints the line (the host handler owns those).
+    #[test]
+    fn a5_c0351_satchel_client_sends_minus_18() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = rig(5343, 2);
+        let server = attach_client(&mut app);
+        let id = app.local_id as i16;
+        assert!(fire_arm(&mut app));
+        recv_c2s(&server, |m| {
+            matches!(m, crate::net::C2s::SpawnBossEvent(e) if e.player == id && e.event == -18)
+        });
+        assert!(
+            !app.world.peddlers_satchel_was_used,
+            "client leaves the world flag to the host"
+        );
+        assert!(app.chat.messages.is_empty(), "client leaves the line to the host");
+        assert_eq!(app.inventory[app.selected].count, 1, "one consumed");
+    }
+
+    /// C0352 / `Player.cs:45845-45849` + `NPC.UnlockOrExchangePet` host arms:
+    /// the host's own Peddler's Satchel use sets the flag, prints the line
+    /// locally, broadcasts it (`NetModule{TEXT}`) and re-pushes `7 WorldInfo`.
+    #[test]
+    fn a5_c0352_satchel_host_broadcasts_and_repushes() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = rig(5343, 2);
+        let raw = attach_host(&mut app);
+        assert!(fire_arm(&mut app));
+        assert!(app.world.peddlers_satchel_was_used);
+        assert_eq!(app.inventory[app.selected].count, 1);
+        let line = app.chat.messages.first().expect("host local line");
+        assert_eq!(line.text, crate::lang::text("Misc.PeddlersSatchelUsed"));
+        assert_eq!(line.color, crate::chat::COLOR_WORLD);
+        recv_s2c(&raw, |m| {
+            matches!(m, crate::net::S2c::NetModule { module, .. }
+                if *module == crate::app::netmodules::module_id::TEXT)
+        });
+        recv_s2c(&raw, |m| m.msg_id() == crate::net::id::WORLD_INFO);
+    }
+
+    /// C0353/C0354 / `NPC.cs:81876-81881`: a client's license use sends `61`
+    /// with -12/-13/-14 and leaves the world flags, the resident pet and the
+    /// chat untouched (no local unlock or exchange).
+    #[test]
+    fn a5_c0353_pet_license_client_sends_selector() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        for (kind, selector) in [(4829u16, -12i16), (4830, -13), (4910, -14)] {
+            let mut app = rig(kind, 2);
+            let server = attach_client(&mut app);
+            let id = app.local_id as i16;
+            assert!(fire_arm(&mut app));
+            recv_c2s(&server, |m| {
+                matches!(m, crate::net::C2s::SpawnBossEvent(e)
+                    if e.player == id && e.event == selector)
+            });
+            assert!(
+                !app.world.bought_cat && !app.world.bought_dog && !app.world.bought_bunny,
+                "kind {kind}: client must not mutate the bought flags"
+            );
+            assert!(app.chat.messages.is_empty(), "kind {kind}: no local line");
+            assert_eq!(app.inventory[app.selected].count, 1, "kind {kind}: one consumed");
+        }
+        // A bought license with a resident pet is the exchange request: the
+        // client still only sends -12 and does not reroll/heal locally.
+        let mut app = rig(4829, 2);
+        app.world.bought_cat = true;
+        let mut cat = crate::npc::Npc::new(crate::npc::NpcKind::TownCat, 32.0, 32.0, 1, 0.0);
+        cat.hp = 10;
+        cat.variation_index = 0;
+        app.npcs.push(cat);
+        let server = attach_client(&mut app);
+        let id = app.local_id as i16;
+        assert!(fire_arm(&mut app));
+        recv_c2s(&server, |m| {
+            matches!(m, crate::net::C2s::SpawnBossEvent(e) if e.player == id && e.event == -12)
+        });
+        assert_eq!(app.npcs[0].hp, 10, "no local heal/exchange on the client");
+        assert_eq!(app.npcs[0].variation_index, 0, "no local reroll");
+        assert!(app.chat.messages.is_empty());
+    }
+
+    /// C0353 / `NPC.cs:81883-81888`: a host's own first license use sets the
+    /// flag, broadcasts the `Misc.License*Used` line and re-pushes `7 WorldInfo`.
+    #[test]
+    fn a5_c0353_pet_license_host_unlock_broadcasts_and_repushes() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = rig(4829, 2);
+        let raw = attach_host(&mut app);
+        assert!(fire_arm(&mut app));
+        assert!(app.world.bought_cat);
+        assert_eq!(app.inventory[app.selected].count, 1);
+        let line = app.chat.messages.first().expect("host local line");
+        assert_eq!(line.text, crate::lang::text("Misc.LicenseCatUsed"));
+        assert_eq!(line.color, crate::chat::COLOR_WORLD);
+        recv_s2c(&raw, |m| {
+            matches!(m, crate::net::S2c::NetModule { module, .. }
+                if *module == crate::app::netmodules::module_id::TEXT)
+        });
+        recv_s2c(&raw, |m| m.msg_id() == crate::net::id::WORLD_INFO);
+    }
+
+    /// C0354 / `NPC.cs:81889-81939`: a host's own exchange rerolls the
+    /// resident, broadcasts the Success line, pushes `56 UniqueTownNpcInfo`
+    /// and the PetExchange particle module; one consumed.
+    #[test]
+    fn a5_c0354_pet_license_host_exchange_broadcasts() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = rig(4829, 2);
+        app.world.bought_cat = true;
+        let mut cat = crate::npc::Npc::new(crate::npc::NpcKind::TownCat, 32.0, 32.0, 1, 0.0);
+        cat.hp = 10;
+        cat.variation_index = 0;
+        app.npcs.push(cat);
+        let mut seed = 1i32;
+        while tr_core::UnifiedRandom::new(seed).next_max(6) == 0 {
+            seed += 1;
+        }
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(seed);
+        let raw = attach_host(&mut app);
+        let held = app.inventory[app.selected];
+        app.swing = ONE_TICK_SECS;
+        app.item_time = 0.0;
+        assert!(run_powerup_arm_with(&mut app, held, |app, npc_type| {
+            crate::town_arrival_pets::exchange_resident_pet(
+                &mut app.npcs,
+                npc_type,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                Some((&mut app.gore, &app.world)),
+            )
+        }));
+        assert_eq!(app.inventory[app.selected].count, 1, "one consumed");
+        let line = app.chat.messages.first().expect("host exchange line");
+        assert_eq!(line.text, crate::lang::text("Misc.PetExchangeSuccess"));
+        assert_eq!(line.color, crate::chat::COLOR_WORLD);
+        assert_ne!(app.npcs[0].variation_index, 0, "the reroll changed the variation");
+        assert_eq!(app.npcs[0].hp, app.npcs[0].max_hp, "healed (:81929)");
+        recv_s2c(&raw, |m| m.msg_id() == crate::net::id::UNIQUE_TOWN_NPC_INFO);
+        recv_s2c(&raw, |m| {
+            matches!(m, crate::net::S2c::NetModule { module, .. }
+                if *module == crate::app::netmodules::module_id::PARTICLES)
+        });
+        recv_s2c(&raw, |m| {
+            matches!(m, crate::net::S2c::NetModule { module, .. }
+                if *module == crate::app::netmodules::module_id::TEXT)
+        });
     }
 }
 

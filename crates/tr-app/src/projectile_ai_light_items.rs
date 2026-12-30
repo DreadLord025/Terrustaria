@@ -284,9 +284,11 @@ fn glowstick_head_inner(
                     // `ProjectileID.cs:189`) && `BreaksToys[tile.type]` (740,
                     // `TileID.cs:479`) → Kill.
                     if t.kind == 740 {
+                        // `Kill()` does not return: latch the death and let
+                        // the scan / aiStyle-14 tail / movement finish.
+                        p.kill_time_left = p.time_left;
                         p.active = false;
                         p.time_left = 0;
-                        return;
                     }
                 }
             }
@@ -351,6 +353,11 @@ fn glowstick_step_inner(
         // UpdatePosition on the death tick (`if (!active) return;` sits
         // after `:19878`); the sticky 53 (tileCollide=false) integrates the
         // pre-AI wetVelocity capture (or the head's (0,-0.2) velocity).
+        // C0901: the tile-740 Kill inside the sticky scan is also followed
+        // by the generic aiStyle-14 flight tail before HandleMovement.
+        if p.kind == STICKY_GLOWSTICK {
+            glowstick_flight(p);
+        }
         light_movement_pre(p, world, rng, pre_ai_vel, local_owner);
         return;
     }
@@ -838,7 +845,7 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
 /// flight/stick state machine, the rotation, then the movement
 /// ([`flare_movement`]).
 pub(crate) fn flare_step(p: &mut Projectile, world: &mut World, rng: &mut dyn tr_core::loot::DropRng) {
-    flare_step_inner(p, world, rng, None, 0.0);
+    flare_step_inner(p, world, rng, None, 0.0, 0);
 }
 
 /// The live-dust form of the aiStyle-33 tick: the `alpha < 70` trail
@@ -857,7 +864,24 @@ pub(crate) fn flare_step_dust(
     spot: Option<SpelunkerSpot<'_>>,
     global_time: f32,
 ) {
-    flare_step_inner(p, world, rng, spot, global_time);
+    flare_step_dust_owner(p, world, rng, spot, global_time, 0);
+}
+
+/// C0411 — the owner-aware dispatch target: `local_owner` is `Main.myPlayer`
+/// (the pool's `local_owner`), read by the flare `HandleMovement` owner gates
+/// (`:17803` SwitchTiles, `:17926`/`:17964` cuts, `:19879` tail SwitchTiles).
+/// The pool's aiStyle-33 arm in `projectile.rs` should call this form with
+/// `local_owner` instead of [`flare_step_dust`] (the wrapper above keeps the
+/// legacy default 0 for existing callers/tests).
+pub(crate) fn flare_step_dust_owner(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    spot: Option<SpelunkerSpot<'_>>,
+    global_time: f32,
+    local_owner: u8,
+) {
+    flare_step_inner(p, world, rng, spot, global_time, local_owner);
 }
 
 /// The W4-g78 attach form (research/77 §1.2): the 1008 Spelunker Flare's
@@ -870,7 +894,7 @@ pub(crate) fn flare_step_with_spot(
     rng: &mut dyn tr_core::loot::DropRng,
     spot: Option<SpelunkerSpot<'_>>,
 ) {
-    flare_step_inner(p, world, rng, spot, 0.0);
+    flare_step_inner(p, world, rng, spot, 0.0, 0);
 }
 
 fn flare_step_inner(
@@ -879,6 +903,7 @@ fn flare_step_inner(
     rng: &mut dyn tr_core::loot::DropRng,
     mut spot: Option<SpelunkerSpot<'_>>,
     global_time: f32,
+    local_owner: u8,
 ) {
     // `:27366-27373` — the alpha −50 fade (the AI_001 head `:55592-55602`
     // also fades −25, but that is the aiStyle-1 path; the flare's own arm
@@ -1008,7 +1033,7 @@ fn flare_step_inner(
     }
     // `:27456` — `rotation = atan2(ai[1], ai[0]) + 1.57f`.
     p.rot = p.ai[1].atan2(p.ai[0]) + 1.57;
-    flare_movement(p, world, rng);
+    flare_movement(p, world, rng, local_owner);
 }
 
 /// `Collision.SolidCollision(pos, w, h)` (`Collision.cs:2713-2746`): the
@@ -1059,6 +1084,7 @@ fn flare_movement(
     p: &mut Projectile,
     world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
+    local_owner: u8,
 ) {
     // `:17023` — `oldPosition` latched right before `HandleMovement` (the
     // flare AI never moves `pos`, so the entry position is that latch).
@@ -1202,9 +1228,9 @@ fn flare_movement(
                 // `:17802` — `flag2`: the hoik loop ran.
                 hoik_ran = true;
                 // `:17803-17806` — the per-step `SwitchTiles` (objType 4):
-                // local owner (`owner == Main.myPlayer` folds to 0), moved
-                // box. Parked for the world-sim drain.
-                if p.owner == 0 && vector != vector9 {
+                // local owner (`owner == Main.myPlayer` = `local_owner`),
+                // moved box. Parked for the world-sim drain (C0411).
+                if p.owner == local_owner && vector != vector9 {
                     p.wants_boulder_switches.push((
                         vector.x,
                         vector.y,
@@ -1284,16 +1310,28 @@ fn flare_movement(
     }
     if blocked {
         // `:17926-17963` — the 484 cut runs on EVERY blocked move first
-        // (`owner == Main.myPlayer` folds to 0, the light-movement/hoik
-        // convention; the shared walk gates on owner == 0, friendly and
-        // damage > 0 — flares are friendly, `CanCutTiles()` passes).
-        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, rng, false);
+        // (`owner == Main.myPlayer` = `local_owner`; the shared walk gates on
+        // `owner == local_owner`, friendly/hostile and damage > 0 — flares
+        // are friendly, `CanCutTiles()` passes). C0411.
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(
+            p,
+            world,
+            local_owner,
+            rng,
+            false,
+        );
         // `:17964-18001` — `Main.rand.Next(3) == 0` is the FIRST operand of
         // the `&&` (drawn on every blocked move); the `== 0` roll runs the
         // `TileID.Sets.CrackedBricks` (481-483) box.
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, rng, true);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(
+                p,
+                world,
+                local_owner,
+                rng,
+                true,
+            );
         }
         // `:18636-18651` — the aiStyle-33 stick: only while still in flight
         // (`localAI[0] == 0`). S1-P-i57 — the wet half ports VERBATIM:
@@ -1311,11 +1349,11 @@ fn flare_movement(
     p.pos += if p.wet { wet_vel } else { p.vel };
     // `:19879-19884` — the tail `SwitchTiles` (objType 4): `!flag2`
     // (`hoik_ran`), `!flag4` (true for every flare kind), the local owner
-    // (`owner == Main.myPlayer` folds to 0) and `(tileCollide | flag5)`
-    // (flag5 holds no flare kind). The scan's top-left is
+    // (`owner == Main.myPlayer` = `local_owner`, C0411) and `(tileCollide |
+    // flag5)` (flag5 holds no flare kind). The scan's top-left is
     // `position + Size/2 - (colW,colH) * anchor`. Parked for the world-sim
     // drain (the `wants_boulder_switches` / kite/boulder precedent).
-    if !hoik_ran && p.owner == 0 && p.tile_collide && p.pos != old_pos {
+    if !hoik_ran && p.owner == local_owner && p.tile_collide && p.pos != old_pos {
         let v25 = Vec2::new(p.w * 0.5 - col_w * 0.5, p.h * 0.5 - col_h * 0.5);
         p.wants_boulder_switches.push((
             p.pos.x + v25.x,
@@ -1534,6 +1572,33 @@ mod tests {
         assert!(!p.active);
     }
 
+    /// C0901 — `:25190-25193` `Kill()` does not return: the sticky glowstick
+    /// still runs the remaining scan, latches `kill_time_left`, and runs the
+    /// generic aiStyle-14 flight tail (`:25389-25404`) before movement.
+    #[test]
+    fn a5_c0901_sticky_toy_kill_runs_flight_tail() {
+        let mut w = air();
+        let i = w.index(20, 20);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 740,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = glow(STICKY_GLOWSTICK);
+        p.pos = Vec2::new(322.0, 322.0);
+        p.vel = Vec2::new(3.0, 3.0);
+        p.ai[0] = 5.0;
+        p.time_left = 1234;
+        let mut rng = Recorder { draws: vec![] };
+        glowstick_step(&mut p, &w, &mut rng);
+        assert!(!p.active, "the tile-740 Kill");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft");
+        assert_eq!(p.kill_time_left, 1234, "pre-zero lifetime latch");
+        assert_eq!(p.ai[0], 5.0, "the aiStyle-14 tail increments/caps ai[0]");
+        assert_eq!(p.vel.x, 0.0, "the head zeroed velocity.X");
+        assert_eq!(p.vel.y, 0.0, "the tail adds +0.2 to the head's -0.2 pin");
+    }
+
     #[test]
     fn the_blocked_move_consumes_exactly_one_next_3() {
         // `:17964` — the cut roll is the first operand, consumed on every
@@ -1649,7 +1714,7 @@ mod tests {
         p.vel = Vec2::new(6.0, 0.0);
         p.damage = 5;
         let mut rng = Recorder { draws: vec![] };
-        flare_movement(&mut p, &mut w, &mut rng);
+        flare_movement(&mut p, &mut w, &mut rng, 0);
         // Stuck: localAI[0] = 1, velocity zero, position advanced by the
         // last velocity (the dry stick branch).
         assert_eq!(p.local_ai[0], 1.0);
@@ -1691,7 +1756,7 @@ mod tests {
         p.vel = Vec2::new(6.0, 0.0);
         p.damage = 5;
         let mut rng = Recorder { draws: vec![] };
-        flare_movement(&mut p, &mut w, &mut rng);
+        flare_movement(&mut p, &mut w, &mut rng, 0);
         assert_eq!(rng.draws, vec![(0, 3)], "the :17964 Next(3) roll");
         assert!(
             !w.tile(21, 19).unwrap().active(),
@@ -1715,7 +1780,7 @@ mod tests {
         p.pos = Vec2::new(330.0, 320.0);
         p.vel = Vec2::new(10.0, 0.0);
         let mut rng = Recorder { draws: vec![] };
-        flare_movement(&mut p, &mut w, &mut rng);
+        flare_movement(&mut p, &mut w, &mut rng, 0);
         assert!((p.pos.x - 340.0).abs() < 1e-4, "moved once, got {}", p.pos.x);
         assert_eq!(p.pos.y, 320.0);
         assert!((p.vel.x - 10.0).abs() < 1e-6);
@@ -1734,7 +1799,7 @@ mod tests {
         p.vel = Vec2::new(10.0, 0.0);
         p.wet = true;
         let mut rng = Recorder { draws: vec![] };
-        flare_movement(&mut p, &mut w, &mut rng);
+        flare_movement(&mut p, &mut w, &mut rng, 0);
         assert!(
             (p.pos.x - 335.0).abs() < 1e-4,
             "one wet half-step (10 x 0.5), got {}",
@@ -2037,5 +2102,73 @@ mod tests {
             dust.slots().iter().any(|d| d.active && d.dust_type == 204),
             "the 0-roll spawned the 204 spelunker dust into the pass pool"
         );
+    }
+
+    /// C0411 — `Projectile.cs:17803`/`:17926`/`:17964`/`:19879`: the flare's
+    /// `SwitchTiles` and cut gates compare `p.owner` with `Main.myPlayer`
+    /// (`local_owner`), not a hardcoded 0. With `local_owner == 1`, an
+    /// owner-1 flare queues its tail/per-step switches and cuts its blocked
+    /// 484/cracked tiles; an owner-0 flare is treated as remote.
+    #[test]
+    fn a5_c0411_flare_owner_gates_use_local_owner() {
+        // Tail SwitchTiles (`:19879`): open air, moved box.
+        let w = air();
+        for (owner, local, expect) in [(1u8, 1u8, true), (0, 1, false), (1, 0, false)] {
+            let mut p = glow(FLARE);
+            p.owner = owner;
+            p.pos = Vec2::new(330.0, 320.0);
+            p.vel = Vec2::new(6.0, 0.0);
+            let mut rng = Recorder { draws: vec![] };
+            flare_movement(&mut p, &mut w.clone(), &mut rng, local);
+            assert_eq!(
+                !p.wants_boulder_switches.is_empty(),
+                expect,
+                "tail SwitchTiles owner {owner} local_owner {local}"
+            );
+        }
+        // Blocked-move cuts (`:17926`/`:17964`): owner == local_owner cuts.
+        let build = || {
+            let mut w = air();
+            for y in 0..64 {
+                let i = w.index(21, y);
+                w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            for (tx, ty, kind) in [(21, 19, 484u16), (20, 19, 481u16)] {
+                let i = w.index(tx, ty);
+                w.tiles[i] = tr_core::tile::Tile { kind, ..Default::default() };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            w
+        };
+        let mut cut = glow(FLARE);
+        cut.owner = 1;
+        cut.friendly = true;
+        cut.damage = 5;
+        cut.pos = Vec2::new(330.0, 320.0);
+        cut.vel = Vec2::new(6.0, 0.0);
+        let mut w_cut = build();
+        let mut rng = Recorder { draws: vec![] };
+        flare_movement(&mut cut, &mut w_cut, &mut rng, 1);
+        assert!(!w_cut.tile(21, 19).unwrap().active(), "owner-1 flare cuts 484 locally");
+        assert!(!w_cut.tile(20, 19).unwrap().active(), "owner-1 flare cuts cracked brick");
+        assert_eq!(rng.draws, vec![(0, 3)], "the cut roll still runs");
+
+        let mut remote = glow(FLARE);
+        remote.owner = 1;
+        remote.friendly = true;
+        remote.damage = 5;
+        remote.pos = Vec2::new(330.0, 320.0);
+        remote.vel = Vec2::new(6.0, 0.0);
+        let mut w_remote = build();
+        let mut rng_r = Recorder { draws: vec![] };
+        flare_movement(&mut remote, &mut w_remote, &mut rng_r, 0);
+        assert!(w_remote.tile(21, 19).unwrap().active(), "remote flare cuts no tiles");
+        assert!(w_remote.tile(20, 19).unwrap().active(), "remote flare cuts no bricks");
+        assert!(
+            remote.wants_cut_kill_drops.is_empty(),
+            "remote flare queues no cut drops"
+        );
+        assert_eq!(rng_r.draws, vec![(0, 3)], "the Next(3) roll is still consumed");
     }
 }

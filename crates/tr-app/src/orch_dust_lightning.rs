@@ -19,8 +19,10 @@
 //! LightningStrikeHit `(2, 204)` in weapon mode / InstantThunder `(42, 308)`
 //! in storm mode, before the tile sweep), then [`storm_lightning_dust`] at
 //! the resolved `EndPosition` (`:1038`). The renderer-side particle
-//! (`StormLightningParticles`/`StormLightningDrawer`), the
-//! `PunchCameraModifier` and the `AddLight` stay outside this dust lane.
+//! (`StormLightningParticles`/`StormLightningDrawer`) and the
+//! `PunchCameraModifier` stay outside this dust lane; the `:1056`
+//! `Lighting.AddLight` at the resolved EndPosition queues on
+//! `DustPool::pending_lights` like Spawn_LightningSmall (A05-0115, C0839).
 //! `orch_dispatch.rs`'s `STORM_LIGHTNING` arm calls the full
 //! [`storm_lightning`] with `settings.position`, the
 //! `settings.movement.x as i32 as u32` seed, the weather fields and `audio`.
@@ -173,6 +175,20 @@ pub(crate) fn storm_lightning_dust(
         let style = if weapon { (2, 204) } else { (42, 308) };
         let _ = audio.play_proj_sound(style, end_position.x, end_position.y, 0.0, 1.0, rng);
     }
+    // C0839 / `ParticleOrchestrator.cs:1056` — Lighting.AddLight at the
+    // resolved EndPosition (`settings.PositionInWorld` was set at `:1042`):
+    // the Vector2 overload truncates `position / 16f` (`Lighting.cs:139-142`)
+    // and queues on the pool (this emitter has no EntityLights sink); the
+    // frame pass drains it, like Spawn_LightningSmall (A05-0115).
+    dust.pending_lights.push((
+        (end_position.x / 16.0) as i32,
+        (end_position.y / 16.0) as i32,
+        [
+            white.r as f32 / 255.0,
+            white.g as f32 / 255.0,
+            white.b as f32 / 255.0,
+        ],
+    ));
     let num2 = 3;
     let (px, py) = tile_coords(end_position);
     for i in px - 1..=px + 1 {
@@ -356,9 +372,10 @@ fn new_lightning_draws(rng: &mut UnifiedRandom, flashy_effects_world: bool, shim
 /// camera-punch `Main.rand.NextFloat()` (`:1041`) and the
 /// `Main.NewLightning(instant: true, skipSound: true)` draws (`:1046`).
 /// Returns the bolt's `EndPosition` (`StormLightningParticle.cs:40`). The
-/// renderer-side particle, the `PunchCameraModifier` and the `AddLight` stay
-/// on the orchestrator's renderer lane; the `:1055` PlaySound runs at the
-/// head of [`storm_lightning_dust`] (A05-0024).
+/// renderer-side particle and the `PunchCameraModifier` stay on the
+/// orchestrator's renderer lane; the `:1056` AddLight queues in
+/// [`storm_lightning_dust`] and the `:1055` PlaySound runs at the head of
+/// [`storm_lightning_dust`] (A05-0024).
 #[allow(clippy::too_many_arguments)]
 fn storm_lightning_prepare(
     rng: &mut UnifiedRandom,
@@ -1090,5 +1107,72 @@ mod tests {
         );
         assert_eq!(storm_audio.peek(), storm_none.peek(), "InstantThunder draws nothing on rng");
         assert_eq!(storm_audio.draws(), storm_none.draws());
+    }
+
+    /// C0839 / `ParticleOrchestrator.cs:1056` — Spawn_StormLightning queues
+    /// Lighting.AddLight at the resolved EndPosition (`settings.PositionInWorld`
+    /// was overwritten at `:1042`) with `white.R/G/B / 255`, before the tile
+    /// sweep, like Spawn_LightningSmall (A05-0115).
+    #[test]
+    fn a5_c0839_storm_lightning_dust_queues_end_position_addlight() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let end = Vec2::new(200.0, 216.0); // tiles (12, 13)
+        let white = Color::new(255, 128, 0, 255);
+        let mut rng = UnifiedRandom::new(54);
+        let mut dust = DustPool::new();
+        storm_lightning_dust(
+            &mut rng,
+            [255, 255, 255],
+            &mut dust,
+            &ctx,
+            &w,
+            end,
+            white,
+            false,
+            None,
+            None,
+        );
+        assert_eq!(
+            dust.pending_lights,
+            vec![(12, 13, [1.0, 128.0 / 255.0, 0.0])]
+        );
+        // The full arm forwards the resolved EndPosition and the settings
+        // colour (`:1030-1034` white; `:1042` PositionInWorld = EndPosition).
+        let mut rng2 = UnifiedRandom::new(54);
+        let mut dust2 = DustPool::new();
+        storm_lightning(
+            &mut rng2,
+            [255, 255, 255],
+            &mut dust2,
+            &ctx,
+            &w,
+            Vec2::new(800.0, 800.0),
+            77,
+            Color::WHITE,
+            false,
+            true,
+            0.0,
+            None,
+            None,
+        );
+        let bolt = LightningGenerator::storm_lightning().generate(
+            None,
+            77,
+            Vec2::new(800.0, 800.0),
+            Vec2::Y,
+            &w,
+            true,
+            true,
+        );
+        let end2 = *bolt.positions.last().unwrap();
+        assert_eq!(
+            dust2.pending_lights,
+            vec![(
+                (end2.x / 16.0) as i32,
+                (end2.y / 16.0) as i32,
+                [1.0, 1.0, 1.0]
+            )]
+        );
     }
 }

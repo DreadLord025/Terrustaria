@@ -571,13 +571,15 @@ pub(crate) fn draw_hook_chain(
         74 => ("Chain9".to_string(), Some("Chain8"), 12.0, 25.0, false, 0.0, mounted_center, 0.0),
         165 => ("Chain15".to_string(), None, 24.0, 25.0, false, 0.0, mounted_center, 0.0),
         230..=235 => (format!("GemChain_{}", kind - 229), None, 0.0, 25.0, false, 0.0, mounted_center, 0.0),
-        256 => ("Chain20".to_string(), None, 26.0, 26.0, false, 0.785, player_center, 0.0),
+        256 => ("Chain20".to_string(), None, 26.0, 26.0, false, 0.785, mounted_center, 0.0),
         315 => ("Chain28".to_string(), None, 40.0, 50.0, false, 0.0, mounted_center, 0.0),
         322 => ("Chain29".to_string(), None, 22.0, 22.0, false, 0.0, mounted_center, 0.0),
         331 => ("Chain30".to_string(), None, 24.0, 30.0, false, 0.0, mounted_center, 0.0),
-        753 => ("Extra_95".to_string(), None, 0.0, 25.0, true, 0.0, mounted_center, 0.0),
-        865 => ("Extra_154".to_string(), None, 0.0, 25.0, true, 0.0, mounted_center, 0.0),
-        935 => ("Extra_208".to_string(), None, 0.0, 8.0, true, 0.0, mounted_center, 0.0),
+        // A05 C0460 — `Main.cs:29499-29530`: the Amber Hook 753 has no
+        // first-link skip flag (only 865 `flag14` / 935 `flag16` do).
+        753 => ("Extra_95".to_string(), None, 0.0, 25.0, hook_chain_skips_first(753), 0.0, mounted_center, 0.0),
+        865 => ("Extra_154".to_string(), None, 0.0, 25.0, hook_chain_skips_first(865), 0.0, mounted_center, 0.0),
+        935 => ("Extra_208".to_string(), None, 0.0, 8.0, hook_chain_skips_first(935), 0.0, mounted_center, 0.0),
         _ => ("Chain".to_string(), None, 12.0, 25.0, false, 0.0, mounted_center, 0.0),
     };
     let Some(full) = hook_sheet(r, &sheet_name) else {
@@ -589,6 +591,10 @@ pub(crate) fn draw_hook_chain(
     let dest = size_full.1;
     let origin = [dest[0] * 0.5, dest[1] * 0.5];
     let step = if step_px > 0.0 { step_px } else { full.1[1] };
+    // C0945 — `Main.cs:29608-29631`: type 256 computes the initial aim and
+    // rotation from `MountedCenter`, then re-targets the owner's body
+    // centre for every subsequent link; the other arms keep `target`.
+    let (target, follow) = hook_uniform_targets(kind, target, player_center);
     let mut v = hook_center;
     let mut dx = target.x - v.x;
     let mut dy = target.y - v.y;
@@ -615,8 +621,8 @@ pub(crate) fn draw_hook_chain(
         dy *= f;
         v.x += dx;
         v.y += dy;
-        dx = target.x - v.x;
-        dy = target.y - v.y;
+        dx = follow.x - v.x;
+        dy = follow.y - v.y;
         if skip_first && first {
             first = false;
             continue;
@@ -801,6 +807,29 @@ pub(crate) fn rope_frame_arm(
         // WorldGen.cs:83434-83441
         reframe_up: up == -1,
         reframe_down: down == -1,
+    }
+}
+
+/// Whether the uniform rope-walk arm skips the first stepped link
+/// (`Main.cs:29531-29604`): only the 865 (`flag14`) and 935 (`flag16`) arms
+/// gate the draw on `!flag`; the Amber Hook 753 (`Main.cs:29499-29530`) draws
+/// every link. A05 C0460.
+#[inline]
+fn hook_chain_skips_first(kind: u16) -> bool {
+    matches!(kind, 865 | 935)
+}
+
+/// C0945 — `Main.cs:29608-29631`: the Skeletron Hand (256) uniform arm
+/// aims its FIRST link at `MountedCenter`, then re-targets the owner's body
+/// centre (`player.position + width/2, height/2`) for every subsequent
+/// link; every other uniform arm follows `mounted_center` throughout.
+/// Returns `(first_target, follow_target)`.
+#[inline]
+fn hook_uniform_targets(kind: u16, mounted_center: Vec2, player_center: Vec2) -> (Vec2, Vec2) {
+    if kind == 256 {
+        (mounted_center, player_center)
+    } else {
+        (mounted_center, mounted_center)
     }
 }
 
@@ -1157,6 +1186,22 @@ mod tests {
         }
     }
 
+    /// A05 C0460 — `Main.cs:29499-29530`: the Amber Hook 753 draws every
+    /// chain link (no first-link skip flag); only 865 (`flag14`) and 935
+    /// (`flag16`) skip.
+    #[test]
+    fn a5_c0460_amber_hook_753_draws_the_first_link() {
+        assert!(!hook_chain_skips_first(753), "753 draws every link");
+        assert!(hook_chain_skips_first(865), "865 skips the first link");
+        assert!(hook_chain_skips_first(935), "935 skips the first link");
+        // The draw table routes the skip flag through the helper.
+        let src = include_str!("ropes.rs");
+        assert!(
+            src.contains("753 => (\"Extra_95\".to_string(), None, 0.0, 25.0, hook_chain_skips_first(753)"),
+            "the 753 arm must use the no-skip helper"
+        );
+    }
+
     /// A09-0162 — the `Main.DrawProj` hook-chain table (`Main.cs:29103-29971`):
     /// per-type primary sheets before the generic `aiStyle == 7` `Chain`
     /// fallback, and every primary sheet packed in `STATIC_SHEET_NAMES`.
@@ -1215,5 +1260,31 @@ mod tests {
         for name in ["Chain32", "Chains_12", "Chains_13", "Chains_14", "Chains_15"] {
             assert!(static_names.contains(&name), "unpacked overlay {name}");
         }
+    }
+
+    /// C0945 — `Main.cs:29608-29631`: the Skeletron Hand 256 chain aims
+    /// its first step from `MountedCenter` and re-targets the owner's body
+    /// centre afterwards; every other uniform rope-walk arm follows
+    /// `mounted_center` throughout.
+    #[test]
+    fn a5_c0945_skeletron_hand_targets_mounted_center_then_body_center() {
+        let mounted = Vec2::new(100.0, 50.0);
+        let body = Vec2::new(90.0, 80.0);
+        assert_eq!(hook_uniform_targets(256, mounted, body), (mounted, body));
+        for kind in [32u16, 73, 74, 165, 230, 231, 315, 322, 331, 753, 865, 935, 13] {
+            assert_eq!(
+                hook_uniform_targets(kind, mounted, body),
+                (mounted, mounted),
+                "kind {kind} keeps the single mounted_center target"
+            );
+        }
+        // Source pin: the 256 table row uses mounted_center for the initial
+        // aim and the loop follows `follow` (which is player_center for 256).
+        let src = include_str!("ropes.rs");
+        assert!(src.contains(
+            "256 => (\"Chain20\".to_string(), None, 26.0, 26.0, false, 0.785, mounted_center, 0.0)"
+        ));
+        assert!(src.contains("dx = follow.x - v.x;"));
+        assert!(src.contains("dy = follow.y - v.y;"));
     }
 }

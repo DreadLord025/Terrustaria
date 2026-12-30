@@ -274,6 +274,10 @@ pub struct LegacyLighting {
     /// `_tempLights` (`:152`): the `AddLight` dictionary, in insertion order
     /// (the `PreRenderPhase` foreach at `:789` walks it that way).
     temp_lights: Vec<((i32, i32), [f32; 3])>,
+    /// C0640: `(x, y)` -> index in [`Self::temp_lights`], so `add_light` is
+    /// the C# `Dictionary.TryGetValue` O(1) instead of a linear scan of the
+    /// Vec while the Vec keeps the insertion order the foreach walks.
+    temp_light_index: std::collections::HashMap<(i32, i32), usize>,
     /// The decay fields (`:162-178`), recomputed by `DoColors`.
     neg: f32,
     neg2: f32,
@@ -340,6 +344,7 @@ impl LegacyLighting {
             scr_x: 0,
             scr_y: 0,
             temp_lights: Vec::new(),
+            temp_light_index: std::collections::HashMap::new(),
             neg: 0.04,
             neg2: 0.16,
             neg3: 0.08,
@@ -470,7 +475,9 @@ impl LegacyLighting {
             return;
         }
         let key = (x, y);
-        if let Some(entry) = self.temp_lights.iter_mut().find(|(k, _)| *k == key) {
+        // C0640: O(1) dictionary lookup via the parallel index map.
+        if let Some(&index) = self.temp_light_index.get(&key) {
+            let entry = &mut self.temp_lights[index];
             if self.rgb {
                 // `:270-285`: per-channel maximum.
                 for c in 0..3 {
@@ -491,7 +498,9 @@ impl LegacyLighting {
             } else {
                 [(color[0] + color[1] + color[2]) / 3.0; 3]
             };
+            let index = self.temp_lights.len();
             self.temp_lights.push((key, value));
+            self.temp_light_index.insert(key, index);
         }
     }
 
@@ -621,6 +630,7 @@ impl LegacyLighting {
         // across the rebuild.
         if !self.capturing {
             self.temp_lights.clear();
+            self.temp_light_index.clear();
         }
         let num = camera_size[0] as i32 / 16 + 90 + 10;
         let num2 = camera_size[1] as i32 / 16 + 90 + 10;
@@ -1060,6 +1070,7 @@ impl LegacyLighting {
         // capture (`!Main.gamePaused && !CaptureManager.Instance.IsCapturing`).
         if !inputs.game_paused && !self.capturing {
             self.temp_lights.clear();
+            self.temp_light_index.clear();
         }
         // `:831-836`: the dev cheat toggle pins `Main.renderCount = 1` and
         // returns BEFORE the area/anchor update, the count reset and
@@ -1333,22 +1344,30 @@ impl LegacyLighting {
     /// Publish the presented colours into the shared [`super::LightMap`] so
     /// the renderer's slice/corner consumers read the legacy result. Called
     /// once per frame after `process_area`.
+    ///
+    /// C0639: fills `map.colors` in place (`present_legacy_reuse`), reusing the
+    /// existing buffer instead of allocating/copying a fresh `Vec` every frame.
     pub fn present_into(&self, map: &mut super::LightMap) {
         let (x0, y0, w, h) = self.get_area();
-        let n = (w.max(0) * h.max(0)) as usize;
-        let mut colors = Vec::with_capacity(n);
-        let mut lit = 0u32;
-        for ly in 0..h.max(0) {
-            for lx in 0..w.max(0) {
-                let s = self.states[(lx * self.sh + ly) as usize];
-                let c = [s.r, s.g, s.b];
-                if c[0] > 0.0 || c[1] > 0.0 || c[2] > 0.0 {
-                    lit += 1;
+        let w = w.max(0);
+        let h = h.max(0);
+        let sh = self.sh;
+        let states = &self.states;
+        map.present_legacy_reuse(x0, y0, w, h, |colors| {
+            colors.reserve((w as usize) * (h as usize));
+            let mut lit = 0u32;
+            for ly in 0..h {
+                for lx in 0..w {
+                    let s = states[(lx * sh + ly) as usize];
+                    let c = [s.r, s.g, s.b];
+                    if c[0] > 0.0 || c[1] > 0.0 || c[2] > 0.0 {
+                        lit += 1;
+                    }
+                    colors.push(c);
                 }
-                colors.push(c);
             }
-        }
-        map.present_legacy(x0, y0, w, h, colors, lit);
+            lit
+        });
     }
 }
 
@@ -2975,5 +2994,90 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- AUDIT-5 fix7: C0639 buffer reuse / C0640 O(1) temp-light index ----
+
+    /// C0639: `present_into` reuses the `LightMap` colour buffer across frames
+    /// (no per-frame `Vec` allocation/copy) and publishes the same colours as
+    /// `get_color`.
+    #[test]
+    fn a5_c0639_present_into_reuses_lightmap_buffer() {
+        let w = torch_world();
+        let mut engine = LegacyLighting::new(LightMode::Retro);
+        run_cycle(&mut engine, &w, &LegacyInputs::default());
+        let mut map = LightMap::new();
+        map.colors = Vec::with_capacity(1 << 16);
+        engine.present_into(&mut map);
+        let ptr = map.colors.as_ptr();
+        let cap = map.colors.capacity();
+        let (x0, y0, ww, hh) = engine.get_area();
+        assert_eq!(
+            map.colors.len(),
+            (ww.max(0) * hh.max(0)) as usize,
+            "one colour per get_area cell"
+        );
+        assert_eq!((map.x0, map.y0, map.w, map.h), (x0, y0, ww, hh));
+        assert_eq!(map.get(48, 48), engine.get_color(48, 48));
+        let mut lit = 0u32;
+        for y in y0..y0 + hh {
+            for x in x0..x0 + ww {
+                let c = engine.get_color(x, y);
+                if c[0] > 0.0 || c[1] > 0.0 || c[2] > 0.0 {
+                    lit += 1;
+                }
+            }
+        }
+        assert_eq!(map.lit_tiles, lit, "lit_tiles counts non-zero cells");
+        // A second presentation keeps the same allocation.
+        engine.present_into(&mut map);
+        assert_eq!(
+            map.colors.as_ptr(),
+            ptr,
+            "no reallocation on repeated present"
+        );
+        assert_eq!(map.colors.capacity(), cap);
+        assert_eq!(map.get(48, 48), engine.get_color(48, 48));
+    }
+
+    /// C0640: `add_light` updates duplicate keys through the O(1) index map
+    /// while preserving insertion order and the 2000 cap; the index stays in
+    /// sync across the clear gates.
+    #[test]
+    fn a5_c0640_temp_light_index_is_consistent_and_order_preserving() {
+        let mut engine = LegacyLighting::new(LightMode::White);
+        let (pos, size) = camera();
+        let params = LightParams::default();
+        engine.process_area(
+            &torch_world(),
+            pos,
+            size,
+            &params,
+            &LegacyInputs::default(),
+            &[],
+            None,
+        );
+        engine.add_light(48, 48, [0.2; 3]);
+        engine.add_light(49, 48, [0.4; 3]);
+        // Update the first key: it must not move to the end or duplicate.
+        engine.add_light(48, 48, [0.8; 3]);
+        assert_eq!(engine.temp_lights.len(), 2);
+        assert_eq!(engine.temp_light_index.len(), 2);
+        assert_eq!(engine.temp_lights[0].0, (48, 48));
+        assert_eq!(engine.temp_lights[1].0, (49, 48));
+        assert_eq!(engine.temp_lights[0].1, [0.8; 3]);
+        assert_eq!(engine.temp_light_index.get(&(48, 48)), Some(&0));
+        assert_eq!(engine.temp_light_index.get(&(49, 48)), Some(&1));
+        // Fill to the cap; the parallel map stays the same size.
+        for k in 0..(MAX_TEMP_LIGHTS as i32 + 50) {
+            engine.add_light(40 + k % 50, 40 + k / 50, [0.01; 3]);
+        }
+        assert_eq!(engine.temp_lights.len(), MAX_TEMP_LIGHTS);
+        assert_eq!(engine.temp_light_index.len(), MAX_TEMP_LIGHTS);
+        // The live frame's clear drops both collections together.
+        engine.set_capturing(false);
+        run_cycle(&mut engine, &torch_world(), &LegacyInputs::default());
+        assert!(engine.temp_lights.is_empty());
+        assert!(engine.temp_light_index.is_empty());
     }
 }

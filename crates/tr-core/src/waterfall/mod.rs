@@ -189,6 +189,11 @@ pub struct WaterfallManager {
     /// frame in the fixed pre-draw phase (deterministically, whether or not the
     /// G6 world range rebuilds); the tile pass consumes the buffered quads.
     pending_quads: Vec<WaterfallDraw>,
+    /// Reusable collection buffer for the `AddLight` rows of a `draw` pass
+    /// (C1102): the rows are collected here (clear + push) and the caller gets
+    /// a copy, so the allocation survives across frames much like the C#'s
+    /// static `Main.tileBatch`/light lists.
+    pending_lights: Vec<DynamicLight>,
 
     /// `WaterfallManager._shouldShowInvisibleBlocksAndWalls` (`:74`): the
     /// static latch `Draw()` refreshes per frame (`:1167`) and `GetAlpha`
@@ -242,6 +247,7 @@ impl WaterfallManager {
             disco_b: 0,
             pending_sparkles: Vec::new(),
             pending_quads: Vec::new(),
+            pending_lights: Vec::new(),
             show_invisible_blocks_and_walls: false,
         }
     }
@@ -611,10 +617,15 @@ impl WaterfallManager {
         let _entry_drew_lava = drew_lava;
         let drew_lava = false;
         self.pending_sparkles.clear();
-        // Collect into a local first: `draw_waterfall` also mutates the fall
-        // list's `stop_at_step` bookkeeping, so it cannot borrow `self` twice.
-        let mut quads = Vec::new();
-        let mut lights = Vec::new();
+        // Collect into the manager's resident buffers: `draw_waterfall` also
+        // mutates the fall list's `stop_at_step` bookkeeping, so it cannot
+        // borrow `self` twice; the buffers are moved out, cleared, and stored
+        // back below so their allocations are reused every frame (C1102;
+        // C# writes straight into `Main.tileBatch`).
+        let mut quads = std::mem::take(&mut self.pending_quads);
+        quads.clear();
+        let mut lights = std::mem::take(&mut self.pending_lights);
+        lights.clear();
         // `Main.ambientWaterfall*`/`ambientLavafall*` are manager-persistent
         // statics: each pass overwrites both triples (`WaterfallManager.cs:962-967`),
         // so the last active pass wins, and a frame with no active pass carries
@@ -655,9 +666,13 @@ impl WaterfallManager {
             }
         }
         self.pending_quads = quads;
+        self.pending_lights = lights;
         self.water_ambient = water_ambient;
         self.lava_ambient = lava_ambient;
-        (lights, water_ambient, lava_ambient)
+        // Hand out an owned copy while the filled buffer stays resident for
+        // the next frame (the public API returns `Vec`, so the consumer owns
+        // its copy; the manager's allocation is what is reused).
+        (self.pending_lights.clone(), water_ambient, lava_ambient)
     }
 
     /// The `TrySparkling` spawns accumulated by the last [`Self::draw`].
@@ -666,8 +681,13 @@ impl WaterfallManager {
     }
 
     /// Takes the quads of the last [`Self::draw`], for the tile pass to sprite.
+    /// Clears the resident buffer in place (copying into the returned `Vec`
+    /// only when non-empty), so the next draw reuses its capacity instead of
+    /// regrowing from zero (C1102).
     pub fn take_quads(&mut self) -> Vec<WaterfallDraw> {
-        std::mem::take(&mut self.pending_quads)
+        let out = self.pending_quads.clone();
+        self.pending_quads.clear();
+        out
     }
 
     /// D2 cache-key contribution of the waterfall `AddLight` list: the lights
@@ -2462,5 +2482,68 @@ mod tests {
         // Only the app's latch moves the values.
         mgr.set_disco_rgb([10, 20, 30]);
         assert_eq!(mgr.disco_rgb(), [10, 20, 30]);
+    }
+
+    /// C1102: the draw collection buffers live in the manager and
+    /// `take_quads` clears in place, so consecutive frames reuse the same quad
+    /// and light allocations instead of regrowing from zero.
+    #[test]
+    fn a5_c1102_draw_reuses_resident_quad_and_light_buffers() {
+        let mut w = world_with_air();
+        let mut brick = stone(2);
+        brick.flags |= FLAG_HALF_BRICK;
+        put(&mut w, 10, 10, brick);
+        let mut lava = Tile::default();
+        lava.liquid = 255;
+        lava.flags |= FLAG_LIQUID_LAVA;
+        put(&mut w, 11, 9, lava);
+        put(&mut w, 11, 10, lava);
+        let mut mgr = WaterfallManager::new();
+        mgr.find_waterfalls(&w, [5, 5, 20, 20], true);
+        mgr.update_tick();
+        let light = LightMap::new();
+        let style = LightStyle::for_mode(crate::lighting::LightMode::Color);
+        let alpha = {
+            let mut a = [0.0f32; 15];
+            a[0] = 1.0;
+            a
+        };
+        let screen = ScreenInfo { position: [0.0, 0.0], width: 640.0, height: 640.0 };
+        let (lights1, _, _) = mgr.draw(&w, &light, &style, 0.0, &alpha, 255, 0, screen, false);
+        assert!(!lights1.is_empty(), "the lava spout emits AddLight rows");
+        let quads_cap = mgr.pending_quads.capacity();
+        let lights_cap = mgr.pending_lights.capacity();
+        let quads_ptr = mgr.pending_quads.as_ptr();
+        let lights_ptr = mgr.pending_lights.as_ptr();
+        assert!(quads_cap > 0 && lights_cap > 0);
+        let quads1 = mgr.take_quads();
+        assert!(!quads1.is_empty());
+        assert!(mgr.pending_quads.is_empty());
+        assert!(mgr.take_quads().is_empty(), "take_quads drains the list");
+        assert_eq!(mgr.pending_quads.capacity(), quads_cap, "capacity survives take_quads");
+        assert_eq!(mgr.pending_quads.as_ptr(), quads_ptr);
+        // Second identical frame reuses both resident allocations.
+        let (lights2, _, _) = mgr.draw(&w, &light, &style, 0.0, &alpha, 255, 0, screen, false);
+        assert_eq!(mgr.pending_quads.as_ptr(), quads_ptr, "quad buffer reused");
+        assert_eq!(mgr.pending_lights.as_ptr(), lights_ptr, "light buffer reused");
+        assert_eq!(mgr.pending_quads.capacity(), quads_cap);
+        assert_eq!(mgr.pending_lights.capacity(), lights_cap);
+        assert_eq!(lights1, lights2);
+        let quads2 = mgr.take_quads();
+        assert_eq!(quads1, quads2, "same seed/state draws the same quads");
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let prod = src.split("#[cfg(test)]").next().expect("production section");
+        assert!(!prod.contains("let mut quads = Vec::new();"));
+        assert!(!prod.contains("let mut lights = Vec::new();"));
+        let take = prod
+            .find("pub fn take_quads(")
+            .expect("take_quads");
+        let take = &prod[take..];
+        let take = &take[..take.find("\n    }").expect("take_quads end")];
+        assert!(
+            !take.contains("std::mem::take(&mut self.pending_quads)")
+                && take.contains("self.pending_quads.clear()"),
+            "take_quads clears the resident buffer in place"
+        );
     }
 }

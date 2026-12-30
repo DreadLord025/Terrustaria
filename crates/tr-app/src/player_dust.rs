@@ -1120,6 +1120,88 @@ pub(crate) fn drain_stoned_dust(app: &mut App, b: StonedDust) {
 
 // ---- W4-f3: the CheckDrowning bubble (`Player.cs:23454-23487`) --------------
 
+/// Replays the six inline `Dust.NewDust` default-block draws (`pre`) of a
+/// queued `StickyDust` without letting the pressure-band roll (`Dust.cs:121-
+/// 155`) consume them. The old `ReplayDustRng` fed `pre` to every `next_max`/
+/// `next_range`, so a crowded pool spent `pre[0]` on the band roll and then
+/// served the remaining values under foreign bounds (AUDIT-5 C0344). Here the
+/// (optional) band roll draws from the live `UpdatePlayers` stream at its own
+/// bound, and `pre` is consumed only by the six default-block calls; any
+/// further draw (ChildSafety / per-type tweak) falls through to the live
+/// stream, matching the C# order.
+struct StickyReplayRng<'a> {
+    pre: [i32; 6],
+    idx: usize,
+    band_draw_pending: bool,
+    live: &'a mut tr_core::UnifiedRandom,
+}
+
+impl<'a> StickyReplayRng<'a> {
+    fn new(pre: [i32; 6], band_draw_pending: bool, live: &'a mut tr_core::UnifiedRandom) -> Self {
+        Self {
+            pre,
+            idx: 0,
+            band_draw_pending,
+            live,
+        }
+    }
+
+    fn next_pre(&mut self) -> Option<i32> {
+        if self.idx < self.pre.len() {
+            let v = self.pre[self.idx];
+            self.idx += 1;
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
+impl tr_core::particles::DustRng for StickyReplayRng<'_> {
+    fn next_max(&mut self, max: i32) -> i32 {
+        if self.band_draw_pending {
+            self.band_draw_pending = false;
+            return self.live.next_max(max);
+        }
+        match self.next_pre() {
+            Some(v) => v,
+            None => self.live.next_max(max),
+        }
+    }
+
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        // The pressure bands only ever call `Next(max)`; `pre` values are
+        // already bound to the default-block ranges.
+        match self.next_pre() {
+            Some(v) => v,
+            None => self.live.next_range(min, max),
+        }
+    }
+
+    fn next_float(&mut self) -> f32 {
+        self.live.next_float()
+    }
+}
+
+/// Whether `DustPool::new_dust` will roll a pressure-band draw for the puff's
+/// first free slot (`Dust.cs:121-155`). `Honey/new_dust` walks the same slot
+/// list from index 0 and takes the first inactive slot; the band applies when
+/// that index is above `0.5 * maxDustToDraw` (the `<= 0.5` arm only resets
+/// `dCount` and draws nothing).
+fn sticky_band_draw_pending(app: &App, ctx: &tr_core::particles::SpawnCtx) -> bool {
+    let n = app
+        .dust
+        .slots()
+        .len()
+        .saturating_sub(1)
+        .min(tr_core::particles::DUST_SENTINEL);
+    let first_free = app.dust.slots()[..n].iter().position(|d| !d.active);
+    match first_free {
+        Some(i) => i as f64 > ctx.max_dust_to_draw as f64 * 0.5,
+        None => false,
+    }
+}
+
 /// Drain one queued `StickyMovement` / `CheckDrowning` dust puff
 /// (`Player.cs:23079-23170`, `:23487`): the `NewDust` on `UpdatePlayers`, then
 /// — only for the honey-puff arm (`post_arms`) — the `Next(0,6)` scale,
@@ -1131,11 +1213,12 @@ pub(crate) fn drain_sticky_dust(app: &mut App, puff: crate::player::StickyDust) 
     let idx = if let Some(pre) = puff.draws {
         // c4946: the six `Dust.NewDust` default-block draws were taken inline at
         // the C# call site (`Collision.cs:3414-3416`, `Player.cs:23205-23213`);
-        // replay them here (any pressure-band/ChildSafety draw beyond the six
-        // falls through to the live `UpdatePlayers` stream).
+        // replay them here while the pressure-band roll (`Dust.cs:121-155`)
+        // stays on the live `UpdatePlayers` stream with its own bound (C0344).
         let ctx = app.spawn_ctx();
+        let band_pending = sticky_band_draw_pending(app, &ctx);
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        let mut replay = crate::player::ReplayDustRng::new(pre, rng);
+        let mut replay = StickyReplayRng::new(pre, band_pending, rng);
         app.dust.new_dust(
             &mut replay,
             &ctx,
@@ -3664,5 +3747,150 @@ mod tests {
         assert_eq!((angle0 as f64).cos() as f32, cos0);
         let sin0 = (angle0 as f64).sin() as f32;
         assert_eq!(slots[0].position, point + Vec2::new(cos0, sin0) * 4.0);
+    }
+
+    /// AUDIT-5 C0344 / `Dust.cs:121-155,177-197`: a `StickyDust` whose six
+    /// default-block draws were snapshotted inline replays them ONLY in the
+    /// default block. On a crowded pool the pressure-band roll must use the
+    /// live `UpdatePlayers` stream at its own bound (never consume `pre[0]`
+    /// and shift the rest under foreign bounds); off the band no live draw
+    /// happens; a refused band roll writes no slot and still spends its one
+    /// live draw.
+    #[test]
+    fn a5_c0344_sticky_pressure_band_rolls_live_and_keeps_pre_for_defaults() {
+        let puff_at = |x: f32, y: f32| crate::player::StickyDust {
+            pos: Vec2::new(x, y),
+            kind: 153,
+            w: 4,
+            h: 16,
+            post_arms: true,
+            scale: 1.0,
+            draws: None,
+            post_roll: 0,
+        };
+        // The 8th stream draw (`Next(4)` after the 6 default + post-roll)
+        // decides the >0.9 pressure band.
+        let find_seed = |want_accept: bool| -> i32 {
+            for seed in 0..1000 {
+                let mut r = UnifiedRandom::new(seed);
+                let _ = r.next_max(1);
+                let _ = r.next_max(12);
+                let _ = r.next_range(-20, 21);
+                let _ = r.next_range(-20, 21);
+                let _ = r.next_max(3);
+                let _ = r.next_range(-20, 21);
+                let _ = r.next_range(0, 6);
+                if (r.next_max(4) == 0) == want_accept {
+                    return seed;
+                }
+            }
+            panic!("no seed with accept={want_accept}");
+        };
+
+        // Accepted band roll: slot 2 is the first free slot (> 0.9 * max 2).
+        let seed = find_seed(true);
+        let mut tick = UnifiedRandom::new(seed);
+        let pre = [
+            tick.next_max(1),
+            tick.next_max(12),
+            tick.next_range(-20, 21),
+            tick.next_range(-20, 21),
+            tick.next_max(3),
+            tick.next_range(-20, 21),
+        ];
+        let post_roll = tick.next_range(0, 6);
+        let mut after_pressure = tick.clone();
+        assert_eq!(after_pressure.next_max(4), 0, "band roll accepts");
+        let mut app = rig(seed);
+        app.gfx_quality.max_dust_to_draw = 2;
+        app.dust.slot_mut(0).active = true;
+        app.dust.slot_mut(1).active = true;
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tick.clone();
+        let mut puff = puff_at(300.0, 600.0);
+        puff.draws = Some(pre);
+        puff.post_roll = post_roll;
+        drain_sticky_dust(&mut app, puff);
+        let slot = app.dust.slot(2).clone();
+        assert!(slot.active && slot.dust_type == 153, "accepted band spawns at slot 2");
+        assert_eq!(
+            slot.position,
+            Vec2::new(300.0 + pre[0] as f32 + 4.0, 600.0 + pre[1] as f32 + 4.0)
+        );
+        assert_eq!(
+            slot.velocity,
+            Vec2::new(pre[2] as f32 * 0.1, pre[3] as f32 * 0.1) * 0.1
+        );
+        // Type 153 >= 100 folds one row of the frame (`Dust.cs:187-193`).
+        assert_eq!(slot.frame_y, 10 * pre[4] + 30);
+        assert_eq!(
+            slot.scale,
+            1.0 + pre[5] as f32 * 0.01 + post_roll as f32 * 0.1
+        );
+        assert_eq!(
+            stream_of(&mut app),
+            after_pressure,
+            "the band roll is the only live draw"
+        );
+
+        // Refused band roll: no slot is written, one live band draw.
+        let seed_bad = find_seed(false);
+        let mut tick_bad = UnifiedRandom::new(seed_bad);
+        let pre_bad = [
+            tick_bad.next_max(1),
+            tick_bad.next_max(12),
+            tick_bad.next_range(-20, 21),
+            tick_bad.next_range(-20, 21),
+            tick_bad.next_max(3),
+            tick_bad.next_range(-20, 21),
+        ];
+        let post_bad = tick_bad.next_range(0, 6);
+        let mut after_bad = tick_bad.clone();
+        assert_ne!(after_bad.next_max(4), 0, "band roll refuses");
+        let mut app = rig(seed_bad);
+        app.gfx_quality.max_dust_to_draw = 2;
+        app.dust.slot_mut(0).active = true;
+        app.dust.slot_mut(1).active = true;
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tick_bad.clone();
+        let mut puff = puff_at(300.0, 600.0);
+        puff.draws = Some(pre_bad);
+        puff.post_roll = post_bad;
+        drain_sticky_dust(&mut app, puff);
+        assert!(!app.dust.slot(2).active, "refused band writes nothing");
+        assert_eq!(stream_of(&mut app), after_bad, "one live band draw");
+
+        // Off the band (slot 0 <= 0.5 * max): `pre` only, the live stream is
+        // untouched (no pressure draw exists in Dust.cs:156-159).
+        let seed2 = 0x5EED;
+        let mut tick2 = UnifiedRandom::new(seed2);
+        let pre2 = [
+            tick2.next_max(12),
+            tick2.next_max(12),
+            tick2.next_range(-20, 21),
+            tick2.next_range(-20, 21),
+            tick2.next_max(3),
+            tick2.next_range(-20, 21),
+        ];
+        let mut app = rig(seed2);
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tick2.clone();
+        drain_sticky_dust(
+            &mut app,
+            crate::player::StickyDust {
+                pos: Vec2::new(300.0, 600.0),
+                kind: 30,
+                w: 16,
+                h: 16,
+                post_arms: false,
+                scale: 1.0,
+                draws: Some(pre2),
+                post_roll: 0,
+            },
+        );
+        let d = app.dust.slot(0).clone();
+        assert!(d.active && d.dust_type == 30);
+        assert_eq!(
+            d.position,
+            Vec2::new(300.0 + pre2[0] as f32 + 4.0, 600.0 + pre2[1] as f32 + 4.0)
+        );
+        assert_eq!(stream_of(&mut app), tick2, "no pressure draw off-band");
     }
 }

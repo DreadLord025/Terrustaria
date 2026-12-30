@@ -180,14 +180,15 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
 
-/// `WorldGen.SolidTile` (`:70872-70893`) — the boot table (no window open
-/// during this tail; 379 reads solid).
+/// `WorldGen.SolidTile` (`:70872-70893`): the live `Main.tileSolid` table
+/// (FinalCleanup cleared 484 and SmoothWorld cleared 481-483/659, so those
+/// kinds read non-solid here).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -940,6 +941,39 @@ mod tests {
             put(&mut w, 450, 50, TILE_GRASS);
             finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, crimson));
             assert_eq!(kind_at(&w, 450, 50), want);
+        }
+    }
+
+    /// C1122 / `WorldGen.cs:26854-26857`: FinishRemixWorld's `SolidTile`
+    /// reads the LIVE table — 481-483 / 484 / 659 are non-solid after
+    /// SmoothWorld/FinalCleanup, so a dirt cell under one becomes grass.
+    #[test]
+    fn a5_c1122_solid_tile_reads_live_table_for_481_484_659() {
+        for kind in [481u16, 484, 659] {
+            let mut w = air(900, 900, 100.0, 200.0);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    put(&mut w, 450 + dx, 500 + dy, 1);
+                }
+            }
+            put(&mut w, 450, 500, TILE_DIRT);
+            put(&mut w, 450, 499, kind);
+            match kind {
+                481..=483 => w.tile_solid_481 = false,
+                484 => w.tile_solid_484 = false,
+                _ => w.tile_solid_659 = false,
+            }
+            finish_remix_world(
+                &mut w,
+                &gv(),
+                &mut Streams::new(7).pass_rng(),
+                &opts(SeedFlags::REMIX, false),
+            );
+            assert_eq!(
+                kind_at(&w, 450, 500),
+                TILE_GRASS,
+                "the live table sees kind {kind} as non-solid"
+            );
         }
     }
 

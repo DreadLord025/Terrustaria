@@ -196,6 +196,76 @@ fn advance_layer_render_count(count: i32, mode: tr_core::lighting::LightMode) ->
     }
 }
 
+/// A05-C0196 — Blur/Present inference for the layer path from the
+/// `LightingEngine.ProcessArea` state cycle (`LightingEngine.cs:82-115`):
+/// each `Lighting.LightTiles` call advances `LightMap::engine_state` once
+/// (`light_tiles_step`), and the call that EXECUTES state 3 (Blur) is the one
+/// that recomputes/presents the map (`:103-107`, `:131-142`). `prev` is the
+/// state left after the previous frame's calls, `after` the state after this
+/// frame's calls, so `steps = (after - prev) mod 4` recovers how many states
+/// ran: 0 means a full multiple of 4 (all four states ran, Blur included).
+fn layer_light_present_after(prev: Option<u8>, after: u8, render_now: bool) -> bool {
+    let after = after & 3;
+    let Some(prev) = prev else {
+        // Cold latch (first layer frame): a renderNow frame runs 2 extra +
+        // the regular LightTiles calls; state 0 after them means state 3 ran.
+        return render_now || after == 0;
+    };
+    let start = prev & 3;
+    let steps = (after + 4 - start) % 4;
+    steps == 0 || (3 + 4 - start) % 4 < steps
+}
+
+/// [`layer_light_present_after`] with the cross-frame `engine_state` latch.
+/// The layer path runs once per world frame after `draw.rs`'s
+/// `light_tiles_step` calls, so the stored final state is the next frame's
+/// starting state. Legacy modes never take the modern compute.
+fn take_layer_light_present(engine_state: u8, render_now: bool, modern: bool) -> bool {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static LAST_ENGINE_STATE: AtomicU8 = AtomicU8::new(u8::MAX);
+    let prev = LAST_ENGINE_STATE.swap(engine_state & 3, Ordering::Relaxed);
+    if !modern {
+        return false;
+    }
+    layer_light_present_after((prev != u8::MAX).then_some(prev), engine_state, render_now)
+}
+
+/// The layer path's ONE modern light compute for a Blur/Present frame:
+/// `Main.cs:63850` runs `Lighting.LightTiles(GetAreaToLight())` in WORLD
+/// camera/zoom space, and `RenderTiles`/`RenderTiles2`/`RenderWallsAndBlacks`
+/// (`Main.cs:58938-58978`, `:59683-59694`) only read the active map. Mirrors
+/// `draw_tiles`'s pre-compute block (`render/tiles.rs:2183-2226`); the layer
+/// callbacks render in layer space (zoom 1, padded target), so the compute
+/// must stay here in the frame camera rect, not in a callback.
+fn compute_layer_light(frame: &mut LayerFrame<'_>, stats: &mut TileDrawStats) {
+    let t = std::time::Instant::now();
+    let (x0, y0, x1, y1) = crate::render::tiles::light_area_rect(
+        frame.camera,
+        frame.zoom,
+        frame.screen,
+        frame.world.width,
+        frame.world.height,
+    );
+    frame.scratch.all_lights.clear();
+    frame.scratch.all_lights.extend_from_slice(&frame.scratch.waterfall_lights);
+    frame.scratch.all_lights.extend_from_slice(frame.entity_lights.visible());
+    frame.scratch.all_lights.extend_from_slice(&frame.scratch.tree_lights);
+    let lights_key = frame.waterfall.lights_key()
+        ^ frame.entity_lights.key().rotate_left(17)
+        ^ crate::entity_lights::lights_key(&frame.scratch.tree_lights).rotate_left(31);
+    frame.light.compute_into_with_lights(
+        frame.world,
+        x0,
+        y0,
+        x1,
+        y1,
+        frame.params,
+        &frame.scratch.all_lights,
+        lights_key,
+    );
+    stats.light_ms += t.elapsed().as_secs_f32() * 1000.0;
+}
+
 /// The layer-target projection size (`WorldSceneLayerTarget.cs:49-57`): the
 /// PADDED render-target size, not the logical `Main.screenWidth/Height`
 /// (target minus `2 * offScreenRange`). C# draws the layer content 1:1 into
@@ -318,6 +388,17 @@ pub(crate) fn render_layer_targets(
     // `renderNow || ...` arms then take the Water arm regardless of the stale
     // phase index.
     let count = if render_now { 99 } else { *render_count };
+    // A05-C0196: the modern light map is recomputed ONCE per Blur/Present
+    // frame in world camera/zoom space (`LightingEngine.cs:99-107`,
+    // `Main.cs:63850`), never per layer callback; the callbacks below all
+    // read the active map (`compute_light = false` in `draw_tile_pass`).
+    if take_layer_light_present(
+        frame.light.engine_state,
+        render_now,
+        frame.style.mode == tr_core::lighting::LightMode::Color,
+    ) {
+        compute_layer_light(frame, &mut stats);
+    }
     // The padded layer-target size (`Main.InitTargets`, `Main.cs:59794-
     // 59808`): every `WorldSceneLayerTarget` is `screen + 2*offScreenRange`.
     // C# shrinks `Main.screenWidth/Height` to the logical size but draws the
@@ -399,11 +480,13 @@ pub(crate) fn render_layer_targets(
         LayerPass::Tile => composite_one(gpu, renderer, family, compositor, SceneLayer::Tile, frame, screen_position, camera_center, dst, now_secs),
         // a13-093 — over-tile world passes, then split out the wire overlay
         // (`Main.DrawWires`, `Main.cs:64016`) deferred to `composite_water`.
+        // C0195/C0693/C0694: the split runs IN PLACE on the parked range
+        // (only the wire subset is moved out) instead of re-partitioning the
+        // whole world into two fresh Vecs every frame.
         LayerPass::WorldOverlay => {
-            if let Some(world) = parked_world.take() {
-                let (pre_water_world, wires) =
-                    split_wire_overlay(world, renderer, frame.atlas);
-                renderer.restore_world(pre_water_world);
+            if let Some(mut world) = parked_world.take() {
+                let wires = split_wire_overlay(&mut world, renderer, frame.atlas);
+                renderer.restore_world(world);
                 renderer.render_world_only(
                     gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
                 );
@@ -419,7 +502,13 @@ pub(crate) fn render_layer_targets(
         // for the caller's post-tail `render_fx_only`.
         LayerPass::Projectiles => {
             if projectile_fx_len > 0 && projectile_fx_len <= renderer.fx.len() {
-                let rest = renderer.fx.split_off(projectile_fx_len);
+                // C0195: copy only the projectile prefix out of the fx range
+                // and keep the remaining passes in the original allocation;
+                // the old `split_off` re-copied the whole tail every frame.
+                let mut rest = std::mem::take(&mut renderer.fx);
+                let prefix: Vec<tr_render::SpriteInstance> =
+                    rest.drain(..projectile_fx_len).collect();
+                renderer.fx = prefix;
                 renderer.render_fx_only(
                     gpu, dst, frame.camera.to_array(), frame.zoom, now_secs,
                 );
@@ -565,14 +654,17 @@ pub(crate) fn render_sky_target(
 ) {
     if sky_active {
         // `SetRenderTarget(skyTarget)` + `Clear(Transparent)` (`Main.cs:63730-63731`).
-        family.sky.clear_transparent(&gpu.device, &gpu.queue);
+        // C0194: the transparent clear is the load op of the back-range
+        // render pass itself (`draw_ranges` runs the pass whenever
+        // `clear == Some`, even with zero back sprites), so it no longer
+        // costs its own CommandEncoder + queue.submit.
         renderer.render_back(
             gpu,
             family.sky.view(),
             frame.camera.to_array(),
             frame.sky_zoom,
             now_secs,
-            None,
+            Some(wgpu::Color::TRANSPARENT),
         );
         // The sky merge (`FilterManager.cs:150`): a screen-space draw at
         // the origin — the identity camera (cam = screen/2, zoom 1) maps
@@ -796,9 +888,11 @@ fn draw_tile_pass(
         camera,
         zoom,
         screen,
-        // The gated layer path recomputes its light map on every callback
-        // (the fused 4-state engine cycle lives in the default path).
-        true,
+        // A05-C0196: the light map was already recomputed once for this
+        // Blur/Present frame in `render_layer_targets` (world camera/zoom);
+        // `RenderTiles`/`RenderTiles2`/`RenderWallsAndBlacks` never call
+        // `Lighting.LightTiles` themselves (`Main.cs:58938-58978`).
+        false,
         frame.params,
         &mut *frame.ess_scale,
         &mut *frame.ess_dir,
@@ -1072,10 +1166,29 @@ fn draw_direct_wof_back_gore(
     );
 }
 
-/// a13-093 — split the frame's parked world range into the over-tile passes
-/// that stay under the entity tail (tile cracks, hit wobble, ...) and the
-/// wire overlay (`Main.DrawWires`, `Main.cs:59845-59866`) that the C# paints
-/// AFTER the waterTarget composite (`Main.cs:64013` then `:64016`).
+/// a13-093 / C0693 / C0694 — the virtual-atlas uv rects of the two wire
+/// sheets (`WiresNew`, `Actuator`), resolved ONCE per frame from
+/// `SpriteRenderer.sheets` instead of hashing the two sheet names on every
+/// world sprite.
+struct WireSheetRects {
+    wires_new: Option<[f32; 4]>,
+    actuator: Option<[f32; 4]>,
+}
+
+impl WireSheetRects {
+    fn from_sheets(sheets: &std::collections::HashMap<String, [f32; 4]>) -> Self {
+        Self {
+            wires_new: sheets.get("WiresNew").copied(),
+            actuator: sheets.get("Actuator").copied(),
+        }
+    }
+}
+
+/// a13-093 / C0195 / C0693 / C0694 — split the frame's parked world range
+/// into the over-tile passes that stay under the entity tail (tile cracks,
+/// hit wobble, ...) and the wire overlay (`Main.DrawWires`,
+/// `Main.cs:59845-59866`) that the C# paints AFTER the waterTarget composite
+/// (`Main.cs:64013` then `:64016`).
 ///
 /// `render/wires.rs` pushes every wire sprite into the world range:
 /// - the wire/strip/actuator quads sample the `WiresNew` / `Actuator` sheets
@@ -1085,37 +1198,54 @@ fn draw_direct_wof_back_gore(
 /// `SpriteInstance` stores the page-decoded uv (`decode_page_uv`), so the
 /// virtual atlas rect is reconstructed from `(layer, local_uv)` with the
 /// atlas page grid (`uv = (col + local) / cols`).
+///
+/// The partition is IN PLACE: `world.retain` keeps the over-tile sprites (in
+/// order) in the parked range's original allocation and only the wire subset
+/// is moved into the returned Vec; the two sheet rects are looked up once.
 fn split_wire_overlay(
-    world: Vec<tr_render::SpriteInstance>,
+    world: &mut Vec<tr_render::SpriteInstance>,
     renderer: &SpriteRenderer,
     atlas: Option<&tr_render::Atlas>,
-) -> (Vec<tr_render::SpriteInstance>, Vec<tr_render::SpriteInstance>) {
+) -> Vec<tr_render::SpriteInstance> {
     let Some(atlas) = atlas else {
         // No atlas grid to decode the page-local uv against: keep the old
         // order (every sprite stays under the entity tail).
-        return (world, Vec::new());
+        return Vec::new();
     };
     let grid = (atlas.page_cols.max(1), atlas.page_rows.max(1));
     let white = renderer.white_uv();
-    let mut keep = Vec::with_capacity(world.len());
-    let mut wires = Vec::new();
-    for inst in world {
-        if is_wire_world_sprite(inst.layer, inst.uv0, inst.uv1, &renderer.sheets, grid, white) {
-            wires.push(inst);
-        } else {
-            keep.push(inst);
-        }
-    }
-    (keep, wires)
+    let rects = WireSheetRects::from_sheets(&renderer.sheets);
+    partition_wire_overlay(world, &rects, grid, white)
 }
 
-/// The wire-overlay classifier behind [`split_wire_overlay`]. Pure so the
-/// page-grid reconstruction is pinned by a headless test.
-fn is_wire_world_sprite(
+/// The in-place partition half of [`split_wire_overlay`]: stable, no
+/// allocation for `world` (only the wire subset's Vec grows).
+fn partition_wire_overlay(
+    world: &mut Vec<tr_render::SpriteInstance>,
+    rects: &WireSheetRects,
+    grid: (u32, u32),
+    white: [f32; 4],
+) -> Vec<tr_render::SpriteInstance> {
+    let mut wires = Vec::new();
+    world.retain(|inst| {
+        if is_wire_world_sprite_rects(inst.layer, inst.uv0, inst.uv1, rects, grid, white) {
+            wires.push(*inst);
+            false
+        } else {
+            true
+        }
+    });
+    wires
+}
+
+/// The wire-overlay classifier behind [`split_wire_overlay`] (cached sheet
+/// rects — no HashMap lookup per sprite). Pure so the page-grid
+/// reconstruction is pinned by a headless test.
+fn is_wire_world_sprite_rects(
     layer: u32,
     uv0: [f32; 2],
     uv1: [f32; 2],
-    sheets: &std::collections::HashMap<String, [f32; 4]>,
+    rects: &WireSheetRects,
     grid: (u32, u32),
     white: [f32; 4],
 ) -> bool {
@@ -1133,16 +1263,16 @@ fn is_wire_world_sprite(
     let v0 = [(col + uv0[0]) / cf, (row + uv0[1]) / rf];
     let v1 = [(col + uv1[0]) / cf, (row + uv1[1]) / rf];
     let eps = 1e-4f32;
-    let in_sheet = |name: &str| {
-        sheets.get(name).is_some_and(|r| {
-            v0[0] >= r[0] - eps
-                && v0[1] >= r[1] - eps
-                && v1[0] <= r[2] + eps
-                && v1[1] <= r[3] + eps
-        })
+    let in_rect = |r: [f32; 4]| {
+        v0[0] >= r[0] - eps
+            && v0[1] >= r[1] - eps
+            && v1[0] <= r[2] + eps
+            && v1[1] <= r[3] + eps
     };
-    if in_sheet("WiresNew") || in_sheet("Actuator") {
-        return true;
+    for r in [rects.wires_new, rects.actuator].into_iter().flatten() {
+        if in_rect(r) {
+            return true;
+        }
     }
     // The 423 sensor boxes / `Utils.DrawLine` ride the solid-white block:
     // compare the reconstructed virtual rect to `renderer.white_uv()`.
@@ -1150,6 +1280,26 @@ fn is_wire_world_sprite(
         && (v0[1] - white[1]).abs() <= eps
         && (v1[0] - white[2]).abs() <= eps
         && (v1[1] - white[3]).abs() <= eps
+}
+
+/// The pre-cached-rects form kept for the headless classifier test.
+#[cfg(test)]
+fn is_wire_world_sprite(
+    layer: u32,
+    uv0: [f32; 2],
+    uv1: [f32; 2],
+    sheets: &std::collections::HashMap<String, [f32; 4]>,
+    grid: (u32, u32),
+    white: [f32; 4],
+) -> bool {
+    is_wire_world_sprite_rects(
+        layer,
+        uv0,
+        uv1,
+        &WireSheetRects::from_sheets(sheets),
+        grid,
+        white,
+    )
 }
 
 #[cfg(test)]
@@ -1663,8 +1813,8 @@ mod tests {
         let arm = &lt[lt.find("LayerPass::Projectiles => {").unwrap()..];
         let arm = &arm[..arm.find("LayerPass::EntityTail =>").unwrap()];
         assert!(
-            arm.contains("split_off(projectile_fx_len)"),
-            "the projectile pass renders only the fx prefix"
+            arm.contains("drain(..projectile_fx_len)") && !arm.contains("split_off("),
+            "the projectile pass renders only the fx prefix without copying the tail"
         );
         assert!(
             arm.contains("renderer.render_fx_only("),
@@ -1857,5 +2007,186 @@ mod tests {
         assert!(lt.contains(
             "*render_count = advance_layer_render_count(count, frame.style.mode);"
         ));
+    }
+
+    /// A05-C0196 — TR_LAYER_TARGETS=1 must not recompute the light map in
+    /// every layer/direct-screen callback: the modern engine blurs/presents
+    /// once per 4 `LightTiles` calls (state 3 -> `LightingEngine.cs:103-107`),
+    /// and the layer path computes it once in world camera/zoom space.
+    #[test]
+    fn a5_c0196_layer_light_computes_once_per_blur_phase() {
+        // Full 0→1→2→3→0 cycle: only the step FROM 3 (Blur) presents.
+        let states = [0u8, 1, 2, 3, 0, 1, 2, 3, 0];
+        let presents: Vec<bool> = states
+            .windows(2)
+            .map(|w| layer_light_present_after(Some(w[0]), w[1], false))
+            .collect();
+        assert_eq!(
+            presents,
+            vec![false, false, false, true, false, false, false, true],
+            "the Blur step is the only present (1 of 4 LightTiles calls)"
+        );
+        // Multi-step frames (lightning / renderNow) still detect state 3.
+        assert!(layer_light_present_after(Some(2), 0, false), "2→3→0 runs Blur");
+        assert!(layer_light_present_after(Some(3), 1, false), "3→0→1 runs Blur");
+        assert!(!layer_light_present_after(Some(0), 2, false), "0→1→2 has no Blur");
+        assert!(layer_light_present_after(Some(1), 1, false), "4 calls run all states");
+        // Cold latch: state 0 after the regular call means Blur ran last.
+        assert!(layer_light_present_after(None, 0, false));
+        assert!(!layer_light_present_after(None, 1, false));
+        assert!(layer_light_present_after(None, 1, true), "renderNow forces a relight");
+        // Source pin: no draw_tile_pass computes the light map any more; the
+        // single world-space compute sits in render_layer_targets and passes
+        // `false` as compute_light into draw_tiles.
+        let src = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let pass = &prod[prod.find("fn draw_tile_pass(").unwrap()..];
+        let call_at = pass.find("draw_tiles(").unwrap();
+        let args = &pass[call_at..];
+        let args = &args[..args.find("frame.params,").unwrap()];
+        assert!(args.contains("false,"), "draw_tile_pass passes compute_light = false");
+        assert!(!args.contains("true,"), "no unconditional compute_light = true");
+        let body = &prod[prod.find("pub(crate) fn render_layer_targets(").unwrap()
+            ..prod.find("pub(crate) fn composite_water").unwrap()];
+        assert_eq!(body.matches("compute_layer_light(frame").count(), 1);
+        assert!(body.contains("take_layer_light_present("));
+        let compute = &prod[prod.find("fn compute_layer_light(").unwrap()..];
+        assert!(compute.contains("light_area_rect("));
+        assert!(compute.contains("frame.camera,"));
+        assert!(compute.contains("frame.zoom,"));
+        assert!(compute.contains("frame.light.compute_into_with_lights("));
+    }
+
+    /// C0194 (in-file part) — the skyTarget clear no longer costs a separate
+    /// CommandEncoder + queue.submit: `render_sky_target` hands
+    /// `LoadOp::Clear(TRANSPARENT)` to `renderer.render_back`'s single pass
+    /// (`Main.cs:63730-63731`).
+    #[test]
+    fn a5_c0194_sky_clear_is_batched_into_the_back_pass() {
+        let src = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let sky = &prod[prod.find("pub(crate) fn render_sky_target(").unwrap()
+            ..prod.find("fn render_one_layer(").unwrap()];
+        assert!(
+            !sky.contains("family.sky.clear_transparent("),
+            "the skyTarget clear must not be its own encoder/submit"
+        );
+        let active = &sky[sky.find("if sky_active {").unwrap()
+            ..sky.find("} else {").unwrap()];
+        assert!(
+            active.contains("renderer.render_back(")
+                && active.contains("Some(wgpu::Color::TRANSPARENT),"),
+            "the clear rides the back-range render pass LoadOp"
+        );
+    }
+
+    /// C0195 — the layer path no longer re-copies the whole parked world/fx
+    /// ranges every frame: the wire split partitions the parked world range
+    /// in place and the projectile pass drains only the small fx prefix out,
+    /// keeping the remaining fx tail in its original allocation
+    /// (`Main.cs:63956-64017` draws both in place).
+    #[test]
+    fn a5_c0195_layer_world_and_fx_splits_reuse_buffers() {
+        let src = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let overlay = &prod[prod.find("LayerPass::WorldOverlay => {").unwrap()..];
+        let overlay = &overlay[..overlay.find("LayerPass::Projectiles => {").unwrap()];
+        assert!(
+            overlay.contains("split_wire_overlay(&mut world, renderer, frame.atlas)"),
+            "the world split borrows the parked range in place"
+        );
+        assert!(overlay.contains("renderer.restore_world(world);"));
+        let split = &prod[prod.find("fn split_wire_overlay(").unwrap()
+            ..prod.find("fn is_wire_world_sprite_rects(").unwrap()];
+        assert!(split.contains("partition_wire_overlay(world, &rects, grid, white)"));
+        assert!(!split.contains("Vec::with_capacity(world.len())"));
+        let part = &prod[prod.find("fn partition_wire_overlay(").unwrap()
+            ..prod.find("fn is_wire_world_sprite_rects(").unwrap()];
+        assert!(part.contains("world.retain("), "stable in-place partition");
+        let proj = &prod[prod.find("LayerPass::Projectiles => {").unwrap()..];
+        let proj = &proj[..proj.find("LayerPass::EntityTail =>").unwrap()];
+        assert!(!proj.contains("split_off("), "fx tail is no longer copied");
+        assert!(proj.contains("rest.drain(..projectile_fx_len)"));
+        assert!(proj.contains("renderer.fx = prefix;"));
+        assert!(proj.contains("renderer.fx = rest;"));
+    }
+
+    fn wire_test_instance(
+        layer: u32,
+        uv0: [f32; 2],
+        uv1: [f32; 2],
+        tag: f32,
+    ) -> tr_render::SpriteInstance {
+        tr_render::SpriteInstance {
+            pos: [tag, 0.0],
+            size: [1.0, 1.0],
+            uv0,
+            uv1,
+            color: [1.0, 1.0, 1.0, 1.0],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer,
+            clip: [0.0, 0.0, 0.0, 0.0],
+            blend: 0,
+            corners: [[1.0; 4]; 4],
+            sort: [0, 0],
+        }
+    }
+
+    /// C0693/C0694 — `split_wire_overlay` resolves the WiresNew/Actuator rects
+    /// once per frame (no HashMap hashing per world sprite) and partitions
+    /// the parked world range in place: non-wire sprites stay in the original
+    /// buffer in order, only the wire subset moves into the returned Vec.
+    #[test]
+    fn a5_c0693_c0694_wire_overlay_partition_is_in_place_and_cached() {
+        let sheets = std::collections::HashMap::from([
+            ("WiresNew".to_string(), [0.5, 0.0, 0.75, 0.25]),
+            ("Actuator".to_string(), [0.75, 0.0, 1.0, 0.1]),
+        ]);
+        let rects = WireSheetRects::from_sheets(&sheets);
+        let grid = (2, 1);
+        let white = [0.0, 0.0, 0.01, 0.01];
+        // Order: keep(tag 1), wire(tag 2, WiresNew), keep(tag 3),
+        // wire(tag 4, sensor white box), wire(tag 5, Actuator).
+        let mut world = vec![
+            wire_test_instance(0, [0.1, 0.1], [0.2, 0.2], 1.0),
+            wire_test_instance(1, [0.1, 0.1], [0.2, 0.2], 2.0),
+            wire_test_instance(0, [0.3, 0.3], [0.4, 0.4], 3.0),
+            wire_test_instance(0, [0.0, 0.0], [0.02, 0.01], 4.0),
+            wire_test_instance(1, [0.55, 0.02], [0.7, 0.08], 5.0),
+        ];
+        let buffer_before = world.as_ptr();
+        let wires = partition_wire_overlay(&mut world, &rects, grid, white);
+        assert_eq!(
+            world.as_ptr(),
+            buffer_before,
+            "the kept over-tile sprites stay in the parked range's allocation"
+        );
+        assert_eq!(
+            world.iter().map(|i| i.pos[0]).collect::<Vec<_>>(),
+            vec![1.0, 3.0],
+            "over-tile sprites keep their push order"
+        );
+        assert_eq!(
+            wires.iter().map(|i| i.pos[0]).collect::<Vec<_>>(),
+            vec![2.0, 4.0, 5.0],
+            "wire/actuator/sensor sprites keep their push order"
+        );
+        // Source pin: the two sheet names are looked up ONCE per frame in
+        // `WireSheetRects::from_sheets`, not per sprite in the loop.
+        let src = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let from = &prod[prod.find("impl WireSheetRects {").unwrap()
+            ..prod.find("fn split_wire_overlay(").unwrap()];
+        assert_eq!(from.matches("sheets.get(").count(), 2);
+        let part = &prod[prod.find("fn partition_wire_overlay(").unwrap()
+            ..prod.find("fn is_wire_world_sprite_rects(").unwrap()];
+        assert!(
+            !part.contains("sheets"),
+            "no sheet HashMap in the per-sprite loop"
+        );
+        assert!(part.contains("is_wire_world_sprite_rects("));
+        assert!(part.contains("world.retain("));
     }
 }

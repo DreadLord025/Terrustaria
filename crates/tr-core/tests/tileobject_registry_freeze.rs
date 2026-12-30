@@ -33,11 +33,11 @@ use std::path::PathBuf;
 /// on 597), so the generated registry moved
 /// (0xe5f9289fe5d31df9 -> 0x99e8ea71f10c5503). `gen.py --check` reports the
 /// registry current; no hand edits.
-const DATA_FNV1A64: u64 = 0xcebb_5952_8e63_bafa; // AUDIT 4: draw/style-override fields emitted (was 0xd557_9c1f_07f4_d83e)
+const DATA_FNV1A64: u64 = 0x5e27_9c39_86a9_fc47; // AUDIT 5 fix7: C1097 D_90_A1 separate Bed/Dresser alternate def
 /// The registered tile count (`addTile` calls of `Initialize`, distinct kinds).
 const TILES: usize = 389;
 /// Total emitted defs (top-level + alternates + sub-tiles).
-const DEFS: usize = 604;
+const DEFS: usize = 605;
 
 #[test]
 fn the_generated_tile_object_registry_is_frozen() {

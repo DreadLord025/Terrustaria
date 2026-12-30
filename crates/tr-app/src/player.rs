@@ -976,9 +976,9 @@ pub(crate) struct StickyDust {
     /// `CheckDrowning`'s bubble (`Player.cs:23362`).
     pub(crate) scale: f32,
     /// The six `Dust.NewDust` default-block draws (`Dust.cs:177-197`) taken
-    /// inline at the C# call site on the `UpdatePlayers` stream (c4946); the
-    /// drain replays them into the pool instead of rolling the live stream at
-    /// the pass tail. `None` = the drain rolls the live stream (the bubble).
+    /// inline at the C# call site on the `UpdatePlayers` stream (c4946/A05-C0341);
+    /// the drain replays them into the pool instead of rolling the live stream
+    /// at the pass tail. `None` = the drain rolls the live stream.
     pub(crate) draws: Option<[i32; 6]>,
     /// The inline `Next(0, 6)` post-arm roll (`Player.cs:23206`/`:23213`/...)
     /// for `post_arms` puffs when `draws` is `Some`.
@@ -2220,6 +2220,11 @@ pub struct Player {
     /// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650-59657`) the
     /// sun-scorch scan reads.
     pub scene_echo_monolith: bool,
+    /// `SceneMetrics.HasClock` snapshot (`Player.cs:13106-13109`): the
+    /// `UpdateEquips` watch-tier upgrade reads it. Stamped from the tick's
+    /// `InfernoAuraInputs.metrics` scene snapshot at `update_with_grapple_pooled`
+    /// head (production passes the live `app.scene_metrics`).
+    pub(crate) scene_has_clock: bool,
     /// `Player.remoteVisionForDrone` (`Player.cs:2374`): the Jim's Drone
     /// Visor 5452 arms it (`ApplyEquipFunctional` `:15560-15563` AND the
     /// `ApplyEquipVanity` case `:14301-14303`), `ResetEffects` clears it
@@ -6042,6 +6047,10 @@ pub(crate) struct QuickGrappleInputs<'a> {
     /// `inventory[50..58].type == 4743` (`Player.cs:12983-12992` over the
     /// coin/ammo rows; the C# scans all 58 slots — c26645).
     pub(crate) coins_ammo_has_football: bool,
+    /// A05-C0141 — coin/ammo rows (C# `inventory[50..58]`) for the
+    /// `UpdateEquips` 58-slot mechanical-accessory scan (`:12983-12987`).
+    pub(crate) coins: &'a [ItemSlot],
+    pub(crate) ammo: &'a [ItemSlot],
 }
 
 /// A01-0004 — the App-side seam the `UpdateBuffs` buff-116 arm needs to run
@@ -6055,6 +6064,22 @@ pub(crate) struct InfernoAuraInputs<'a> {
     pub(crate) texts: &'a mut Vec<crate::combat_text::CombatText>,
     pub(crate) font: Option<&'a crate::assets::UiFont>,
     pub(crate) net_mode: u8,
+}
+
+/// `Player.cs:21213/21280/21341`: the dash hit-box origin truncates the
+/// double-precision `position + velocity * 0.5 - 4.0` expression (the port's
+/// `position`/`velocity` are f32, the arithmetic runs in f64 before the cast).
+fn dash_box_origin(pos: f32, vel: f32) -> i32 {
+    (pos as f64 + vel as f64 * 0.5 - 4.0) as i32
+}
+
+/// `Main.myPlayer` / `whoAmI` for the local player: the pool's `local_owner`
+/// snapshot (`app.local_id as u8` on a networked client, set per step by
+/// `ProjectilePool::set_local_owner` and stamped on every slot at the
+/// projectile pass head). `0` is the single-player owner, also the fallback
+/// for a pool that never ran a pass (C0047/C0048).
+fn local_owner_of(pool: &ProjectilePool) -> u8 {
+    pool.local_owner()
 }
 
 impl Player {
@@ -7683,6 +7708,7 @@ impl Player {
             night_vision: false,
             can_see_invisible_blocks: false,
             scene_echo_monolith: false,
+            scene_has_clock: false,
             remote_vision_for_drone: false,
             shimmer_monolith_shader: false,
             blood_moon_monolith_shader: false,
@@ -9282,7 +9308,7 @@ impl Player {
         // net-mode check lives in `red_hat_skeletron` (the C# callee's own
         // `Main.netMode == 1` guard, `NPC.cs:81373`); the tile read stays
         // here because the sim has no seat tile read.
-        if !world.day_time {
+        if !world.day_time || world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
             if let Some(tile) = world.tile(tx, ty) {
                 if tile.kind == 89 && (2322..=2358).contains(&tile.frame_x) {
                     self.pending_red_hat_skeletron = true;
@@ -10082,8 +10108,7 @@ impl Player {
     /// (`:17027-17028`), `forcedGravity` (`:17029`, no field), `gem` (`:17032`),
     /// `setForbiddenCooldownLocked`
     /// (`:17078`), `hasFloatingTube`..`leinforsHair`
-    /// (`:17085-17089`), `musicBox` / `musicBoxSilence` (`:17090-17091`,
-    /// audio-env derived), `gravDir` (`:17093`, always 1 in the port),
+    /// (`:17085-17089`), `gravDir` (`:17093`, always 1 in the port),
     /// `changeItem = -1` (`:17123`, no port field — `item_animation_active`
     /// mirrors `itemAnimation = 0` at `:17124`). The dead ragdoll
     /// `head*/body*/leg*` integration (`:17130-17141`) runs in
@@ -10181,6 +10206,9 @@ impl Player {
         self.yoraiz0r_eye = 0;
         // `:17084`: `yoraiz0rDarkness = false`.
         self.yoraiz0r_darkness = false;
+        // `:17090-17091`: `musicBox = -1; musicBoxSilence = false`.
+        self.music_box = -1;
+        self.music_box_silence = false;
         // `:17092`: `overrideFishingBobber = -1`.
         self.override_fishing_bobber = -1;
         // `:17123-17124`: `changeItem = -1; itemAnimation = 0;` — no port
@@ -10768,11 +10796,13 @@ impl Player {
     /// `Player.UpdateProjectileCaches` (`Player.cs:12260-12291`): the per-tick
     /// recount of the live pool's owned projectiles into
     /// `owned_projectile_counts` plus the 831/970 `originalDamage` maxima.
-    /// The C# walks `Main.projectile[1000]` for `owner == i`; the port's
-    /// whoAmI stand-in is 0 (the single-player owner the spawner folds to).
+    /// The C# walks `Main.projectile[1000]` for `owner == i` (`whoAmI`); the
+    /// port's local player id is the pool's `local_owner` (`app.local_id as
+    /// u8`, `ProjectilePool::set_local_owner`), not the literal 0 (C0047).
     pub fn update_projectile_caches(&mut self, pool: &ProjectilePool) {
+        let owner = local_owner_of(pool);
         for p in pool.slots() {
-            if !p.active || p.owner != 0 {
+            if !p.active || p.owner != owner {
                 continue;
             }
             // A kind at or above `ProjectileID.Count` cannot exist in the C#
@@ -10968,10 +10998,11 @@ impl Player {
                         // top-left is Top - size/2 (759 is 10x10).
                         let (pw, ph) = crate::projectile::proj_data(BABY_BIRD)
                             .map_or((0.0, 0.0), |d| (d.w, d.h));
+                        let owner = local_owner_of(pool);
                         if pool
                             .spawn_with_data_ai_owned(
                                 BABY_BIRD,
-                                0,
+                                owner,
                                 self.x + self.width * 0.5 - pw * 0.5,
                                 self.y - ph * 0.5,
                                 0.0,
@@ -11046,13 +11077,14 @@ impl Player {
     /// otherwise the family arm kills the forms that are NOT `kind`.
     fn kill_companions(pool: &mut ProjectilePool, kind: i32, storm_tiger_family: bool) {
         let want = kind as u16;
+        let owner = local_owner_of(pool);
         let doomed: Vec<usize> = pool
             .slots()
             .iter()
             .enumerate()
             .filter(|&(_, p)| {
                 p.active
-                    && p.owner == 0
+                    && p.owner == owner
                     && if storm_tiger_family {
                         crate::buff_effects_summons::STORM_TIGER_IDS.contains(&(p.kind as i32))
                             && p.kind != want
@@ -11081,12 +11113,13 @@ impl Player {
         tiger_cooldown: bool,
     ) {
         let base = base_minion as u16;
+        let owner = local_owner_of(pool);
         // `:12338-12346` — the C# predicate is `projectile == null ||
         // projectile.localAI[1] > projectile2.localAI[1]` (the first slot wins
         // ties), so the scan keeps the SMALLEST `localAI[1]`.
         let mut picked: Option<(f32, f32)> = None; // (localAI[1], knockBack)
         for p in pool.slots().iter() {
-            if !p.active || p.owner != 0 || p.kind != base {
+            if !p.active || p.owner != owner || p.kind != base {
                 continue;
             }
             if picked.map_or(true, |(best, _)| best > p.local_ai[1]) {
@@ -11103,7 +11136,7 @@ impl Player {
         let (cx, cy) = self.center();
         let spawned = pool.spawn_with_data_ai_owned(
             kind16,
-            0,
+            owner,
             cx - def.w * 0.5,
             cy - def.h * 0.5,
             0.0,
@@ -14042,9 +14075,10 @@ impl Player {
             rng,
         );
         // `:14162` — `NewProjectile(..., 964, damage 18, 0f, whoAmI, ai, ai2)`.
+        let owner = local_owner_of(pool);
         pool.spawn_with_data_ai_owned(
             crate::projectile::INSANITY_SHADOW_FRIENDLY,
-            0,
+            owner,
             pos.x,
             pos.y,
             vel.x,
@@ -14351,6 +14385,12 @@ impl Player {
         for i in 0..self.carried_kinds.len() {
             let kind = self.carried_kinds[i];
             self.refresh_info_accs_from_item_type(kind);
+        }
+        // `Player.cs:13106-13109`: near a clock (`SceneMetrics.HasClock`) the
+        // watch tier ratchets up one step (1 -> 2 -> 3) after the item-table
+        // scan; the `accWatch < 3` gate caps it at the GPS tier.
+        if self.scene_has_clock && self.acc_watch < 3 {
+            self.acc_watch += 1;
         }
         if self.has_luck_lucky_clover {
             self.luck_state.equipment_based_luck_bonus += 0.03; // `:13136-13139`
@@ -14949,14 +14989,16 @@ impl Player {
             // sporeSac = true;` — the helper's `Next(15)` gate + the 567/568
             // trap spawn (`SporeSac` `:42814-42897`).
             3336 => {
-                self.spore_sac_step(world, rng, projectiles, 0);
+                let owner = projectiles.as_deref().map_or(0, local_owner_of);
+                self.spore_sac_step(world, rng, projectiles, owner);
                 self.spore_sac = true;
             }
             // `:14874-14878` — the Volatile Gelatin 4987:
             // `VolatileGelatin(currentItem); volatileGelatin = true;` — the
             // >40-tick counter + 937 ball (`:42899-42935`).
             4987 => {
-                self.volatile_gelatin_step(world, npcs, projectiles, 0);
+                let owner = projectiles.as_deref().map_or(0, local_owner_of);
+                self.volatile_gelatin_step(world, npcs, projectiles, owner);
                 self.volatile_gelatin = true;
             }
             // `:15168-15171` — the Gravity Globe 1131 sets `gravControl2`.
@@ -16691,6 +16733,13 @@ impl Player {
         // `update_player_frames` after the ItemCheck port (`players_phase`).
         run_frames: bool,
     ) {
+        // `Player.cs:13106-13109`: `SceneMetrics.HasClock` snapshot (`whoAmI ==
+        // Main.myPlayer` folds to the single player). The production caller
+        // passes the live `app.scene_metrics` through `inferno`; the no-pool
+        // wrappers pass `None` (no scene snapshot -> false).
+        self.scene_has_clock = inferno
+            .as_ref()
+            .is_some_and(|i| i.metrics.has_clock);
         // `Player.cs:25479`: the fall block's `velocity.Y == 0f` test reads the
         // END-OF-PREVIOUS-TICK velocity (the C# check sits at the top of
         // `Update`, before `JumpMovement` `:26929`, `DashMovement`, the wall
@@ -16743,6 +16792,17 @@ impl Player {
         // `Player.Update` → `UpdateImmunity` (`Player.cs:25637`): the spawn
         // i-frames count down before the AI.
         self.update_immunity();
+        // `Player.cs:25654-25657` + `ResetFloorFlags` (`:23922-23929`): a
+        // pending jump or any vertical motion clears the floor flags before
+        // ResetEffects/movement, so ice/asphalt/sand/web flags do not persist
+        // in mid-air (`FloorVisuals` only re-derives them while grounded).
+        if self.jump > 0 || self.vy != 0.0 {
+            self.slippy = false;
+            self.slippy2 = false;
+            self.sticky = false;
+            self.powerrun = false;
+            self.running_on_sand = false;
+        }
         // `Player.cs:24906` — `UpdateFailedDismount`: the QuickMount no-space
         // strike count clears on death / dismount / moving off the tile.
         self.update_failed_dismount();
@@ -16850,7 +16910,11 @@ impl Player {
         // the re-call a no-op while it is already up) and holds
         // `buffTime = 10` — the buff is the source of truth. The five
         // water-mount sub-arms (`:9960-9987`) grant their swim flags.
-        for bt in self.buffs.active_types() {
+        for slot in 0..crate::buffs::MAX_BUFFS {
+            let bt = self.buffs.buff_type[slot];
+            if bt <= 0 {
+                continue;
+            }
             if let Some(m) = crate::mount::mount_type_of_buff(bt) {
                 if self.buffs.find_buff_index(bt).is_some() {
                     let wet = self.wet;
@@ -17226,7 +17290,7 @@ impl Player {
             self.pending_stoned_transition = Some(StonedDust {
                 x: self.x,
                 y: self.y,
-                width: WIDTH,
+                width: self.width,
                 height: self.height,
             });
         }
@@ -18091,14 +18155,7 @@ impl Player {
         // adds the bundle's stats incl. `minionKB += 0.5f` (`:13088` —
         // the inline copy had missed it); its `lifeRegen += 2` half
         // rides the `accessory_life_regen` fold after `update_equips`.
-        let mut sky_stones = [0u16; 7];
-        for slot in 3..10 {
-            if self.is_item_slot_unlocked_and_usable(slot) {
-                sky_stones[slot - 3] = self.equipped[slot];
-            }
-        }
-        self.sky_stone_effects =
-            crate::accessory_combat::set_sky_stone_flag(&sky_stones, world.day_time, world.eclipse);
+        self.sky_stone_effects = self.sky_stone_flag(world.day_time, world.eclipse);
         // The completed Snow set's immunity rows (`set_buff_immunity` — the
         // Molten row is gated and rides the wave-D `armor_sets.rs` seam below).
         // The worn-accessory (`BUFF_IMMUNITY_ROWS`) half now runs after
@@ -18215,7 +18272,11 @@ impl Player {
         // C# `:9956-9959`: the mount arm (`buffTime = 10`) sits INSIDE the
         // post-decrement loop — pin after the tick (a slot decremented 1 -> 0
         // still pins; a stale pre-zeroed slot is -1 and is skipped).
-        for bt in self.buffs.active_types() {
+        for slot in 0..crate::buffs::MAX_BUFFS {
+            let bt = self.buffs.buff_type[slot];
+            if bt <= 0 {
+                continue;
+            }
             if crate::mount::mount_type_of_buff(bt).is_some() {
                 if let Some(i) = self.buffs.find_buff_slot_including_expired(bt) {
                     // A01-0003 — the skip-recorded entry (compacted into a
@@ -19179,6 +19240,18 @@ impl Player {
                 }
             }
         }
+        // A05-C0141 — `UpdateEquips` (`Player.cs:12987`/`:13011`): re-grant the
+        // mechanical accessories AFTER `ResetEffects` (`:18879-18883`) and
+        // BEFORE movement (`:26873`) reads `oldStyleParkour`/`dontHurtCritters`.
+        if let Some(inv) = inventory {
+            let held_kind = self.held_item_kind;
+            let (coins, ammo): (&[ItemSlot], &[ItemSlot]) = quick_grapple
+                .as_ref()
+                .map_or((&[], &[]), |q| (q.coins, q.ammo));
+            crate::world_sim::player::grant_mechanical_accs_in_tick(
+                self, inv, coins, ammo, held_kind,
+            );
+        }
         // A09-0186 — `Player.cs:15713`: the worn Music Box's
         // `SoundEngine.PlaySound(SoundID.Item166, Center)` runs the
         // `LegacySoundPlayer` prologue (`:369-436`) BEFORE its case-2
@@ -19617,9 +19690,10 @@ impl Player {
             if let Some(pool) = projectiles.as_deref_mut() {
                 if self.owned_projectile_counts[623] < 1 {
                     let (cx, cy) = self.center();
+                    let owner = local_owner_of(pool);
                     pool.spawn_with_data_ai_owned(
                         crate::projectile::STARDUST_GUARDIAN,
-                        0,
+                        owner,
                         cx,
                         cy,
                         0.0,
@@ -19793,11 +19867,12 @@ impl Player {
         // `held_before_purge` snapshot (taken before the purge) so the expiry
         // tick keeps its +4/+6. The Nebula life fold (`Player.cs:10526`,
         // `lifeRegen += 6 * tier`) lives in f12's `fold_orb` (one home).
-        let live_buffs = self.buffs.active_types();
-        if live_buffs.contains(&2) || self.held_before_purge.contains(&2) {
+        let live_regen = self.buffs.buff_type.contains(&2);
+        let live_dryad = self.buffs.buff_type.contains(&165);
+        if live_regen || self.held_before_purge.contains(&2) {
             self.accessory_life_regen += 4;
         }
-        if live_buffs.contains(&165) || self.held_before_purge.contains(&165) {
+        if live_dryad || self.held_before_purge.contains(&165) {
             self.accessory_life_regen += 6;
         }
         if self.sky_stone_effects {
@@ -20294,8 +20369,8 @@ impl Player {
                         self.run_slowdown = 0.2; // `:26856`
                         // `:26857-26860` -- `releaseLeft`/`releaseRight` are `!controlX`
                         // recomputed at tick end, so the pair is a direction-key press edge.
-                        if (self.control_left && !self.left_prev)
-                            || (self.control_right && !self.right_prev)
+                        if (self.control_left && self.release_left)
+                            || (self.control_right && self.release_right)
                         {
                             self.try_cart_dismount(world);
                         }
@@ -20392,7 +20467,7 @@ impl Player {
         }
         if pulley_ride {
             // no JumpMovement this tick
-        } else if input.jump && !grappling && !self.tongued {
+        } else if self.control_jump && !grappling && !self.tongued {
             // `:21024`: any held frame clears the release latch. F1-8 — the
             // `:26494` movement gate also skips `JumpMovement` when tongued.
             self.release_jump = false;
@@ -20870,7 +20945,11 @@ impl Player {
         // ice/cracked-brick breaks, slope/step, oldPosition, falling,
         // TrackCollision, vortex debuff) and returns `(hit_switch_flag,
         // falling)` for the post-integration track-switch trip / FloorVisuals.
-        let (hit_switch_flag, falling) = self.move_vanilla(world, input.down, gravity, rng);
+        // A05-C0336 — `Player.cs:28260`/`:28280`: MoveVanilla reads the
+        // post-Confused/post-CCed/post-operating-entity `controlDown`, not the
+        // raw `input.down` (`:25174-25182`, `:24996-24999`, `:25416-25427`).
+        let (hit_switch_flag, falling) =
+            self.move_vanilla_handle(world, self.control_down, gravity, rng);
         // `Player.cs:28237-28241` + `Minecart.HitTrackSwitch`
         // (`Minecart.cs:1281-1288`): the pressure-track trip fires at the
         // post-integration magnet tile (net message 59 is out of scope; the
@@ -21057,9 +21136,13 @@ impl Player {
             facing: self.facing,
             basilisk_charge: self.basilisk_charge,
         };
-        let mut reqs = Vec::new();
-        let branch = self.mount.frame_extras(state, self.vx, self.vy, &snap, &mut reqs);
-        self.pending_mount_dust.extend(reqs);
+        let branch = self.mount.frame_extras(
+            state,
+            self.vx,
+            self.vy,
+            &snap,
+            &mut self.pending_mount_dust,
+        );
         // `Mount.cs:4564-4565` — the Velociraptor (54) wing-animation gate:
         // `num2 = wings > 0 ? wings : wingsLogic; (num2 > 0 &&
         // !ArmorIDs.Wing.Sets.AlwaysAnimated[num2]) ||
@@ -23402,8 +23485,8 @@ impl Player {
         // `vx *= 0.95` on a no-hit frame.
         if self.dash == 2 && self.eoc_dash > 0 {
             if self.eoc_hit < 0 {
-                let rx = (self.x + self.vx * 0.5 - 4.0) as i32;
-                let ry = (self.y + self.vy * 0.5 - 4.0) as i32;
+                let rx = dash_box_origin(self.x, self.vx);
+                let ry = dash_box_origin(self.y, self.vy);
                 let rw = self.width as i32 + 8;
                 let rh = self.body_height() as i32 + 8;
                 let dont_hurt_critters = self.dont_hurt_critters;
@@ -23551,8 +23634,8 @@ impl Player {
         // the 608 blast and applies `immune[whoAmI] = 6` /
         // `GiveImmuneTimeForCollisionAttack(4)`.
         if self.dash == 3 && self.dash_delay < 0 {
-            let rx = (self.x + self.vx * 0.5 - 4.0) as i32;
-            let ry = (self.y + self.vy * 0.5 - 4.0) as i32;
+            let rx = dash_box_origin(self.x, self.vx);
+            let ry = dash_box_origin(self.y, self.vy);
             let rw = self.width as i32 + 8;
             let rh = self.body_height() as i32 + 8;
             let dont_hurt_critters = self.dont_hurt_critters;
@@ -23669,8 +23752,8 @@ impl Player {
         // `immune[whoAmI] = 20`, `GiveImmuneTimeForCollisionAttack(10)`.
         if self.dash == 6 && self.dash_delay < 0 {
             let flag = self.mount.is_active() && matches!(self.mount.kind(), 64 | 65);
-            let mut rx = (self.x + self.vx * 0.5 - 4.0) as i32;
-            let ry = (self.y + self.vy * 0.5 - 4.0) as i32;
+            let mut rx = dash_box_origin(self.x, self.vx);
+            let ry = dash_box_origin(self.y, self.vy);
             let rw = self.width as i32 + 8 + 60;
             let rh = self.body_height() as i32 + 8;
             if self.facing == -1 {
@@ -27131,6 +27214,7 @@ impl Player {
         rng: &mut tr_core::UnifiedRandom,
     ) {
         let center = Vec2::new(self.center().0, self.center().1);
+        let owner = local_owner_of(pool);
         match self.mount.kind() {
             9 => {
                 // `:3271-3302` — the Scutlix laser pair.
@@ -27161,7 +27245,7 @@ impl Player {
                     // the 606's 5×5 half-box subtracts.
                     let _ = pool.spawn_with_data_ai_owned(
                         crate::projectile::SCUTLIX_LASER,
-                        0,
+                        owner,
                         pos.x - 2.5,
                         pos.y - 2.5,
                         vel.x,
@@ -27193,7 +27277,7 @@ impl Player {
                     // The 930's 14×14 half-box subtracts.
                     let _ = pool.spawn_with_data_ai_owned(
                         crate::projectile::SANTANK_MOUNT_ROCKET,
-                        0,
+                        owner,
                         gift.x - 7.0,
                         gift.y - 7.0,
                         vel.x,
@@ -27226,7 +27310,7 @@ impl Player {
                 // The 14's 4×4 half-box subtracts.
                 let _ = pool.spawn_with_data_ai_owned(
                     crate::projectile::MUSKET_BALL,
-                    0,
+                    owner,
                     muzzle.x - 2.0,
                     muzzle.y - 2.0,
                     vel.x,
@@ -30124,10 +30208,11 @@ impl Player {
         let Some(pool) = projectiles else {
             return;
         };
+        let owner = local_owner_of(pool);
         let count = pool
             .slots()
             .iter()
-            .filter(|q| q.active && q.kind == 656 && q.owner == 0)
+            .filter(|q| q.active && q.kind == 656 && q.owner == owner)
             .count();
         self.set_forbidden_cooldown_locked = count > 1;
     }
@@ -30514,14 +30599,21 @@ impl Player {
                 _ => {}
             }
         }
+        // A05-C0341 — `Dust.NewDust` (`Player.cs:23487`) spends its six
+        // default-block draws inline here on the `UpdatePlayers` stream, ahead
+        // of the tick's later draws (lava `Hurt`, CheckCrackedBrickBreak, ...);
+        // the drain replays them through `ReplayDustRng` (c4946's convention).
+        let w = self.width as i32 - 8;
+        let h = 8;
+        let draws = sticky_new_dust_draws(rng, w, h);
         self.pending_sticky_dust.push(StickyDust {
             pos: Vec2::new(bx, by),
             kind: 34,
-            w: self.width as i32 - 8,
-            h: 8,
+            w,
+            h,
             post_arms: false,
             scale: 1.2,
-            draws: None,
+            draws: Some(draws),
             post_roll: 0,
         });
     }
@@ -31126,7 +31218,7 @@ impl Player {
             // (`Player::apply_nebula_buff_mana`) was a second copy on its own
             // `Player.nebula_mana_counter` field and doubled the grant.
             let in_ = RegenInputs {
-                max_life: self.max_hp,
+                max_life: self.stat_life_max2,
                 max_mana: self.mana_max,
                 mana_regen_bonus: self.mana_regen_bonus,
                 mana_regen_buff: self.mana_regen_buff,
@@ -31702,9 +31794,14 @@ impl Player {
 
     /// `Player.CheckIceBreak` (`Player.cs:23563-23587`): a fast fall
     /// (`velocity.Y > 7f`) through an ice tile (162) with a non-solid cell
-    /// above breaks it. The `WorldGen.KillTile` cells are queued for the
-    /// world-sim drain (`pending_sticky_kill` convention).
-    fn check_ice_break(&mut self, world: &World) {
+    /// above breaks it. `WorldGen.KillTile` (`:23579`) runs inline at the C#
+    /// position (before slope/step/collision) when the tick owns a mutable
+    /// world + live stream; a shared/scripted handle keeps the drain queue.
+    fn check_ice_break(
+        &mut self,
+        world: &mut WorldHandle<'_>,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
         if !(self.vy > 7.0) {
             return;
         }
@@ -31714,13 +31811,15 @@ impl Player {
         let num3 = ((self.y + self.body_height() + 1.0) / TILE_PX) as i32;
         for i in num..=num2 {
             for j in num3..=num3 + 1 {
-                let Some(t) = world.tile(i, j) else { continue };
-                if t.active()
-                    && !t.inactive()
-                    && t.kind == 162
-                    && !crate::drawdata_cases_a::solid_tile(world, i, j - 1)
-                {
-                    self.pending_tile_kills.push((i, j));
+                let w: &World = world;
+                let hit = w.tile(i, j).is_some_and(|t| {
+                    t.active()
+                        && !t.inactive()
+                        && t.kind == 162
+                        && !crate::drawdata_cases_a::solid_tile(w, i, j - 1)
+                });
+                if hit {
+                    self.kill_break_tile(world, rng, i, j);
                 }
             }
         }
@@ -31729,19 +31828,21 @@ impl Player {
     /// `Player.CheckCrackedBrickBreak` (`Player.cs:23490-23561`): two
     /// `Main.rand.Next(2, 12)` draws per in-world non-shimmering tick; a
     /// fast-enough horizontal / falling impact lands on a cracked-brick cell
-    /// (481-483), caps `velocity.Y` at 1 and queues the `WorldGen.KillTile`
-    /// band for the world-sim drain.
+    /// (481-483), caps `velocity.Y` at 1 and kills the `WorldGen.KillTile`
+    /// band (`:23553`) inline before slope/step/collision — or queues it for
+    /// the drain when the world handle is shared / the rng is scripted.
     fn check_cracked_brick_break(
         &mut self,
-        world: &World,
+        world: &mut WorldHandle<'_>,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
         if self.shimmering {
             return;
         }
+        let (world_w, world_h) = (world.width, world.height);
         let wx = ((self.x + self.width * 0.5) / TILE_PX) as i32;
         let wy = ((self.y + self.body_height() * 0.5) / TILE_PX) as i32;
-        if wx < 10 || wx >= world.width - 10 || wy < 10 || wy >= world.height - 10 {
+        if wx < 10 || wx >= world_w - 10 || wy < 10 || wy >= world_h - 10 {
             return;
         }
         let mut flag = false;
@@ -31760,8 +31861,9 @@ impl Player {
             let p2 = ((self.x / TILE_PX) as i32, row);
             let p3 = (((self.x + self.width) / TILE_PX) as i32, row);
             for (px, py) in [p, p2, p3] {
-                if crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, px, py)
-                    && !world
+                let w: &World = world;
+                if crate::projectile_ai026_c::solid_tile_allow_bottom_slope(w, px, py)
+                    && !w
                         .tile(px, py)
                         .is_some_and(|t| td::SET_CRACKED_BRICKS.has(t.kind))
                 {
@@ -31785,16 +31887,18 @@ impl Player {
         let rh = self.body_height() as i32 + 2;
         for i in num..=num2 {
             for j in num3..=num3 + 1 {
-                let Some(t) = world.tile(i, j) else { continue };
-                if t.active()
-                    && !t.inactive()
-                    && !crate::drawdata_cases_a::solid_tile(world, i, j - 1)
-                    && td::SET_CRACKED_BRICKS.has(t.kind)
-                    && i * 16 < rx + rw
-                    && i * 16 + 16 > rx
-                    && j * 16 < ry + rh
-                    && j * 16 + 16 > ry
-                {
+                let w: &World = world;
+                let hit = w.tile(i, j).is_some_and(|t| {
+                    t.active()
+                        && !t.inactive()
+                        && !crate::drawdata_cases_a::solid_tile(w, i, j - 1)
+                        && td::SET_CRACKED_BRICKS.has(t.kind)
+                        && i * 16 < rx + rw
+                        && i * 16 + 16 > rx
+                        && j * 16 < ry + rh
+                        && j * 16 + 16 > ry
+                });
+                if hit {
                     flag = true;
                     if self.vy > 1.0 {
                         self.vy = 1.0;
@@ -31809,15 +31913,41 @@ impl Player {
         let num2 = ((vector.0 + self.width + 16.0 + 8.0) / TILE_PX) as i32;
         for k in num..=num2 {
             for l in num3..=num3 + 2 {
-                let Some(t) = world.tile(k, l) else { continue };
-                if t.active()
-                    && !t.inactive()
-                    && !crate::drawdata_cases_a::solid_tile(world, k, l - 1)
-                    && td::SET_CRACKED_BRICKS.has(t.kind)
-                {
-                    self.pending_tile_kills.push((k, l));
+                let w: &World = world;
+                let hit = w.tile(k, l).is_some_and(|t| {
+                    t.active()
+                        && !t.inactive()
+                        && !crate::drawdata_cases_a::solid_tile(w, k, l - 1)
+                        && td::SET_CRACKED_BRICKS.has(t.kind)
+                });
+                if hit {
+                    self.kill_break_tile(world, rng, k, l);
                 }
             }
+        }
+    }
+
+    /// `WorldGen.KillTile(k, l)` for `CheckIceBreak`/`CheckCrackedBrickBreak`
+    /// (`Player.cs:23553`/`:23579`): with the production `WorldHandle::Mut` and
+    /// the live `UpdatePlayers` stream the kill (and its RNG draws) runs inline
+    /// at the MoveVanilla prologue slot, before slope/step and TileCollision;
+    /// a shared world or scripted rng falls back to `pending_tile_kills`.
+    fn kill_break_tile(
+        &mut self,
+        world: &mut WorldHandle<'_>,
+        rng: &mut dyn tr_core::loot::DropRng,
+        x: i32,
+        y: i32,
+    ) {
+        let mut killed = false;
+        if let Some(w) = world.world_mut() {
+            if let Some(ur) = rng.as_unified_random() {
+                tr_core::edit::kill_tile(w, x, y, false, ur);
+                killed = true;
+            }
+        }
+        if !killed {
+            self.pending_tile_kills.push((x, y));
         }
     }
 
@@ -31828,6 +31958,17 @@ impl Player {
     fn move_vanilla(
         &mut self,
         world: &World,
+        down: bool,
+        gravity: f32,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) -> (bool, bool) {
+        let mut handle = WorldHandle::Shared(world);
+        self.move_vanilla_handle(&mut handle, down, gravity, rng)
+    }
+
+    fn move_vanilla_handle(
+        &mut self,
+        world: &mut WorldHandle<'_>,
         down: bool,
         gravity: f32,
         rng: &mut dyn tr_core::loot::DropRng,
@@ -31859,7 +32000,7 @@ impl Player {
         // `Player.cs:28231-28238` — the local player's ice / cracked-brick
         // breaks run after the Lava Shark launch and before the slope/step.
         if !self.ice_skate {
-            self.check_ice_break(world);
+            self.check_ice_break(world, rng);
         }
         self.check_cracked_brick_break(world, rng);
         let mut pos = [self.x, self.y];
@@ -34079,9 +34220,14 @@ fn collides_filtered(
                 if !flag {
                     continue;
                 }
-            } else if !kind_ok || !td::TILE_SOLID.has(t.kind) {
+            } else if !kind_ok
+                || !td::TILE_SOLID.has(t.kind)
+                || td::TILE_SOLID_TOP.has(t.kind)
+            {
                 // Non-SolidCollision probe (`collides_player_rect`): the
-                // original port's solid-only gate, with tile 192 now admitted.
+                // original port's solid-only gate, with tile 192 now admitted
+                // and `Collision.cs:2728`'s `tileSolid[type] && !tileSolidTop[type]`
+                // exclusion (`!tileSolidTop[type]`).
                 continue;
             }
             // a08-p54-1 — the half-brick cut (`Collision.cs:2733-2737`:
@@ -45501,6 +45647,9 @@ mod tests {
     fn drain_rig_in(world: &World) -> Player {
         let mut p = Player::spawn(world);
         p.max_hp = 1000;
+        // UpdateLifeRegen reads the EFFECTIVE statLifeMax2 (C# statLifeMax2;
+        // the fixture bypasses ResetEffects, which would sync it from max_hp).
+        p.stat_life_max2 = 1000;
         p.hp = 1000;
         p
     }
@@ -54707,12 +54856,27 @@ mod w4_e1b_witness_tests {
         p.check_drowning(&w, &mut rng);
         assert!(p.pending_sticky_dust.is_empty(), "Next(20) != 0 refuses the bubble");
         assert!(rng.ranges.contains(&(0, 20)), "the Next(20) draw rode before the wet refuse (:23454)");
-        // Next(20) == 0: a dry drowning player emits the bubble (one draw).
+        // Next(20) == 0: a dry drowning player emits the bubble. A05-C0341:
+        // the six `Dust.NewDust` default draws (`Dust.cs:177-197`: two box
+        // offsets, two velocity rolls, frame, scale jitter) are taken inline
+        // at the C# `:23487` call site, after the gate `Next(20)` draw.
         p.lava_wet = false;
         let mut rng = CountRng { ranges: Vec::new(), roll: 0 };
         p.check_drowning(&w, &mut rng);
         assert_eq!(p.pending_sticky_dust.len(), 1, "a dry drowning player bubbles");
-        assert_eq!(rng.ranges, vec![(0, 20)], "ONE draw (:23454)");
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 20),
+                (0, p.width as i32 - 8 - 4),
+                (0, 8 - 4),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+            ],
+            "Next(20) + the six inline NewDust defaults (:23454/:23487)"
+        );
         // lava_wet suppresses after the draw.
         p.pending_sticky_dust.clear();
         p.lava_wet = true;
@@ -60288,5 +60452,705 @@ mod audit4_p01707_tests {
         q.vy = -3.0;
         q.borders_movement(&wr);
         assert!(q.pending_progression_events.is_empty(), "dead: no event 44");
+    }
+}
+
+/// FIXES7 ch-15 (AUDIT-5) — C0047/C0048/C0049/C0050 witnesses.
+#[cfg(test)]
+mod fix7_ch15_tests {
+    use super::tests::{ground_world, DodgeRng};
+    use super::*;
+    use crate::item::EMPTY_SLOT;
+
+    /// Mirror the production per-step `set_local_owner` + the per-slot stamp
+    /// the projectile pass head writes (`ProjectilePool::update`).
+    fn stamp_local_owner(pool: &mut ProjectilePool, owner: u8) {
+        pool.set_local_owner(owner);
+        for p in pool.slots_mut() {
+            p.local_owner = owner;
+        }
+    }
+
+    fn zombie_at(cx: f32, cy: f32) -> Npc {
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        n.max_hp = 40;
+        n.hp = 40;
+        let (nw, nh) = n.size();
+        n.x = cx - nw * 0.5;
+        n.y = cy - nh * 0.5;
+        n
+    }
+
+    /// C0047 — `Player.UpdateProjectileCaches(int i)` (`Player.cs:12260-12291`)
+    /// counts `owner == i` (`whoAmI` = the local player id), not literal 0.
+    #[test]
+    fn a5_c0047_projectile_cache_counts_local_owner() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        let mut pool = ProjectilePool::new();
+        // MP client with local_id = 3: the local 266 (slime) minion is owner 3,
+        // a foreign (host) 266 is owner 0.
+        let mine = pool
+            .spawn(266, 3, Vec2::new(200.0, 200.0), Vec2::ZERO, 10, 1.0, false)
+            .unwrap();
+        pool.spawn(266, 0, Vec2::new(240.0, 200.0), Vec2::ZERO, 10, 1.0, false)
+            .unwrap();
+        stamp_local_owner(&mut pool, 3);
+        p.reset_projectile_caches();
+        p.update_projectile_caches(&pool);
+        assert_eq!(
+            p.owned_projectile_counts[266], 1,
+            "the recount counts owner == whoAmI (3), not owner 0"
+        );
+        // The summon keep-alive arm sees the owner-3 recount: buff 64 lives.
+        let inv = [EMPTY_SLOT; INV];
+        p.buffs.add_buff(64, 100);
+        p.update_summon_buff_arms(&mut pool, &inv);
+        assert!(p.slime, "buff 64 arm sees the owner-3 slime");
+        let slot = p.buffs.find_buff_index(64).expect("buff 64 kept");
+        assert_eq!(p.buffs.buff_time[slot], 18000, "refreshed (:10596-10611)");
+        // Killing the owner-3 266 drops the count; the owner-0 266 stays unseen.
+        let key = pool.key_of(mine);
+        let (owner, slot_idx, generation) = crate::net::projectile_key_parts(key);
+        pool.kill_remote(slot_idx, owner, generation);
+        p.reset_projectile_caches();
+        p.update_projectile_caches(&pool);
+        assert_eq!(p.owned_projectile_counts[266], 0, "owner-0 266 is not local");
+    }
+
+    /// C0048 — accessory companions, summon status arms and mount shots pass
+    /// `whoAmI` (the local owner id), not the literal 0 (`Player.cs:42829-42893`,
+    /// `:42933`, `:10787`, `:12367`, `Mount.cs:3300/3312/3326`).
+    #[test]
+    fn a5_c0048_owned_spawns_use_local_owner() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        let mut pool = ProjectilePool::new();
+        stamp_local_owner(&mut pool, 3);
+        let mut inv = [EMPTY_SLOT; INV];
+        inv[0] = ItemSlot {
+            kind: 4281,
+            name: registry::name(4281),
+            count: 1,
+            prefix: 0,
+        };
+        // Baby Bird (buff 216 arm): the respawned 759 is owned by 3.
+        p.buffs.add_buff(216, 100);
+        p.reset_projectile_caches();
+        p.update_projectile_caches(&pool);
+        p.update_summon_buff_arms(&mut pool, &inv);
+        let bird = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == 759)
+            .expect("759 spawned from the staff");
+        assert_eq!(bird.owner, 3, "Baby Bird spawns with whoAmI (:10787)");
+        // Abigail: a local owner-3 970 with no 963 spawns a 963 owned by 3.
+        pool.spawn(970, 3, Vec2::new(120.0, 200.0), Vec2::ZERO, 10, 1.0, false)
+            .unwrap();
+        p.reset_projectile_caches();
+        p.update_projectile_caches(&pool);
+        assert_eq!(p.owned_projectile_counts[970], 1, "owner-3 970 counted");
+        p.update_abigail_status(&mut pool);
+        let abi_slot = pool
+            .slots()
+            .iter()
+            .position(|s| s.active && s.kind == 963)
+            .expect("963 spawned beside the 970");
+        assert_eq!(
+            pool.slots()[abi_slot].owner, 3,
+            "NewProjectile(..., whoAmI) (:12367)"
+        );
+        // Orphan cleanup: 970 count 0 kills only the local owner-3 963; a
+        // foreign owner-0 963 stays alive.
+        let foreign_abi = pool
+            .spawn(963, 0, Vec2::new(160.0, 200.0), Vec2::ZERO, 10, 1.0, false)
+            .unwrap();
+        p.reset_projectile_caches();
+        p.owned_projectile_counts[963] = 1;
+        p.update_abigail_status(&mut pool);
+        assert!(!pool.slots()[abi_slot].active, "owner-3 orphan 963 killed");
+        assert!(pool.slots()[foreign_abi].active, "owner-0 963 not ours");
+
+        // Spore Sac (3336): apply_equip_functional forwards the local owner to
+        // SporeSac (:42829 count / :42893 spawn). Park the player above the
+        // ground: the 7 scripted rolls place the trap at the one enclosed spot
+        // (ground top y=960): center (170, 661), +300/+260 = (170, 921),
+        // +12 = (182, 933), 90x90 probe hits the floor, Next(3)=1 skips the
+        // wall branch, Next(2)=0 picks 567.
+        p.x = 160.0;
+        p.y = 640.0;
+        p.buffs.expert_mode = true;
+        assert_eq!(p.center(), (170.0, 661.0));
+        // A foreign owner-0 567 must NOT count against the owner-3 cap arm.
+        pool.spawn(567, 0, Vec2::new(300.0, 300.0), Vec2::ZERO, 70, 1.5, false)
+            .unwrap();
+        let mut rng = DodgeRng::with_rolls(&[0, 0, 300, 0, 260, 1, 0]);
+        p.apply_equip_functional(3, 3336, &w, &mut rng, Some(&mut pool), &[]);
+        assert!(p.spore_sac);
+        let local_traps = pool
+            .slots()
+            .iter()
+            .filter(|s| s.active && matches!(s.kind, 567 | 568) && s.owner == 3)
+            .count();
+        assert_eq!(local_traps, 1, "567 spawned with whoAmI (:42893)");
+        // The count gate now sees its own owner-3 trap: Next(15)=0 < num=1
+        // returns before any placement draw.
+        let mut rng = DodgeRng::with_rolls(&[0, 0]);
+        p.apply_equip_functional(3, 3336, &w, &mut rng, Some(&mut pool), &[]);
+        assert_eq!(
+            pool.slots()
+                .iter()
+                .filter(|s| s.active && matches!(s.kind, 567 | 568) && s.owner == 3)
+                .count(),
+            1,
+            "the owner-3 trap is counted (:42829)"
+        );
+
+        // Volatile Gelatin (4987): the 937 ball spawns with whoAmI (:42933).
+        let (pcx, pcy) = p.center();
+        let npc = zombie_at(pcx + 120.0, pcy);
+        p.volatile_gelatin_counter = 40;
+        let mut rng = DodgeRng::with_rolls(&[]);
+        p.apply_equip_functional(3, 4987, &w, &mut rng, Some(&mut pool), &[npc]);
+        assert!(p.volatile_gelatin);
+        let gel = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == 937)
+            .expect("937 spawned by Volatile Gelatin");
+        assert_eq!(gel.owner, 3, "Volatile Gelatin uses whoAmI (:42933)");
+
+        // Mount shots: Scutlix 606 lasers use Main.myPlayer = local owner 3.
+        let mw = World::new("m".into(), 200, 200);
+        let mut mp = Player::spawn(&mw);
+        mp.x = 1600.0;
+        mp.y = 800.0;
+        mp.facing = 1;
+        assert!(mp.set_mount(9, false));
+        // `Mount.SetMount` arms the Scutlix 20-tick cooldown; the fire gate
+        // (`:4990`) requires `ability_cooldown == 0`.
+        mp.mount.test_set_ability(false, 0);
+        let npcs = [zombie_at(1900.0, 800.0)];
+        let mut mp_pool = ProjectilePool::new();
+        stamp_local_owner(&mut mp_pool, 3);
+        let mut rng = tr_core::UnifiedRandom::new(5);
+        for _ in 0..60 {
+            mp.update_mount_ability(&mw, &npcs, &mut mp_pool, &mut rng);
+        }
+        let lasers: Vec<_> = mp_pool
+            .slots()
+            .iter()
+            .filter(|s| s.active && s.kind == crate::projectile::SCUTLIX_LASER)
+            .collect();
+        assert!(!lasers.is_empty(), "the Scutlix fired its 606 pair");
+        assert!(
+            lasers.iter().all(|s| s.owner == 3),
+            "Scutlix laser owner is Main.myPlayer (:3300)"
+        );
+    }
+
+    /// C0049 — `Player.cs:25654-25657` + `ResetFloorFlags` (`:23922-23929`):
+    /// `jump > 0 || velocity.Y != 0` clears slippy/slippy2/sticky/powerrun/
+    /// runningOnSand at the tick head; a zero jump with zero vy leaves them.
+    #[test]
+    fn a5_c0049_floor_flags_reset_when_airborne_or_jumping() {
+        let w = ground_world();
+        // vy != 0: air-borne clears all five flags before movement.
+        let mut p = Player::spawn(&w);
+        p.x = 160.0;
+        p.y = 300.0;
+        p.slippy = true;
+        p.slippy2 = true;
+        p.sticky = true;
+        p.powerrun = true;
+        p.running_on_sand = true;
+        p.jump = 0;
+        p.vy = 0.5;
+        p.update(&w, PlayerInput::default());
+        assert!(
+            !p.slippy && !p.slippy2 && !p.sticky && !p.powerrun && !p.running_on_sand,
+            "vy != 0 runs ResetFloorFlags (:25654-25657)"
+        );
+        // jump > 0 with vy == 0 clears them too.
+        let mut q = Player::spawn(&w);
+        q.x = 160.0;
+        q.y = 300.0;
+        q.slippy = true;
+        q.slippy2 = true;
+        q.sticky = true;
+        q.powerrun = true;
+        q.running_on_sand = true;
+        q.jump = 2;
+        q.vy = 0.0;
+        q.update(&w, PlayerInput::default());
+        assert!(
+            !q.slippy && !q.slippy2 && !q.sticky && !q.powerrun && !q.running_on_sand,
+            "jump > 0 runs ResetFloorFlags (:25654)"
+        );
+        // Control: jump == 0 && vy == 0 at the tick head does not run it
+        // (gravity is applied later, so no FloorVisuals re-derive either).
+        let mut r = Player::spawn(&w);
+        r.x = 160.0;
+        r.y = 300.0;
+        r.slippy = true;
+        r.slippy2 = true;
+        r.sticky = true;
+        r.powerrun = true;
+        r.running_on_sand = true;
+        r.jump = 0;
+        r.vy = 0.0;
+        r.update(&w, PlayerInput::default());
+        assert!(
+            r.slippy && r.slippy2 && r.sticky && r.powerrun && r.running_on_sand,
+            "jump == 0 && vy == 0 leaves the floor flags alone"
+        );
+    }
+
+    /// C0050 — `JumpMovement` gates on post-CCed / post-operating-entity
+    /// `controlJump` (`Player.cs:20790`, `:25416-25427`, `:24996-24999`), not
+    /// the raw `input.jump`.
+    #[test]
+    fn a5_c0050_jump_gate_reads_post_cced_control_jump() {
+        let w = ground_world();
+        let mut input = PlayerInput::default();
+        input.jump = true;
+        // Frozen (CCed): controlJump is zeroed -> the else arm runs.
+        let mut p = Player::spawn(&w);
+        p.x = 160.0;
+        p.y = 300.0;
+        p.frozen = true;
+        p.jump = 10;
+        p.vy = -2.0;
+        p.release_jump = false;
+        p.rocket_release = false;
+        p.update(&w, input);
+        assert_eq!(p.jump, 0, "CCed held jump takes the else arm (:20790)");
+        assert!(p.release_jump, "releaseJump = true (:21026-21031)");
+        assert!(p.rocket_release, "rocketRelease = true");
+        // Operating a live drone (1020) zeroes controlJump too (:24996-24999).
+        let mut q = Player::spawn(&w);
+        q.x = 160.0;
+        q.y = 300.0;
+        q.owned_projectile_counts[1020] = 1;
+        q.jump = 10;
+        q.vy = -2.0;
+        q.release_jump = false;
+        q.rocket_release = false;
+        q.update(&w, input);
+        assert_eq!(q.jump, 0, "operating-entity held jump takes the else arm");
+        assert!(q.release_jump, "releaseJump = true");
+        assert!(q.rocket_release, "rocketRelease = true");
+    }
+}
+
+/// FIXES7 md-b46 (AUDIT-5) — C0336/C0341/C0343 witnesses.
+#[cfg(test)]
+mod fix7_md_b46_tests {
+    use super::tests::ground_world;
+    use super::*;
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
+
+    /// C0336 — `Player.cs:28260`/`:28280`: MoveVanilla's `down` is the
+    /// post-Confused/post-CCed `controlDown`, not the raw `input.down`
+    /// (`:25174-25182`, `:25416-25427`). A CCed player holding Down must not
+    /// fall through a platform; an un-CCed player holding Down must.
+    #[test]
+    fn a5_c0336_move_vanilla_uses_control_down() {
+        let mut w = World::new("t".into(), 64, 128);
+        for x in 0..64 {
+            let i = w.index(x, 60);
+            w.tiles[i] = Tile {
+                kind: 19,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.spawn_x = 10;
+        w.spawn_y = 40;
+        let mut settle = Player::spawn(&w);
+        for _ in 0..120 {
+            settle.update(&w, PlayerInput::default());
+        }
+        let rest_y = settle.y;
+        assert!(settle.on_ground, "the platform holds the player at rest");
+        let input_down = PlayerInput {
+            down: true,
+            ..Default::default()
+        };
+
+        // Control: no CC — raw input.down == control_down -> falls through.
+        // The tiny test world's space-gravity scale floors at 0.25 (0.1 px/tick
+        // fall acceleration), so allow 10 ticks for the fall to exceed 2 px.
+        let mut free = settle.clone();
+        for _ in 0..10 {
+            free.update(&w, input_down);
+        }
+        assert!(
+            free.y > rest_y + 2.0,
+            "held Down falls through the platform: {} vs {rest_y}",
+            free.y
+        );
+
+        // Webbed (CCed): controlDown is cleared while input.down stays true;
+        // MoveVanilla must see false and keep the platform this tick.
+        let mut webbed = settle.clone();
+        for _ in 0..5 {
+            webbed.webbed = true;
+            webbed.update(&w, input_down);
+        }
+        assert!(webbed.on_ground, "CCed ignores raw Down for fall-through");
+        assert!(
+            (webbed.y - rest_y).abs() < 0.01,
+            "CCed player stays on the platform: {} vs {rest_y}",
+            webbed.y
+        );
+    }
+
+    /// C0341 — `Player.cs:23454-23487`: the drowning bubble's `Dust.NewDust`
+    /// six default draws (`Dust.cs:177-197`) are spent inline at CheckDrowning
+    /// (ahead of the tick's later lava `Hurt` / CheckCrackedBrickBreak draws),
+    /// not deferred to the post-tick drain; `draws: Some` carries them so the
+    /// drain replays instead of rolling `UpdatePlayers`.
+    #[test]
+    fn a5_c0341_drowning_bubble_prerolls_newdust_inline() {
+        let mut w = ground_world();
+        for x in 0..64 {
+            for y in 40..60 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        w.spawn_y = 44;
+        let mut p = Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
+        p.lava_wet = false;
+        p.honey_wet = false;
+        let mut seed = 0;
+        while tr_core::UnifiedRandom::new(seed).next_max(20) != 0 {
+            seed += 1;
+        }
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        p.pending_sticky_dust.clear();
+        p.check_drowning(&w, &mut rng);
+        let dusts = p.take_sticky_dust();
+        assert_eq!(dusts.len(), 1, "one Next(20)==0 bubble");
+        let bw = p.width as i32 - 8;
+        let bh = 8;
+        let mut expect = tr_core::UnifiedRandom::new(seed);
+        expect.next_max(20); // `:23454` gate roll
+        let want = [
+            expect.next_max(bw.max(5) - 4),
+            expect.next_max(bh.max(5) - 4),
+            expect.next_range(-20, 21),
+            expect.next_range(-20, 21),
+            expect.next_max(3),
+            expect.next_range(-20, 21),
+        ];
+        assert_eq!(
+            dusts[0].draws,
+            Some(want),
+            "six NewDust defaults pre-rolled on the bubble snapshot"
+        );
+        assert_eq!(
+            rng, expect,
+            "the six defaults were taken inline at CheckDrowning, not at the drain"
+        );
+    }
+
+    /// C0343 — `Player.cs:28231-28238` + `:23553`/`:23579`: CheckIceBreak and
+    /// CheckCrackedBrickBreak kill their tiles inline in the MoveVanilla
+    /// prologue (before slope/step/TileCollision) when the tick owns
+    /// `WorldHandle::Mut` + the live stream; the shared/scripted fallback
+    /// keeps the `pending_tile_kills` drain queue.
+    #[test]
+    fn a5_c0343_ice_and_cracked_brick_kill_inline_before_collision() {
+        // --- ice: fast fall (vy > 7) through a 162 tile with air above ---
+        let ice_world = || {
+            let mut w = World::new("ice".into(), 64, 128);
+            let i = w.index(10, 60);
+            w.tiles[i] = Tile {
+                kind: 162,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w
+        };
+        let mut w = ice_world();
+        let mut p = Player::spawn(&w);
+        p.x = 10.0 * TILE_PX + 2.0;
+        p.y = 60.0 * TILE_PX - p.body_height();
+        p.vy = 9.0;
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut h = WorldHandle::Mut(&mut w);
+        p.move_vanilla_handle(&mut h, false, GRAVITY, &mut rng);
+        drop(h);
+        assert!(
+            !w.tile(10, 60).unwrap().active(),
+            "ice 162 killed inline at the MoveVanilla prologue (:23579)"
+        );
+        assert!(
+            p.pending_tile_kills.is_empty(),
+            "inline kill leaves nothing for the post-tick drain"
+        );
+
+        let mut w2 = ice_world();
+        let mut q = Player::spawn(&w2);
+        q.x = 10.0 * TILE_PX + 2.0;
+        q.y = 60.0 * TILE_PX - q.body_height();
+        q.vy = 9.0;
+        q.move_vanilla(&w2, false, GRAVITY, &mut tr_core::UnifiedRandom::default());
+        assert!(
+            w2.tile(10, 60).unwrap().active(),
+            "shared handle leaves the world untouched"
+        );
+        assert_eq!(q.take_pending_tile_kills(), vec![(10, 60)]);
+
+        // --- cracked brick (481): fast horizontal move at the feet ---
+        let brick_world = || {
+            let mut w = World::new("brick".into(), 64, 128);
+            let i = w.index(10, 60);
+            w.tiles[i] = Tile {
+                kind: 481,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w
+        };
+        let mut w3 = brick_world();
+        let mut b = Player::spawn(&w3);
+        b.x = 160.0;
+        b.y = 60.0 * TILE_PX - b.body_height();
+        b.vx = 11.5; // Next(2,12) is at most 11 -> gate passes
+        b.vy = 0.5;
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut h3 = WorldHandle::Mut(&mut w3);
+        b.move_vanilla_handle(&mut h3, false, GRAVITY, &mut rng);
+        drop(h3);
+        assert!(
+            !w3.tile(10, 60).unwrap().active(),
+            "cracked brick 481 killed inline before collision (:23553)"
+        );
+        assert!(
+            b.pending_tile_kills.is_empty(),
+            "inline cracked-brick kill is not queued"
+        );
+
+        let mut w4 = brick_world();
+        let mut c = Player::spawn(&w4);
+        c.x = 160.0;
+        c.y = 60.0 * TILE_PX - c.body_height();
+        c.vx = 11.5;
+        c.vy = 0.5;
+        c.move_vanilla(&w4, false, GRAVITY, &mut tr_core::UnifiedRandom::default());
+        assert!(
+            w4.tile(10, 60).unwrap().active(),
+            "shared handle does not kill the brick"
+        );
+        assert_eq!(c.take_pending_tile_kills(), vec![(10, 60)]);
+    }
+}
+
+#[cfg(test)]
+mod fix7_low60_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    /// C0841 — `Player.cs:17090-17092`: the dead tick clears the music-box
+    /// overrides (`musicBox = -1; musicBoxSilence = false`) beside the
+    /// fishing-bobber clear.
+    #[test]
+    fn a5_c0841_dead_tick_clears_music_box_flags() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.music_box = 42;
+        p.music_box_silence = true;
+        p.override_fishing_bobber = 7;
+        p.clear_dead_tick_flags();
+        assert_eq!(p.music_box, -1, ":17090 musicBox = -1");
+        assert!(!p.music_box_silence, ":17091 musicBoxSilence = false");
+        assert_eq!(p.override_fishing_bobber, -1, ":17092");
+    }
+
+    /// C0842 — the per-tick buff scans walk the fixed `buff_type` array
+    /// directly instead of allocating a fresh `Vec` via `active_types()`.
+    #[test]
+    fn a5_c0842_buff_scans_do_not_collect_active_types() {
+        let src = include_str!("player.rs").replace("\r\n", "\n");
+        let body = &src[..src.find("mod w4_g55_loadout_tests").expect("test module")];
+        assert!(
+            !body.contains("self.buffs.active_types()"),
+            "the hot-path buff scans must not collect active_types()"
+        );
+    }
+
+    /// C0843 — `Player.cs:25408`: the petrify transition snapshots the live
+    /// `self.width` (Rat 14 / Pixie 8), not the WIDTH constant 20.
+    #[test]
+    fn a5_c0843_stoned_dust_snapshots_live_width() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.width = 14.0;
+        p.stoned = true;
+        p.last_stoned = false;
+        p.update(&w, PlayerInput::default());
+        let b = p.take_stoned_transition().expect("stoned edge queued a burst");
+        assert_eq!(b.width, 14.0, "dust box reads the live width, not WIDTH");
+    }
+
+    /// C0845 — `mount_update_frame` appends `frame_extras` directly into
+    /// `pending_mount_dust` (no per-tick `Vec` scratch allocation).
+    #[test]
+    fn a5_c0845_mount_frame_extras_append_in_place() {
+        let src = include_str!("player.rs").replace("\r\n", "\n");
+        let body = &src[..src.find("mod w4_g55_loadout_tests").expect("test module")];
+        assert!(
+            !body.contains("let mut reqs = Vec::new();"),
+            "mount_update_frame must not allocate a scratch reqs Vec"
+        );
+        assert!(
+            body.contains("&mut self.pending_mount_dust"),
+            "frame_extras appends in place"
+        );
+    }
+
+    /// C0846 — `Player.cs:13106-13109`: `SceneMetrics.HasClock` upgrades
+    /// `accWatch` by one (capped at 3) after the item-table scan.
+    #[test]
+    fn a5_c0846_has_clock_upgrades_watch_tier() {
+        let w = ground_world();
+        let mut metrics = tr_core::scene::SceneMetrics::new();
+        metrics.has_clock = true;
+        let run = |p: &mut Player, metrics: &tr_core::scene::SceneMetrics| {
+            let mut texts = Vec::new();
+            let mut rng = tr_core::UnifiedRandom::default();
+            p.update_with_grapple_pooled(
+                &mut WorldHandle::Shared(&w),
+                PlayerInput::default(),
+                &[],
+                false,
+                false,
+                false,
+                None,
+                &mut rng,
+                &mut [],
+                None,
+                true,
+                None,
+                None,
+                None,
+                None,
+                Some(InfernoAuraInputs {
+                    metrics,
+                    texts: &mut texts,
+                    font: None,
+                    net_mode: 0,
+                }),
+                true,
+            );
+        };
+        let mut p = Player::spawn(&w);
+        p.carried_kinds = vec![15]; // Copper Watch -> tier 1
+        run(&mut p, &metrics);
+        assert!(p.scene_has_clock);
+        assert_eq!(p.acc_watch, 2, "clock upgrades 1 -> 2");
+        metrics.has_clock = false;
+        run(&mut p, &metrics);
+        assert_eq!(p.acc_watch, 1, "no clock leaves the watch tier at 1");
+        metrics.has_clock = true;
+        p.carried_kinds = vec![17]; // Gold Watch -> tier 3
+        run(&mut p, &metrics);
+        assert_eq!(p.acc_watch, 3, "the < 3 gate caps the clock upgrade");
+    }
+
+    /// C0847 — `Player.cs:26857` reads the post-processed `releaseLeft`/
+    /// `releaseRight` pair, not the raw-key `left_prev`/`right_prev` latches.
+    #[test]
+    fn a5_c0847_cart_dismount_edge_uses_release_flags() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.mount_cart();
+        p.x = 20.0 * TILE_PX;
+        p.y = 60.0 * TILE_PX - p.body_height();
+        p.prev_x = p.x;
+        p.prev_y = p.y;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        for _ in 0..8 {
+            p.update(&w, PlayerInput::default());
+        }
+        assert!(
+            p.cart_mounted && p.on_wrong_ground && p.vy == 0.0,
+            "cart settled off-track"
+        );
+        // Previous tick: Confused + raw right -> post-processed controlLeft
+        // (releaseRight = true, raw right_prev = true). This tick: raw left ->
+        // post-processed controlRight; the release pair sees a fresh press.
+        p.confused = true;
+        p.left_prev = false;
+        p.right_prev = true;
+        p.release_left = false;
+        p.release_right = true;
+        p.update(
+            &w,
+            PlayerInput {
+                left: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !p.cart_mounted,
+            "post-processed releaseRight dismounts; raw right_prev must not mask it"
+        );
+    }
+
+    /// C0848 — `Player.cs:21213/21280/21341`: the dash hit-box origin is
+    /// truncated from double arithmetic.
+    #[test]
+    fn a5_c0848_dash_box_origin_uses_double_arithmetic() {
+        let x = 31.696_733_5f32;
+        let v = 8.606_532f32;
+        assert_eq!(
+            (x + v * 0.5 - 4.0) as i32,
+            32,
+            "the f32 sum rounds up to 32"
+        );
+        assert_eq!(
+            dash_box_origin(x, v),
+            31,
+            "the double sum stays below 32 before truncation"
+        );
+        assert_eq!(dash_box_origin(0.0, 0.0), -4);
+    }
+
+    /// C0859 — `Collision.cs:2728`: the non-SolidCollision branch excludes
+    /// `tileSolidTop` tiles (platforms 19 etc.), like `solidCollision`.
+    #[test]
+    fn a5_c0859_collides_player_rect_excludes_solid_top_tiles() {
+        use tr_core::tile::{FLAG_ACTIVE, Tile};
+        let mut w = World::new("t".into(), 64, 128);
+        let mut plat = Tile {
+            kind: 19,
+            frame_x: 0,
+            ..Default::default()
+        };
+        plat.flags |= FLAG_ACTIVE;
+        let idx = w.index(5, 5);
+        w.tiles[idx] = plat;
+        assert!(
+            !collides_player_rect(&w, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0),
+            "platform 19 is tileSolidTop and excluded by SolidCollision"
+        );
+        let mut dirt = Tile {
+            kind: 0,
+            ..Default::default()
+        };
+        dirt.flags |= FLAG_ACTIVE;
+        w.tiles[idx] = dirt;
+        assert!(
+            collides_player_rect(&w, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0),
+            "a plain solid tile still blocks"
+        );
     }
 }

@@ -390,7 +390,6 @@ fn format_net_args(format: &str, args: &[FormatArg<'_>]) -> (String, bool) {
                     if chars.get(k) == Some(&'-') {
                         negative = true;
                         k += 1;
-                        skip_ws(&mut k);
                     }
                     let mut width = String::new();
                     while let Some(c) = chars.get(k) {
@@ -405,12 +404,12 @@ fn format_net_args(format: &str, args: &[FormatArg<'_>]) -> (String, bool) {
                     // throws FormatException on `{0,}` / `{0,+5}` / `{0,D}`
                     // (alignment needs an ASCII-digit width); keep the token
                     // and mark it malformed like a missing index.
-                    match width.parse::<isize>() {
-                        Ok(w) => {
-                            alignment = Some(if negative { -w } else { w });
+                    match width.parse::<u32>().ok().filter(|&w| w <= MAX_FORMAT_ALIGNMENT) {
+                        Some(w) => {
+                            alignment = Some(if negative { -(w as isize) } else { w as isize });
                             j = k;
                         }
-                        Err(_) => {
+                        None => {
                             malformed = true;
                             out.push('{');
                             i += 1;
@@ -419,25 +418,48 @@ fn format_net_args(format: &str, args: &[FormatArg<'_>]) -> (String, bool) {
                     }
                 }
                 skip_ws(&mut j);
-                let mut spec_start = j;
+                // C0646: the `:format` part is optional only as a whole.
+                // Without the colon only whitespace may precede `}`; any other
+                // text (`{0abc}`, `{0 5}`) throws FormatException in .NET.
+                // Inside the spec a `{` is rejected and the item must close.
+                let spec_start;
                 if chars.get(j) == Some(&':') {
                     j += 1;
                     spec_start = j;
-                }
-                while let Some(c) = chars.get(j) {
-                    if *c == '}' {
-                        break;
+                    while let Some(&c) = chars.get(j) {
+                        if c == '}' || c == '{' {
+                            break;
+                        }
+                        j += 1;
                     }
-                    j += 1;
-                }
-                if chars.get(j) != Some(&'}') {
-                    malformed = true;
-                    out.push('{');
-                    i += 1;
-                    continue;
+                    if chars.get(j) != Some(&'}') {
+                        malformed = true;
+                        out.push('{');
+                        i += 1;
+                        continue;
+                    }
+                } else {
+                    if chars.get(j) != Some(&'}') {
+                        malformed = true;
+                        out.push('{');
+                        i += 1;
+                        continue;
+                    }
+                    spec_start = j;
                 }
                 let spec: String = chars[spec_start..j].iter().collect();
                 match digits.parse::<usize>().ok().and_then(|n| args.get(n)) {
+                    Some(a)
+                        if matches!(a, FormatArg::Int(_) | FormatArg::Float(_))
+                            && precision_spec_out_of_range(&spec) =>
+                    {
+                        // C0645: `{0:F999999999999}` is a FormatException in
+                        // .NET (precision is an Int32; capped here to a
+                        // practical width so the formatter cannot allocate
+                        // gigabytes); keep the literal token and flag it.
+                        malformed = true;
+                        out.extend(chars[i..=j].iter());
+                    }
                     Some(a) => {
                         let rendered = a.render_spec(&spec);
                         let width = alignment.map(isize::unsigned_abs).unwrap_or(0);
@@ -915,11 +937,32 @@ fn standard_shape(spec: &str) -> Option<(char, &str)> {
     }
 }
 
+/// Practical ceilings for `string.Format` padding/precision (C0645). The C#
+/// runtime bounds both by Int32; the port additionally rejects gigabytes of
+/// padding or digits as malformed instead of attempting the allocation.
+const MAX_FORMAT_ALIGNMENT: u32 = 1_000_000;
+const MAX_FORMAT_PRECISION: usize = 100_000;
+
 fn spec_precision(rest: &str) -> Option<Option<usize>> {
     if rest.is_empty() {
-        Some(None)
-    } else {
-        rest.parse::<usize>().ok().map(Some)
+        return Some(None);
+    }
+    if !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match rest.parse::<u32>() {
+        Ok(p) if (p as usize) <= MAX_FORMAT_PRECISION => Some(Some(p as usize)),
+        _ => None,
+    }
+}
+
+/// A standard numeric specifier whose precision digits overflow the practical
+/// bound (`{0:F999999999999}`): .NET throws FormatException on such an
+/// argument; the port keeps the literal token and marks the format malformed.
+fn precision_spec_out_of_range(spec: &str) -> bool {
+    match standard_shape(spec) {
+        Some((_, rest)) => !rest.is_empty() && spec_precision(rest).is_none(),
+        None => false,
     }
 }
 
@@ -1937,6 +1980,80 @@ mod w4_f28_tests {
         assert!(is_net_word_char('\u{1B42}'));
         assert!(is_net_word_char('\u{AA35}'));
         assert!(is_net_word_char('\u{AA36}'));
+    }
+
+    /// C0645: alignment/precision are Int32-bounded and practically capped;
+    /// huge values are malformed, never a multi-GB allocation.
+    #[test]
+    fn a5_c0645_format_width_and_precision_are_bounded() {
+        use super::{format_net_strict, format_net_values};
+        assert!(format_net_strict("{0,2147483648}", &["42".into()]).is_none());
+        assert!(format_net_strict("{0,-2147483648}", &["42".into()]).is_none());
+        assert!(format_net_strict("{0,999999999999999999999}", &["42".into()]).is_none());
+        assert_eq!(format_net_strict("{0,5}", &["42".into()]).as_deref(), Some("   42"));
+        assert_eq!(format_net_strict("{0,-5}", &["42".into()]).as_deref(), Some("42   "));
+        // Huge precision on typed numeric arguments: literal token, no OOM.
+        assert_eq!(
+            format_net_values("{0:F999999999999}", &[Substitution::Int(5)]),
+            "{0:F999999999999}"
+        );
+        assert_eq!(
+            format_net_values("{0:F999999999999}", &[Substitution::Float(5.0)]),
+            "{0:F999999999999}"
+        );
+        assert_eq!(format_net_values("{0:F2}", &[Substitution::Float(5.0)]), "5.00");
+        // `Text` is not IFormattable: the spec is ignored, as in C#.
+        assert_eq!(
+            format_net_values("{0:F999999999999}", &[Substitution::Text("x".into())]),
+            "x"
+        );
+    }
+
+    /// C0646: a specifier requires `:`; `{0abc}` / `{0 5}` / `{0:{{}}}`
+    /// are malformed (FormatException in .NET), not literal specs.
+    #[test]
+    fn a5_c0646_spec_requires_colon_and_rejects_braces() {
+        use super::{format_net_strict, format_net_values};
+        assert!(format_net_strict("{0abc}", &["x".into()]).is_none());
+        assert!(format_net_strict("{0 5}", &["x".into()]).is_none());
+        assert!(format_net_strict("{0:{{}}}", &["x".into()]).is_none());
+        assert!(format_net_strict("{0:F2", &["x".into()]).is_none());
+        // Whitespace only up to `}` stays valid, and `:spec` still works.
+        assert_eq!(format_net_strict("{0 }", &["x".into()]).as_deref(), Some("x"));
+        assert_eq!(format_net_strict("{0,5}", &["42".into()]).as_deref(), Some("   42"));
+        assert_eq!(format_net_values("{0:0.0}", &[Substitution::Int(5)]), "5.0");
+        assert_eq!(format_net_strict("{0:abc}", &["x".into()]).as_deref(), Some("x"));
+    }
+
+    /// C1087: .NET rejects whitespace between the alignment's `-` sign and
+    /// the width (`string.Format("{0,- 5}", 42)` throws FormatException),
+    /// while whitespace around the index/alignment tokens (`{0 ,5}`,
+    /// `{0, -5}`, `{0,5 }`, `{0 :5}`) stays valid.
+    #[test]
+    fn a5_c1087_alignment_rejects_whitespace_after_minus() {
+        use super::format_net_strict;
+        for bad in ["{0,- 5}", "{0, - 5}", "{0,-  5}", "{0,- }"] {
+            assert!(
+                format_net_strict(bad, &["42".into()]).is_none(),
+                "{bad} must be malformed"
+            );
+        }
+        assert_eq!(
+            format_net_strict("{0, -5}", &["42".into()]).as_deref(),
+            Some("42   ")
+        );
+        assert_eq!(
+            format_net_strict("{0,5 }", &["42".into()]).as_deref(),
+            Some("   42")
+        );
+        assert_eq!(
+            format_net_strict("{0 ,5}", &["42".into()]).as_deref(),
+            Some("   42")
+        );
+        assert_eq!(
+            format_net_strict("{0 :5}", &["x".into()]).as_deref(),
+            Some("x")
+        );
     }
 }
 

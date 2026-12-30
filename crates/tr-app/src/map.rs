@@ -638,12 +638,27 @@ pub fn map_bg_index(
     })
 }
 
+/// `MapBG{index+1}` without a per-frame `format!` heap allocation.
+fn map_bg_sheet_name(index: i32, buf: &mut [u8; 16]) -> Option<&str> {
+    use std::io::Write;
+    let total = buf.len();
+    let n = {
+        let mut w = &mut buf[..];
+        write!(w, "MapBG{}", index + 1).ok()?;
+        total - w.len()
+    };
+    std::str::from_utf8(&buf[..n]).ok()
+}
+
 /// `Main.cs:56443`: stretches `MapBG{index+1}` (or the `sky`-tinted surface
 /// variant) over the whole screen. `sky` is `[ColorOfTheSkies.r, .g, .b, 1.0]`;
 /// unused unless `bg.sky_tint`.
 pub fn draw_map_background(r: &mut SpriteRenderer, bg: MapBg, screen: Vec2, sky: [f32; 4]) {
-    let name = format!("MapBG{}", bg.index + 1);
-    let Some(uv) = r.sheets.get(&name).copied() else {
+    let mut buf = [0u8; 16];
+    let Some(name) = map_bg_sheet_name(bg.index, &mut buf) else {
+        return;
+    };
+    let Some(uv) = r.sheets.get(name).copied() else {
         return;
     };
     // `Main.cs:56431`'s `color *= 2f` (blood-moon surface arm) multiplies the
@@ -1771,6 +1786,9 @@ impl WorldMap {
         // upload each run with ONE `write_texture` (A07-0181) instead of one
         // copy per texel.
         let dirty = self.take_dirty();
+        if dirty.is_empty() {
+            return;
+        }
         let runs = coalesce_dirty_runs(world, &self.tiles, &dirty);
         let mut pixels: Vec<[u8; 4]> = Vec::new();
         for run in runs {
@@ -2021,6 +2039,9 @@ fn map_tile_rgba(t: MapTile, x: i32, y: i32) -> [u8; 4] {
 /// dedupe + sort first; write order cannot change the result because every
 /// run uses the tile's current colour.
 fn coalesce_dirty_runs(world: &World, tiles: &[MapTile], dirty: &[(i32, i32)]) -> Vec<MapRun> {
+    if dirty.is_empty() {
+        return Vec::new();
+    }
     let mut coords: Vec<(i32, i32)> = dirty
         .iter()
         .copied()
@@ -5087,6 +5108,21 @@ mod tests {
         m.calculate_zones(300.0, 1000, 540.0, 4200, 1200, false, false);
         assert!(!m.zone_desert);
         assert_eq!(at(&m, surface_cam), 0);
+    }
+
+    /// C0764 — the map backdrop sheet name is formatted without a heap
+    /// allocation and the empty dirty queue is a no-op.
+    #[test]
+    fn a5_c0764_map_bg_name_and_empty_dirty_fast_path() {
+        let mut buf = [0u8; 16];
+        assert_eq!(map_bg_sheet_name(0, &mut buf), Some("MapBG1"));
+        assert_eq!(map_bg_sheet_name(26, &mut buf), Some("MapBG27"));
+        assert_eq!(map_bg_sheet_name(41, &mut buf), Some("MapBG42"));
+        let w = test_world();
+        let tiles = test_tiles(40, 40);
+        assert!(coalesce_dirty_runs(&w, &tiles, &[]).is_empty());
+        // A non-empty queue still coalesces into runs.
+        assert!(!coalesce_dirty_runs(&w, &tiles, &[(4, 0)]).is_empty());
     }
 
     // ---- Task 8: fullscreen player head icon (`Main.cs:57467-57475`) ----

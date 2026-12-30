@@ -469,6 +469,73 @@ fn move_bullet(
         p.pos += free_disp;
         return;
     }
+    // A05 C0426 — the dry METEOR_SHOT uses the real `HandleMovement` dry
+    // collision (`:17865` `TileCollision` + `:17904-17906` `SlopeCollision`
+    // over the `GetCollisionParams` box) instead of the coarse per-axis
+    // `collides_rect` probe: the type-36 arm decides the bounce from the
+    // CLIPPED velocity (`velocity != lastVelocity`, `:19304-19311`) and
+    // passes that clipped velocity to `Collision.HitTiles` (`:19301`).
+    if p.kind == METEOR_SHOT && !p.wet {
+        let last = p.vel;
+        let (cw, ch, ox, oy) = p.collision_params();
+        let tc = crate::collision::tile_collision(
+            world,
+            [p.pos.x + ox, p.pos.y + oy],
+            [last.x, last.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        let sc = crate::collision::slope_collision(
+            world,
+            [p.pos.x + ox, p.pos.y + oy],
+            tc.vel,
+            cw,
+            ch,
+            true,
+        );
+        let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+        if clipped == last {
+            // `flag` stays false (`:17912-17915`): no type-36 arm, just the
+            // `UpdatePosition` integrate of the unchanged velocity.
+            p.pos += last;
+            return;
+        }
+        if p.penetrate > 1 {
+            // `:19301` — `Collision.HitTiles(position, velocity, width,
+            // height)` with the CLIPPED velocity, BEFORE the Item10 cue.
+            let mut gen_rng = tr_core::UnifiedRandom::new(0);
+            crate::projectile_ai_boulder::hit_tiles_dust(
+                world,
+                p.pos,
+                clipped,
+                p.w as i32,
+                p.h as i32,
+                rng,
+                &mut gen_rng,
+                dust,
+                dust_ctx,
+            );
+            p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
+            p.penetrate -= 1;
+            p.vel = clipped;
+            if clipped.x != last.x {
+                p.vel.x = -last.x;
+            }
+            if clipped.y != last.y {
+                p.vel.y = -last.y;
+            }
+            // `UpdatePosition`'s dry integrate of the post-bounce velocity.
+            p.pos += p.vel;
+        } else {
+            // `:19313-19316` — penetrate <= 1: `Kill()` only; the trailing
+            // `UpdatePosition` (`:20466`) still adds the clipped velocity once.
+            kill(p);
+            p.pos += clipped;
+        }
+        return;
+    }
     let last = p.vel;
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
@@ -492,24 +559,28 @@ fn move_bullet(
         None
     };
     match p.kind {
-        // `:19297-19317` — the MeteorShot bounce: while `penetrate > 1`
-        // the shot reflects the blocked axis at FULL strength
-        // (`0f - lastVelocity`), spends one penetrate and lives; at
-        // `penetrate <= 1` it dies. `Collision.HitTiles` (`:19301`) runs
-        // BEFORE the `SoundID.Item10` (`:19302`) cue (A04-0090).
+        // `:19297-19317` — the MeteorShot bounce (WET ticks only: the dry path
+        // returned above). `wet_velocity_mut` already wrote the clipped
+        // `TileCollision`/`SlopeCollision` velocity into `p.vel`, matching the
+        // C# `velocity` the type arm reads; at `penetrate <= 1` it dies.
+        // `Collision.HitTiles` (`:19301`) runs BEFORE the `SoundID.Item10`
+        // (`:19302`) cue (A04-0090).
         METEOR_SHOT => {
+            let clipped = p.vel;
+            if clipped == last {
+                // No collision change → C# `flag` is false, the arm is skipped.
+                match wet_disp {
+                    Some(d) => p.pos += d,
+                    None => p.pos += last,
+                }
+                return;
+            }
             if p.penetrate > 1 {
-                // A04-0090 / `Projectile.cs:19301` — `Collision.HitTiles(
-                // position, velocity, width, height)`: the effect-only
-                // `KillTile(fail: true)` dust loop draws on the pass stream
-                // BEFORE the sound. `p.vel` is the collision-probe velocity
-                // (dry: `last`, whose destination box collided; wet: the
-                // written-back resolved velocity).
                 let mut gen_rng = tr_core::UnifiedRandom::new(0);
                 crate::projectile_ai_boulder::hit_tiles_dust(
                     world,
                     p.pos,
-                    p.vel,
+                    clipped,
                     p.w as i32,
                     p.h as i32,
                     rng,
@@ -519,10 +590,10 @@ fn move_bullet(
                 );
                 p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
                 p.penetrate -= 1;
-                if hit_x {
+                if clipped.x != last.x {
                     p.vel.x = -last.x;
                 }
-                if hit_y {
+                if clipped.y != last.y {
                     p.vel.y = -last.y;
                 }
                 // The bounce tick's integrate: the pre-bounce wet
@@ -536,33 +607,13 @@ fn move_bullet(
                 // `:19313-19316` — penetrate <= 1: `Kill()` only (no
                 // `position += velocity` in this arm); the trailing
                 // `UpdatePosition` (`:19878` → `:20460-20467`) still adds the
-                // collision-clipped velocity once (dry) or the wet arm's
-                // `wetVelocity` (A04-0079).
+                // wet arm's `wetVelocity` (A04-0079).
                 match wet_disp {
                     Some(d) => {
                         kill(p);
                         p.pos += d;
                     }
                     None => {
-                        let (cw, ch, ox, oy) = p.collision_params();
-                        let tc = crate::collision::tile_collision(
-                            world,
-                            [p.pos.x + ox, p.pos.y + oy],
-                            [last.x, last.y],
-                            cw,
-                            ch,
-                            true,
-                            true,
-                        );
-                        let sc = crate::collision::slope_collision(
-                            world,
-                            [p.pos.x + ox, p.pos.y + oy],
-                            tc.vel,
-                            cw,
-                            ch,
-                            true,
-                        );
-                        let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
                         kill(p);
                         p.pos += clipped;
                     }
@@ -1005,13 +1056,15 @@ mod tests {
         assert_eq!(p.penetrate, 1, "one penetrate spent");
         assert_eq!(p.vel.x, -4.0, "the full-strength reflect");
         assert_eq!(p.wants_sound, Some((2, 10, 186.0, 160.0, 0.0, 1.0)));
-        // Fly back left into a second wall at tile x = 10 (px 160).
+        // Fly back left into a second wall at tile x = 10 (px 160..176):
+        // the 5x5 box at 178..183 is 2 px clear of the wall and its -4
+        // destination 174..179 overlaps it (TileCollision clips to -2).
         for y in 8..14 {
             let i = w.index(10, y);
             w.tiles[i].kind = 1;
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
-        p.pos = Vec2::new(162.0, 160.0);
+        p.pos = Vec2::new(178.0, 160.0);
         p.wants_sound = None;
         step(&mut p, &w, &[], &[0; 256]);
         assert!(!p.active, "penetrate 1 → the second blocked move kills");
@@ -1332,6 +1385,74 @@ mod tests {
         assert!(p2.active);
         assert_eq!((0..6000).filter(|&i| dust2.slot(i).active).count(), 0);
         assert_eq!(rng2, tr_core::UnifiedRandom::new(7), "no draw in open air");
+    }
+
+    /// A05 C0426 — `Projectile.cs:17865, 19297-19317`: dry METEOR_SHOT runs
+    /// `TileCollision` + `SlopeCollision` over the `GetCollisionParams` box;
+    /// `Collision.HitTiles` and the bounce test read that CLIPPED velocity,
+    /// not the pre-collision velocity or the coarse `collides_rect` probe.
+    #[test]
+    fn a5_c0426_meteor_uses_tile_collision_clipped_velocity() {
+        let ctx = |w: &World| tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        // 1. A solid-top platform (19, frame_y 0) at the shot's side is NOT an
+        // X block in TileCollision (`!solid_top`): the coarse collides_rect
+        // probe used to see it, bounce and decrement penetrate. C# passes
+        // through with the full velocity and spends no dust draws.
+        let mut w = world();
+        for y in 8..14 {
+            let i = w.index(12, y);
+            w.tiles[i].kind = 19; // tileSolid + tileSolidTop
+            w.tiles[i].frame_y = 0;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = proj(METEOR_SHOT, 4.0, 0.0);
+        p.pos = Vec2::new(186.0, 160.0);
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        super::step_dust(&mut p, &w, &[], &[0; 256], &mut rng, &mut dust, &ctx(&w));
+        assert!(p.active);
+        assert_eq!(p.penetrate, 2, "platform side is not a TileCollision block");
+        assert_eq!(p.vel, Vec2::new(4.0, 0.0), "no reflect");
+        assert_eq!(p.pos, Vec2::new(190.0, 160.0), "full velocity integrated");
+        assert!(p.wants_sound.is_none(), "no Item10 bounce cue");
+        assert_eq!(
+            (0..6000).filter(|&i| dust.slot(i).active).count(),
+            0,
+            "no HitTiles dust on an unblocked tick"
+        );
+        assert_eq!(rng, tr_core::UnifiedRandom::new(7), "no dust draws");
+
+        // 2. A stone wall clips +4 to +1 (box right edge 191 → 192): the
+        // bounce reflects the CHANGED axis at full strength and HitTiles
+        // scans the clipped target box.
+        let mut w2 = world();
+        for y in 8..14 {
+            let i = w2.index(12, y);
+            w2.tiles[i].kind = 1;
+            w2.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = proj(METEOR_SHOT, 4.0, 0.0);
+        p.pos = Vec2::new(186.0, 160.0);
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        super::step_dust(&mut p, &w2, &[], &[0; 256], &mut rng, &mut dust, &ctx(&w2));
+        assert!(p.active, "penetrate 2 -> lives");
+        assert_eq!(p.penetrate, 1);
+        assert_eq!(p.vel.x, -4.0, "full-strength reflect of the changed axis");
+        assert_eq!(p.pos, Vec2::new(182.0, 160.0));
+        assert_eq!(p.wants_sound, Some((2, 10, 186.0, 160.0, 0.0, 1.0)));
+        assert_eq!(
+            (0..6000).filter(|&i| dust.slot(i).active).count(),
+            6,
+            "clipped target box (187..192) touches tiles (12, 9) and (12, 10)"
+        );
     }
 
     /// A04-0166 / `Projectile.cs:18606` — the 285 bounce-retarget writes

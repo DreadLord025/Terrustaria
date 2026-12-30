@@ -1830,11 +1830,42 @@ fn draw_card(
 /// One's Army rows shifted each one) and the Solar Selenian arm's `[174]`
 /// ran one past the 174-entry table entirely, so the page panicked
 /// (`BUG_REPORT.md` §15).
+/// C0969 — reverse of `BESTIARY_NPC_SHEET_IDS` built once: net id -> sheet
+/// slot in O(1) instead of the `Lookups::bestiary_sheet_index` linear
+/// 537-entry scan performed several times per visible card every frame.
+fn bestiary_sheet_slot(net_id: u16) -> Option<usize> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static SLOTS: OnceLock<HashMap<u16, usize>> = OnceLock::new();
+    let slots = SLOTS.get_or_init(|| {
+        let mut map = HashMap::with_capacity(crate::assets::BESTIARY_NPC_SHEET_IDS.len());
+        for (slot, &id) in crate::assets::BESTIARY_NPC_SHEET_IDS.iter().enumerate() {
+            map.entry(id).or_insert(slot);
+        }
+        map
+    });
+    slots.get(&net_id).copied()
+}
+
+/// C0969 — `Lookups::bestiary_sheet_index` with the positive-id scan replaced
+/// by [`bestiary_sheet_slot`]. Negative net ids (`>= 0xFFBF`, the two's
+/// complement `-65..=-1` range) still unwind through `NET_ID_MAP` via the
+/// original helper.
+fn entry_sheet_slot(lookups: &Lookups, net_id: i32) -> Option<usize> {
+    let raw = net_id as u16;
+    let slot = if raw >= 0xFFBF {
+        lookups.bestiary_sheet_index(raw)?
+    } else {
+        bestiary_sheet_slot(raw)?
+    };
+    lookups.bestiary_npc_sheets.get(slot)?.as_ref().map(|_| slot)
+}
+
 fn entry_sheet<'a>(
     lookups: &'a Lookups,
     entry: &crate::bestiary::BestiaryEntryDef,
 ) -> Option<&'a tr_render::SheetRect> {
-    let slot = lookups.bestiary_sheet_index(entry.net_id as u16)?;
+    let slot = entry_sheet_slot(lookups, entry.net_id)?;
     lookups.bestiary_npc_sheets.get(slot)?.as_ref()
 }
 
@@ -1918,6 +1949,41 @@ fn portrait_frame_trim(net_id: i32) -> f32 {
     }
 }
 
+/// C0518 — `UnlockableNPCEntryIcon`'s `_npcCache` (`:23-29`) is created once,
+/// not per draw: the port's portrait helpers need only a few static fields of
+/// a fresh `SetDefaults` NPC (scale, anchor nudge and first-hover frame row),
+/// so cache them per (net id / kind, scale) instead of rebuilding a full `Npc`
+/// for every visible card every frame.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct FirstHoverKey {
+    net_id: i32,
+    row: usize,
+    direction: i32,
+    velocity: u32,
+    is_wet: bool,
+    rotation: u32,
+    sprite_dir: i32,
+    scale: u32,
+}
+
+#[derive(Default)]
+struct PortraitNpcCache {
+    scales: std::collections::HashMap<i32, f32>,
+    nudges: std::collections::HashMap<(usize, Option<u32>), f32>,
+    rest_frames: std::collections::HashMap<FirstHoverKey, usize>,
+}
+
+std::thread_local! {
+    static PORTRAIT_NPC_CACHE: std::cell::RefCell<PortraitNpcCache> =
+        std::cell::RefCell::new(PortraitNpcCache::default());
+}
+
+#[cfg(test)]
+std::thread_local! {
+    // Per-thread so the cache test's delta cannot race other tests' threads.
+    static PORTRAIT_NPC_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// c21960 — `UnlockableNPCEntryIcon.Update` (`UnlockableNPCEntryIcon.cs:52-59`):
 /// the cache is `new NPC(); SetDefaults(netId)` (`:26-28`), so without an
 /// `NPCBestiaryDrawOffset` row its `scale` keeps the `SetDefaults` value
@@ -1926,9 +1992,18 @@ fn portrait_frame_trim(net_id: i32) -> f32 {
 /// `:11384` 183 = 1.1f, `:11394` 184 = 1.1f, `:11659` 204 = 1.15f), never
 /// a flat 1.0. `Npc::new` applies the same kind-level SetDefaults rows.
 fn default_portrait_scale(net_id: i32) -> f32 {
-    crate::npc::kind_from_net_id(net_id)
+    if let Some(scale) = PORTRAIT_NPC_CACHE.with(|c| c.borrow().scales.get(&net_id).copied()) {
+        return scale;
+    }
+    #[cfg(test)]
+    PORTRAIT_NPC_BUILDS.with(|c| c.set(c.get() + 1));
+    let scale = crate::npc::kind_from_net_id(net_id)
         .map(|(kind, _)| crate::npc::Npc::new(kind, 0.0, 0.0, 1, 0.0).scale)
-        .unwrap_or(1.0)
+        .unwrap_or(1.0);
+    PORTRAIT_NPC_CACHE.with(|c| {
+        c.borrow_mut().scales.insert(net_id, scale);
+    });
+    scale
 }
 
 /// The entry button's inner container — `Width/Height (-4, 1)` centred in
@@ -2099,21 +2174,43 @@ fn first_hover_rest_frame(
     m: &super::bestiary_draw_offsets::BestiaryDrawModifiers,
     scale: f32,
 ) -> usize {
-    let Some((kind, _)) = crate::npc::kind_from_net_id(net_id) else {
-        return row;
-    };
     let direction = m.direction.unwrap_or(-1);
-    let mut dummy = crate::npc::Npc::new(kind, 0.0, 0.0, direction, 0.0);
-    dummy.frame = row as u32;
-    dummy.frame_counter = 0.0;
-    dummy.vx = direction as f32 * m.velocity;
-    dummy.vy = 0.0;
-    dummy.wet = m.is_wet;
-    dummy.rotation = m.rotation;
-    dummy.scale = scale;
-    dummy.sprite_dir = m.sprite_direction.or(m.direction).unwrap_or(-1);
-    dummy.find_frame();
-    dummy.frame as usize
+    let sprite_dir = m.sprite_direction.or(m.direction).unwrap_or(-1);
+    let key = FirstHoverKey {
+        net_id,
+        row,
+        direction,
+        velocity: m.velocity.to_bits(),
+        is_wet: m.is_wet,
+        rotation: m.rotation.to_bits(),
+        sprite_dir,
+        scale: scale.to_bits(),
+    };
+    if let Some(frame) = PORTRAIT_NPC_CACHE.with(|c| c.borrow().rest_frames.get(&key).copied()) {
+        return frame;
+    }
+    let result = (|| {
+        let Some((kind, _)) = crate::npc::kind_from_net_id(net_id) else {
+            return row;
+        };
+        #[cfg(test)]
+        PORTRAIT_NPC_BUILDS.with(|c| c.set(c.get() + 1));
+        let mut dummy = crate::npc::Npc::new(kind, 0.0, 0.0, direction, 0.0);
+        dummy.frame = row as u32;
+        dummy.frame_counter = 0.0;
+        dummy.vx = direction as f32 * m.velocity;
+        dummy.vy = 0.0;
+        dummy.wet = m.is_wet;
+        dummy.rotation = m.rotation;
+        dummy.scale = scale;
+        dummy.sprite_dir = sprite_dir;
+        dummy.find_frame();
+        dummy.frame as usize
+    })();
+    PORTRAIT_NPC_CACHE.with(|c| {
+        c.borrow_mut().rest_frames.insert(key, result);
+    });
+    result
 }
 
 /// K6-23 — the only `Main.DrawNPCDirect` arm that reads `npc.wet` AND can
@@ -2140,11 +2237,21 @@ fn bestiary_wet_y_shift(net_id: i32, is_wet: bool) -> f32 {
 /// arm (`:23087-23089`). Without a row the cache keeps `SetDefaults`' scale
 /// (`:52` gate), so `icon_scale` is `None` and the `Npc::new` scale stands.
 fn portrait_anchor_nudge(kind: NpcKind, icon_scale: Option<f32>) -> f32 {
+    let key = (kind as usize, icon_scale.map(f32::to_bits));
+    if let Some(nudge) = PORTRAIT_NPC_CACHE.with(|c| c.borrow().nudges.get(&key).copied()) {
+        return nudge;
+    }
+    #[cfg(test)]
+    PORTRAIT_NPC_BUILDS.with(|c| c.set(c.get() + 1));
     let mut dummy = crate::npc::Npc::new(kind, 0.0, 0.0, 1, 0.0);
     if let Some(scale) = icon_scale {
         dummy.scale = scale;
     }
-    crate::render::entities::npc_anchor_nudge(&dummy)
+    let nudge = crate::render::entities::npc_anchor_nudge(&dummy);
+    PORTRAIT_NPC_CACHE.with(|c| {
+        c.borrow_mut().nudges.insert(key, nudge);
+    });
+    nudge
 }
 
 /// `UnlockableNPCEntryIcon.Draw` (`:194-207`) — the NPC drawn through
@@ -4543,9 +4650,7 @@ fn portrait_data(
     // per-arm literal slots that survived here drifted the same way (the
     // Solar Selenian arm read `bestiary_npc_sheets[174]` — one past the
     // 174-entry table's last slot, so its page panicked).
-    let sheet_i = lookups
-        .bestiary_sheet_index(entry.net_id as u16)
-        .unwrap_or(0);
+    let sheet_i = entry_sheet_slot(lookups, entry.net_id).unwrap_or(0);
     let white = [1.0, 1.0, 1.0, 1.0];
     let data = match (entry.kind, entry.variant) {
         // `NPC.SetFrameSize` (`NPC.cs:67530`, run at the top of
@@ -6560,8 +6665,10 @@ enum InfoRow {
     Nameplate,
     /// `NPCPortraitInfoElement` — the 112 px card row (`:26`).
     Portrait,
-    /// `FlavorTextBestiaryInfoElement` — the wrapped panel, height measured.
-    Flavor(String),
+    /// `FlavorTextBestiaryInfoElement` — the wrapped panel: the lines are
+    /// wrapped once when the row list is built (`flavor_row_height`'s measured
+    /// height + 16), never re-wrapped per draw frame.
+    Flavor(Vec<String>),
     /// `NPCStatsReportInfoElement` — the 2x2 grid + coin row.
     Stats,
     /// `NPCKillCounterInfoElement` — the 30 px panel row (`:84`).
@@ -6577,15 +6684,6 @@ enum InfoRow {
     SpawnCondition { tag: u32 },
     /// `UIHorizontalSeparator` (`:153-158`).
     Separator,
-}
-
-/// The flavor panel's wrapped height (`FlavorTextBestiaryInfoElement`'s
-/// `AddDynamicResize`, `:47-53`): the C# sets the panel's height to the
-/// `UIText.MinHeight` = wrapped text height + `WrappedTextBottomPadding 20 *
-/// 0.8` = +16 (`UIText.cs:182-189`). K6-15.
-fn flavor_row_height(r: &SpriteRenderer, lookups: &Lookups, flavor: &str, panel_w: f32) -> f32 {
-    let lines = wrap_text(r, lookups, flavor, 0.8, panel_w - 8.0);
-    lines.len() as f32 * (text::line_height(lookups) * 0.8) + 16.0
 }
 
 /// `UIHorizontalSeparator`'s row height — the `Separator1` sheet's height
@@ -6830,8 +6928,14 @@ fn build_info_rows<'a>(
     groups.push(vec![(InfoRow::Portrait, NPC_PORTRAIT_SIZE[1])]);
     // 3. FlavorText — tier 2+ and the language row exists.
     if let Some(flavor) = flavor_text(entry, state) {
-        let h = flavor_row_height(r, lookups, &flavor, content_w - 11.0);
-        groups.push(vec![(InfoRow::Flavor(flavor), h)]);
+        // `FlavorTextBestiaryInfoElement.AddDynamicResize` (`:47-53`): the C#
+        // sets the panel's height to `UIText.MinHeight` = wrapped text height +
+        // `WrappedTextBottomPadding 20 * 0.8` = +16 (`UIText.cs:182-189`,
+        // K6-15). The wrapped lines ride the cached row so `draw_info_row`
+        // never re-wraps (C0519/C0520).
+        let lines = wrap_text(r, lookups, &flavor, 0.8, content_w - 11.0 - 8.0);
+        let h = lines.len() as f32 * (text::line_height(lookups) * 0.8) + 16.0;
+        groups.push(vec![(InfoRow::Flavor(lines), h)]);
     }
     // 4. Stats — the group's element order is KillCounter THEN StatsReport:
     // `BestiaryEntry.Enemy` lists the kill counter first (`BestiaryEntry.cs:
@@ -6907,6 +7011,124 @@ fn build_info_rows<'a>(
     out
 }
 
+/// C0519/C0520 — `UIBestiaryEntryInfoPage.FillInfoForEntry` (`:111-118`) builds
+/// the row list once per selection/content change; only `UIList.Recalculate` /
+/// `SetView` run per frame (`UIList.cs:177-186`). The port's row model is
+/// cached on every input that feeds it: the selected entry, unlock tier, kill
+/// count, content width, the live stats/drop environment, and the renderer /
+/// lookups whose metrics measured the flavor wrap. A one-slot thread-local is
+/// enough: content height, hover hit-test and the draw all ask for the same
+/// selected entry within a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InfoRowsKey {
+    idx: usize,
+    state: UnlockState,
+    kills: i32,
+    content_w: u32,
+    difficulty: u32,
+    hard_mode: bool,
+    downed_plant_boss: bool,
+    get_good_world: bool,
+    live_npcs: Vec<i32>,
+    net_mode: i32,
+    player_slots: Vec<(bool, bool)>,
+    zenith_world: bool,
+    remix_world: bool,
+    tenth_anniversary: bool,
+    drop_world: String,
+    lookups: usize,
+    renderer: usize,
+}
+
+struct InfoRowsCache {
+    key: InfoRowsKey,
+    rows: Vec<(InfoRow, f32)>,
+    tops: Vec<f32>,
+    total_h: f32,
+    stats: Option<crate::npc::EntryStats>,
+}
+
+fn info_rows_key(
+    idx: usize,
+    state: UnlockState,
+    kills: i32,
+    content_w: f32,
+    env: StatsScaling<'_>,
+    lookups: usize,
+    renderer: usize,
+) -> InfoRowsKey {
+    InfoRowsKey {
+        idx,
+        state,
+        kills,
+        content_w: content_w.to_bits(),
+        difficulty: env.difficulty.to_bits(),
+        hard_mode: env.hard_mode,
+        downed_plant_boss: env.downed_plant_boss,
+        get_good_world: env.get_good_world,
+        live_npcs: env.live_npcs.to_vec(),
+        net_mode: env.net_mode,
+        player_slots: env.player_slots.to_vec(),
+        zenith_world: env.zenith_world,
+        remix_world: env.remix_world,
+        tenth_anniversary: env.tenth_anniversary,
+        drop_world: format!("{:?}", env.drop_world),
+        lookups,
+        renderer,
+    }
+}
+
+std::thread_local! {
+    static INFO_ROWS_CACHE: std::cell::RefCell<Option<std::rc::Rc<InfoRowsCache>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn cached_info_rows(
+    r: &SpriteRenderer,
+    lookups: &Lookups,
+    idx: usize,
+    state: UnlockState,
+    tracker: &WorldBestiary,
+    content_w: f32,
+    env: StatsScaling<'_>,
+) -> std::rc::Rc<InfoRowsCache> {
+    let entry = &crate::bestiary::ENTRIES[idx];
+    let kills = crate::bestiary::kill_progress(entry, &tracker.kills).0;
+    let key = info_rows_key(
+        idx,
+        state,
+        kills,
+        content_w,
+        env,
+        lookups as *const Lookups as usize,
+        r as *const SpriteRenderer as usize,
+    );
+    if let Some(hit) = INFO_ROWS_CACHE.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|cache| cache.key == key)
+            .cloned()
+    }) {
+        return hit;
+    }
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, env);
+    let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
+    let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
+    let stats = rows
+        .iter()
+        .any(|(row, _)| matches!(row, InfoRow::Stats))
+        .then(|| stats_with_scaling(entry, env));
+    let cache = std::rc::Rc::new(InfoRowsCache {
+        key,
+        rows,
+        tops,
+        total_h,
+        stats,
+    });
+    INFO_ROWS_CACHE.with(|c| *c.borrow_mut() = Some(cache.clone()));
+    cache
+}
+
 /// The info page's total content height — `UIList.GetTotalHeight`
 /// (`UIList.cs:63-66`) over the built rows, the scrollbar's `maxViewSize`.
 /// The wheel handler and the draw share this so the clamp matches.
@@ -6925,9 +7147,8 @@ pub fn info_page_content_height<'a>(
     let content_w = page[2] - 4.0 - 20.0;
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, env);
-    let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
-    info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]).1
+    let cache = cached_info_rows(r, lookups, idx, state, tracker, content_w, env.into());
+    cache.total_h
 }
 
 /// The info-page drop row target under `mouse` — the `UIBestiaryInfoItemLine`
@@ -6982,11 +7203,9 @@ pub fn info_page_hovered_row<'a>(
     }
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], env);
-    let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
-    let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
-    let (_, pos) = info_page_set_view(info_page_view_height(page), total_h, scroll);
-    for (n, ((row, _), &top)) in rows.iter().zip(tops.iter()).enumerate() {
+    let cache = cached_info_rows(r, lookups, idx, state, tracker, content[2], env.into());
+    let (_, pos) = info_page_set_view(info_page_view_height(page), cache.total_h, scroll);
+    for (n, ((row, _), &top)) in cache.rows.iter().zip(cache.tops.iter()).enumerate() {
         let InfoRow::Drop { locked, .. } = row else {
             continue;
         };
@@ -7106,16 +7325,14 @@ fn draw_info_page(
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The list content box: padding (2, 4, 2, 4) + the scrollbar's -20 width.
     let content = [page[0] + 2.0, page[1] + 4.0, page[2] - 4.0 - 20.0, page[3] - 8.0];
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], env);
-    let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
-    let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
-    let (view, pos) = info_page_set_view(view_h, total_h, scroll);
+    let cache = cached_info_rows(r, lookups, idx, state, tracker, content[2], env);
+    let (view, pos) = info_page_set_view(view_h, cache.total_h, scroll);
     // The list's `OverflowHidden` scissor (`UIList.cs:59`) — the rows clip
     // to the content box while they ride `-_viewPosition`. Their hover
     // tooltips are queued, never drawn here: C# records them in the global
     // `MouseText` pass (`UIBestiaryInfoItemLine.cs:124-129`), outside the clip.
     r.push_clip(content);
-    for ((row, _), &top) in rows.iter().zip(tops.iter()) {
+    for ((row, _), &top) in cache.rows.iter().zip(cache.tops.iter()) {
         let ty = content[1] + top - pos;
         draw_info_row(
             r,
@@ -7128,6 +7345,7 @@ fn draw_info_page(
             tracker,
             mouse,
             env,
+            cache.stats.as_ref(),
             crimson,
             hovers,
             pulse,
@@ -7136,13 +7354,13 @@ fn draw_info_page(
     r.pop_clip();
     // The scrollbar thumb (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`)
     // over the reserved column — the shared g53 pattern.
-    let alpha = alpha_for(view, total_h, pos);
+    let alpha = alpha_for(view, cache.total_h, pos);
     super::panel::draw_scrollbar_themed(
         r,
         lookups,
         bar,
         view,
-        total_h,
+        cache.total_h,
         pos,
         false,
         lookups.ui_scrollbar_blue,
@@ -7293,6 +7511,7 @@ fn draw_info_row(
     tracker: &WorldBestiary,
     mouse: Vec2,
     env: StatsScaling<'_>,
+    cached_stats: Option<&crate::npc::EntryStats>,
     crimson: bool,
     hovers: &mut Vec<InfoHover>,
     pulse: super::UiPulse,
@@ -7395,15 +7614,15 @@ fn draw_info_row(
                 draw_stars(r, lookups, [content[0] + 10.0, ty + 6.0], crate::bestiary_data::rarity_stars(entry));
             }
         }
-        InfoRow::Flavor(flavor) => {
+        InfoRow::Flavor(lines) => {
             // `FlavorTextBestiaryInfoElement.cs:20-53`: the (43, 56, 101)
             // panel at `Left 3`, `Width (-11, 1)`, 12 px top/bottom + 4 px
             // left/right padding; the wrapped text's `UIText.DrawSelf` sits at
             // panel + 4 x, panel.y + 12 − 2*0.8 y; the panel height is the
-            // text's MinHeight (wrapped height + 16). K6-15.
+            // text's MinHeight (wrapped height + 16). K6-15. The lines were
+            // wrapped once in `build_info_rows` (C0519/C0520).
             let panel_w = content[2] - 11.0;
             let px = content[0] + 3.0;
-            let lines = wrap_text(r, lookups, flavor, 0.8, panel_w - 8.0);
             let line_h = text::line_height(lookups) * 0.8;
             let h = lines.len() as f32 * line_h + 16.0;
             // `new UIPanel(Stat_Panel, null, 12, 7)` (`:24-33`): the `UIPanel`
@@ -7435,7 +7654,6 @@ fn draw_info_row(
             }
         }
         InfoRow::Stats => {
-            let stats = stats_with_scaling(entry, env);
             // `a11-best-05-1`: `RefreshStats` calls `SetDefaults` (`NPC.cs:8466`)
             // → `ScaleStats_ByDifficulty` (`:18215-18224`) keyed on
             // `Main.Difficulty`, so HP ×2 / damage ×2 / money ×2.5 / KB ×0.9 at
@@ -7447,9 +7665,18 @@ fn draw_info_row(
             // (`BestiaryDatabaseNPCsPopulator.cs:669-675`).
             let known = state >= UnlockState::CanShowStats
                 && !crate::bestiary::hides_stats(entry.net_id);
-            draw_stats_block(
-                r, lookups, [tx, ty], content[2], &stats, known, mouse, hit, hovers,
-            );
+            // C0519/C0520: the scaled stats were computed with the cached row
+            // list; only recompute for a direct caller without a cache entry.
+            if let Some(stats) = cached_stats {
+                draw_stats_block(
+                    r, lookups, [tx, ty], content[2], stats, known, mouse, hit, hovers,
+                );
+            } else {
+                let stats = stats_with_scaling(entry, env);
+                draw_stats_block(
+                    r, lookups, [tx, ty], content[2], &stats, known, mouse, hit, hovers,
+                );
+            }
         }
         InfoRow::KillCounter(count) => {
             draw_kill_counter(r, lookups, content, ty, count, mouse, hit, hovers);
@@ -10742,16 +10969,27 @@ fn full_bestiary_lookups() -> Lookups {
 /// (two decimals) otherwise (`UIBestiaryInfoItemLine.cs:95-99`), and only
 /// the `dropRate == 1f` case bypasses the formatter for a literal "100%"
 /// (`:100-107`). The trailing zeros are trimmed.
+/// .NET Framework `Single.ToString("P"/"P2"/"P4")` rounds a tie half away from
+/// zero (`0.125` -> `0.13%`, `6.25` -> `6.3%`): Rust's `{:.2}` is ties-to-even
+/// (`0.12%`). The percent is scaled in `f32` first (`1/800f32 * 100f32` is
+/// exactly `0.125f32`), then rounded half away from zero and trimmed through
+/// [`trim_percent`].
+fn format_percent_half_away(percent: f32, decimals: usize) -> String {
+    let scaled = (percent * 100.0) as f64;
+    let m = 10f64.powi(decimals as i32);
+    // Percentages here are never negative; floor(x + 0.5) is half-away-from-zero.
+    let rounded = (scaled * m + 0.5).floor() / m;
+    trim_percent(&format!("{:.*}%", decimals, rounded))
+}
+
 fn prettify_percent_display(rate: f32) -> String {
     if rate == 1.0 {
         return "100%".to_string();
     }
     if rate < 0.001 {
-        let s = format!("{:.4}%", rate * 100.0);
-        return trim_percent(&s);
+        return format_percent_half_away(rate, 4);
     }
-    let s = format!("{:.2}%", rate * 100.0);
-    trim_percent(&s)
+    format_percent_half_away(rate, 2)
 }
 
 /// `Utils.PrettifyPercentDisplay(report.CompletionPercent, "P2")`
@@ -10761,7 +10999,7 @@ fn prettify_percent_display(rate: f32) -> String {
 /// though the current 546-entry roster's smallest step (0.183 %) keeps the
 /// difference latent.
 fn prettify_completion_percent(fraction: f32) -> String {
-    trim_percent(&format!("{:.2}%", fraction * 100.0))
+    format_percent_half_away(fraction, 2)
 }
 
 /// The trailing-zero trim of `PrettifyPercentDisplay`: `TrimEnd('0', '%', ' ')`
@@ -11367,5 +11605,248 @@ fn trim_percent(s: &str) -> String {
             );
         }
     }
+
+    /// C0517 — every bestiary percent goes through the .NET-Framework
+    /// half-away-from-zero formatter: the 1/800 drop (`rate * 100f32` is
+    /// exactly `0.125f32`) prints `.13%`, not Rust's ties-to-even `.12%`.
+    #[test]
+    fn a5_c0517_percent_rounding_is_half_away_from_zero() {
+        let rate = 1.0f32 / 800.0f32;
+        assert_eq!(rate * 100.0f32, 0.125f32);
+        assert_eq!(prettify_percent_display(rate), ".13%");
+        assert_eq!(
+            drop_rate_text(UnlockState::CanShowDropsWithDropRates, rate, 1, 1),
+            ".13%"
+        );
+        assert_eq!(
+            drop_rate_text(UnlockState::CanShowDropsWithDropRates, rate, 2, 3),
+            " (2-3) .13%"
+        );
+        // The completion percent shares the helper (`"P2"`).
+        assert_eq!(prettify_completion_percent(rate), ".13%");
+        // 6.25 -> "6.3%" at one decimal (the ANALYSIS.md tie example).
+        assert_eq!(format_percent_half_away(0.0625, 1), "6.3%");
+        // The P4 sub-0.1 % branch and the trim quirks still hold.
+        assert_eq!(prettify_percent_display(0.0001), ".01%");
+        assert_eq!(prettify_percent_display(1.0), "100%");
+        assert_eq!(prettify_percent_display(0.0), "%");
+    }
+
+    /// C0518 — the portrait scale/nudge/first-hover-frame helpers reuse their
+    /// cached `Npc`-derived values instead of constructing a full `Npc` on
+    /// every visible card every frame (`UnlockableNPCEntryIcon._npcCache`).
+    #[test]
+    fn a5_c0518_portrait_helpers_cache_their_npc_derived_values() {
+        let builds = || PORTRAIT_NPC_BUILDS.with(|c| c.get());
+        // default_portrait_scale: matches a direct `Npc::new` and is cached.
+        let direct = crate::npc::Npc::new(
+            crate::npc::kind_from_net_id(4).expect("net 4 kind").0,
+            0.0,
+            0.0,
+            1,
+            0.0,
+        )
+        .scale;
+        let _ = default_portrait_scale(4);
+        let before = builds();
+        assert_eq!(default_portrait_scale(4), direct);
+        assert_eq!(
+            builds(),
+            before,
+            "default_portrait_scale rebuilds Npc on a cache hit"
+        );
+        // portrait_anchor_nudge: repeated calls hit the cache.
+        let _ = portrait_anchor_nudge(NpcKind::Hellbat, Some(1.25));
+        let before = builds();
+        let n1 = portrait_anchor_nudge(NpcKind::Hellbat, Some(1.25));
+        let n2 = portrait_anchor_nudge(NpcKind::Hellbat, Some(1.25));
+        assert_eq!(n1, n2);
+        assert_eq!(
+            builds(),
+            before,
+            "portrait_anchor_nudge rebuilds Npc on a cache hit"
+        );
+        // first_hover_rest_frame: the FindFrame row is cached per key.
+        let mods = super::bestiary_draw_offsets::get(17).expect("net 17 modifiers");
+        let _ = first_hover_rest_frame(17, 0, mods, 1.0);
+        let before = builds();
+        let f1 = first_hover_rest_frame(17, 0, mods, 1.0);
+        let f2 = first_hover_rest_frame(17, 0, mods, 1.0);
+        assert_eq!(f1, f2);
+        assert_eq!(
+            builds(),
+            before,
+            "first_hover_rest_frame rebuilds Npc on a cache hit"
+        );
+    }
+
+    /// C0519/C0520 — the info-row cache key changes with every input that
+    /// feeds the row build (selection, tier, kill count, width, stats env).
+    #[test]
+    fn a5_c0519_info_rows_cache_key_tracks_inputs() {
+        let env = StatsScaling::default();
+        let k = info_rows_key(0, UnlockState::CanShowStats, 0, 200.0, env, 11, 22);
+        assert_eq!(
+            k,
+            info_rows_key(0, UnlockState::CanShowStats, 0, 200.0, env, 11, 22)
+        );
+        assert_ne!(
+            k,
+            info_rows_key(1, UnlockState::CanShowStats, 0, 200.0, env, 11, 22)
+        );
+        assert_ne!(
+            k,
+            info_rows_key(0, UnlockState::CanShowPortraitOnly, 0, 200.0, env, 11, 22)
+        );
+        assert_ne!(
+            k,
+            info_rows_key(0, UnlockState::CanShowStats, 1, 200.0, env, 11, 22)
+        );
+        assert_ne!(
+            k,
+            info_rows_key(0, UnlockState::CanShowStats, 0, 201.0, env, 11, 22)
+        );
+        let mut other = StatsScaling::default();
+        other.difficulty = 2.0;
+        assert_ne!(
+            k,
+            info_rows_key(0, UnlockState::CanShowStats, 0, 200.0, other, 11, 22)
+        );
+        assert_ne!(
+            k,
+            info_rows_key(0, UnlockState::CanShowStats, 0, 200.0, env, 12, 22)
+        );
+    }
+
+    /// C0519/C0520 — source-scan: content height, hover hit-test and the draw
+    /// all share `cached_info_rows`, the draw no longer re-wraps the flavor
+    /// text or recomputes the scaled stats, and `build_info_rows` wraps once.
+    #[test]
+    fn a5_c0519_info_rows_are_built_once_per_selection() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("bestiary.rs");
+        let height = slice(src, "pub fn info_page_content_height", "pub fn info_page_hovered_row");
+        assert!(height.contains("cached_info_rows("));
+        assert!(!height.contains("build_info_rows("));
+        let hover = slice(src, "pub fn info_page_hovered_row", "fn draw_info_page(");
+        assert!(hover.contains("cached_info_rows("));
+        assert!(!hover.contains("build_info_rows("));
+        let page = slice(src, "fn draw_info_page(", "fn draw_info_row(");
+        assert!(page.contains("cached_info_rows("));
+        assert!(!page.contains("build_info_rows("));
+        let row = slice(src, "fn draw_info_row(", "/// One rarity star's destination rect");
+        assert!(!row.contains("wrap_text("), "draw_info_row re-wraps flavor");
+        assert!(
+            !row.contains("stats_with_scaling(entry, env)") || row.contains("cached_stats"),
+            "draw uses the cached scaled stats"
+        );
+        let build = slice(src, "fn build_info_rows", "struct InfoRowsKey");
+        assert!(build.contains("wrap_text("), "build wraps the flavor text once");
+        assert!(build.contains("InfoRow::Flavor(lines)"));
+    }
+
+/// C0969 — the per-card sheet lookup uses a once-built reverse table instead
+/// of the 537-entry linear scan, and matches `Lookups::bestiary_sheet_index`.
+#[test]
+fn a5_c0969_sheet_slot_lookup_matches_the_table() {
+    use crate::assets::BESTIARY_NPC_SHEET_IDS;
+    for (slot, &id) in BESTIARY_NPC_SHEET_IDS.iter().enumerate() {
+        assert_eq!(bestiary_sheet_slot(id), Some(slot), "net {id}");
+    }
+    for probe in [0u16, 65534] {
+        assert_eq!(
+            bestiary_sheet_slot(probe),
+            BESTIARY_NPC_SHEET_IDS.iter().position(|&x| x == probe)
+        );
+    }
+    let lk = full_bestiary_lookups();
+    for &id in BESTIARY_NPC_SHEET_IDS.iter() {
+        assert_eq!(entry_sheet_slot(&lk, id as i32), lk.bestiary_sheet_index(id));
+    }
+    for net in [-1i32, -2, -10, 0, 9999] {
+        assert_eq!(
+            entry_sheet_slot(&lk, net),
+            lk.bestiary_sheet_index(net as u16),
+            "net {net}"
+        );
+    }
+    // Source scan: entry_sheet and portrait_data both route through it.
+    let src = include_str!("bestiary.rs").replace("\r\n", "\n");
+    let entry = src
+        .split("fn entry_sheet<'a>(")
+        .nth(1)
+        .expect("entry_sheet");
+    let entry = &entry[..entry.find("\n/// The humanoid").expect("end of entry_sheet")];
+    assert!(entry.contains("entry_sheet_slot("));
+    assert!(!entry.contains("bestiary_sheet_index("));
+    let data = src
+        .split("fn portrait_data(")
+        .nth(1)
+        .expect("portrait_data");
+    let data = &data[..data.find("\n}\n").expect("portrait_data end") + 1];
+    assert!(data.contains("entry_sheet_slot("));
+    assert!(!data.contains("bestiary_sheet_index("));
+}
+
+/// C0970 — repeated per-frame portrait data/layout calls reuse the cached
+/// Npc-derived scale/nudge/rest-frame (`_npcCache` in C#) instead of building
+/// a fresh `Npc`/`FindFrame` per visible card.
+#[test]
+fn a5_c0970_portrait_layout_reuses_cached_npc_per_frame() {
+    let lk = full_bestiary_lookups();
+    let builds = || PORTRAIT_NPC_BUILDS.with(|c| c.get());
+    let mut tested = 0;
+    for entry in crate::bestiary::ENTRIES.iter() {
+        let has_velocity = super::bestiary_draw_offsets::get(entry.net_id)
+            .map_or(false, |m| m.velocity > 0.0);
+        if !has_velocity && tested > 0 {
+            continue;
+        }
+        let (hit_w, hit_h) = portrait_hitbox(entry);
+        let (_i, _fh, _w, _h, _tint) = portrait_data(entry, &lk);
+        let _ = portrait_layout(
+            entry.net_id,
+            false,
+            hit_w,
+            hit_h,
+            [0.0, 0.0, 72.0, 72.0],
+            false,
+        );
+        let before = builds();
+        let (_i, _fh, _w, _h, _tint) = portrait_data(entry, &lk);
+        let _ = portrait_layout(
+            entry.net_id,
+            false,
+            hit_w,
+            hit_h,
+            [0.0, 0.0, 68.0, 68.0],
+            false,
+        );
+        let _ = portrait_layout(
+            entry.net_id,
+            false,
+            hit_w,
+            hit_h,
+            [0.0, 0.0, 72.0, 72.0],
+            true,
+        );
+        assert_eq!(
+            builds(),
+            before,
+            "net {} rebuilds Npc on a repeat per-frame portrait pass",
+            entry.net_id
+        );
+        tested += 1;
+        if tested >= 8 {
+            break;
+        }
+    }
+    assert!(tested > 0, "roster should have at least one portrait entry");
+}
 
 

@@ -416,7 +416,17 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
         if in_rect(mouse, cancel) {
             return Click::SearchCancel;
         }
-        return Click::Search;
+        // C0983: the magnifier (`OnLeftClick`, `UIWrappedSearchBar.cs:107`)
+        // and the box panel (`:136`) are separate subscribers; the 3 px gap
+        // between them (`Width (-buttonW - 3, 1)`, `:113`) and the 1 px strips
+        // above/below the 22 px button column (`VAlign 0.5`, `:105`) have no
+        // handler (the A08-0319 gate of the loadouts twin).
+        if in_rect(mouse, search_button_rect(&panel))
+            || in_rect(mouse, [box_x, search[1], box_w, search[3]])
+        {
+            return Click::Search;
+        }
+        return Click::None;
     }
     let list = list_rect(&panel);
     // The attached `UIScrollbar` takes the press on its own rect first
@@ -1000,6 +1010,59 @@ mod tests {
         assert_eq!(click_at(screen, Vec2::new(609.5, 260.0), 0.0, &rows), Click::SearchCancel);
         // Left of the cross the box still opens the input.
         assert_eq!(click_at(screen, Vec2::new(500.0, 260.0), 0.0, &rows), Click::Search);
+    }
+
+    /// C0983 — the 3 px gap between the 22 px magnifier button and the box
+    /// panel (`UIWrappedSearchBar.cs:103-117,136`) and the 1 px strips
+    /// above/below the 22 px button column (`VAlign 0.5`) have no
+    /// `OnLeftClick` handler in C#; only the magnifier and the box open the
+    /// keyboard (the loadouts twin A08-0319).
+    #[test]
+    fn a5_c0983_click_in_search_gap_and_button_strips_is_none() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let rows = visible_commands("");
+        // search = [412, 252, 200, 24]; button = [412, 253, 22, 22];
+        // box_x = 412 + 22 + 3 = 437.
+        assert_eq!(
+            click_at(screen, Vec2::new(423.0, 264.0), 0.0, &rows),
+            Click::Search,
+            "inside the 22x22 magnifier"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(435.0, 264.0), 0.0, &rows),
+            Click::None,
+            "3 px gap between magnifier (ends 434) and box (starts 437)"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(423.0, 252.5), 0.0, &rows),
+            Click::None,
+            "1 px strip above the 22 px button"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(423.0, 275.5), 0.0, &rows),
+            Click::None,
+            "1 px strip below the 22 px button"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(423.0, 253.0), 0.0, &rows),
+            Click::Search,
+            "button top edge is inclusive"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(500.0, 264.0), 0.0, &rows),
+            Click::Search,
+            "inside the box panel"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(436.9, 264.0), 0.0, &rows),
+            Click::None,
+            "gap edge just left of the box"
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(437.0, 264.0), 0.0, &rows),
+            Click::Search,
+            "box left edge is inclusive"
+        );
     }
 
     /// A row click seeds the chat with the lowercased name + trailing space

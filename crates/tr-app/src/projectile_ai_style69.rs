@@ -249,10 +249,13 @@ pub fn flairon_tile_hit(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:19568` — `Collision.HitTiles(position, velocity, width, height)`.
+    // `:19568` — `Collision.HitTiles(position, velocity, width, height)`:
+    // C# `HitTiles` adds velocity once (`Collision.cs:3078`), so pass the
+    // resolved `position` (p.pos) and let the scan apply the velocity.
+    // A05 C0416: passing `p.pos + p.vel` here double-offset the swept box.
     crate::projectile_ai_boulder::hit_tiles_dust(
         world,
-        p.pos + p.vel,
+        p.pos,
         p.vel,
         p.w as i32,
         p.h as i32,
@@ -666,5 +669,46 @@ mod tests {
             "Vector2.Normalize × 40"
         );
         assert!((p.vel.length() - 40.0).abs() < 1e-4);
+    }
+
+    /// A05 C0416 — `Projectile.cs:19568` + `Collision.cs:3076-3078`: the
+    /// blocked Flairon head passes the RESOLVED `position` to `HitTiles`,
+    /// which adds velocity itself once. With `pos = (100,100)` and
+    /// `vel = (0,-20)` the correct target box is (100,80)..(126,106):
+    /// the solid tile (7,6) = px 112..128 × 96..112 overlaps it, while the
+    /// old double offset `(pos + vel) + vel` = (100,60)..(126,86) missed it.
+    #[test]
+    fn a5_c0416_flairon_hit_tiles_uses_resolved_position() {
+        use std::cell::Cell;
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        struct Counter {
+            draws: Cell<usize>,
+        }
+        impl DropRng for Counter {
+            fn next_range(&mut self, _lo: i32, _hi: i32) -> i32 {
+                self.draws.set(self.draws.get() + 1);
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                self.draws.set(self.draws.get() + 1);
+                0.0
+            }
+        }
+        let ctx = tr_core::particles::SpawnCtx::default();
+        let mut w = tr_core::World::new("t".into(), 64, 64);
+        let idx = w.index(7, 6);
+        w.tiles[idx] = Tile { kind: 2, ..Default::default() };
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        let mut p = head(Vec2::new(100.0, 100.0), Vec2::new(0.0, -20.0));
+        let mut rng = Counter { draws: Cell::new(0) };
+        let mut gen_rng = UnifiedRandom::new(0);
+        let mut dust = tr_core::particles::DustPool::new();
+        flairon_tile_hit(&mut p, &w, &mut rng, &mut gen_rng, &mut dust, &ctx);
+        assert!(
+            rng.draws.get() > 0,
+            "tile (7,6) overlaps pos + vel (not pos + 2*vel): HitTiles dust draws run"
+        );
+        assert_eq!(p.ai[0], 1.0);
+        assert_eq!(p.wants_sound, Some((0, 0, 100.0, 100.0, 0.0, 1.0)));
     }
 }

@@ -962,44 +962,55 @@ fn draw_seed_button(
     }
 }
 
-/// The wrapped description body — the bestiary's greedy word wrap. Explicit
-/// `'\n'` hard breaks (the joined secret-seed lines from
-/// `GetJoinedSecretSeedString`) are preserved: each hard line wraps on its
-/// own, like C# `ChatManager.CreateWrappedText` (`ChatManager.cs:153-174`).
+/// The wrapped description body — `UIText.IsWrapped` (`UIText.cs:178-179`):
+/// `ChatManager.LayoutSnippets` runs the description through
+/// `DynamicSpriteFont.CreateWrappedText` (`ChatManager.cs:153`) → the shared
+/// `WrappedTextBuilder` (`text_wrap::create_wrapped_text`), which owns the
+/// `'\n'` hard breaks, the hyphenation of over-long words and the CJK break
+/// rules (C0538/C0539). `max_w` is in screen px; the builder measures unscaled
+/// glyph units, so the limit is divided by `scale` (`DynamicSpriteFont.cs:326`,
+/// the same convention as `workshop_kit::wrap_text`).
 fn wrap_lines(
-    r: &SpriteRenderer,
+    _r: &SpriteRenderer,
     lookups: &Lookups,
     text_in: &str,
     scale: f32,
     max_w: f32,
 ) -> Vec<String> {
-    wrap_hard_lines(text_in, |s| text::hud_text_width(r, lookups, s, scale), max_w)
+    wrap_text_lookups(lookups, text_in, scale, max_w)
 }
 
-/// [`wrap_lines`]'s greedy wrap over the `'\n'`-separated hard lines: a blank
-/// segment keeps an empty line instead of being collapsed into the neighbours.
-fn wrap_hard_lines(text_in: &str, measure: impl Fn(&str) -> f32, max_w: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    for segment in text_in.split('\n') {
-        let mut current = String::new();
-        for word in segment.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_string()
-            } else {
-                format!("{current} {word}")
-            };
-            if !current.is_empty() && measure(&candidate) > max_w {
-                lines.push(std::mem::take(&mut current));
-                current = word.to_string();
-            } else {
-                current = candidate;
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        } else if segment.trim().is_empty() {
-            lines.push(String::new());
-        }
+/// [`wrap_lines`]'s renderer-free core: the shared `UIText.cs:179`
+/// `LayoutSnippets` row split (trailing empty rows dropped, an interior blank
+/// hard line kept as `""` so the caller's line pitch still advances).
+fn wrap_text_lookups(
+    lookups: &Lookups,
+    text_in: &str,
+    scale: f32,
+    max_w: f32,
+) -> Vec<String> {
+    wrap_with_font(
+        lookups.ui_font.as_ref(),
+        text_in,
+        scale,
+        max_w,
+        lang::active_culture(),
+    )
+}
+
+/// [`wrap_text_lookups`] over an explicit font and culture.
+fn wrap_with_font(
+    font: Option<&crate::assets::UiFont>,
+    text_in: &str,
+    scale: f32,
+    max_w: f32,
+    culture: tr_core::localization::GameCulture,
+) -> Vec<String> {
+    let max_w = if scale > 0.0 { max_w / scale } else { max_w };
+    let wrapped = crate::ui::text_wrap::create_wrapped_text(font, text_in, max_w, culture);
+    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
     }
     lines
 }
@@ -1065,19 +1076,87 @@ mod tests {
         );
     }
 
-    /// c23540/c23541 — `wrap_lines` keeps the `'\n'` hard breaks of the
-    /// joined secret-seed body (`CreateWrappedText` splits on `'\n'`,
-    /// `ChatManager.cs:153-174`) instead of re-flowing them with spaces.
+    /// The flat 8 px stand-in font (`workshop_kit` tests' helper shape).
+    fn flat_font(w: f32) -> crate::assets::UiFont {
+        let mut f = crate::assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            f.glyphs.insert(
+                c,
+                crate::assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w,
+                    h: 12.0,
+                    pad: [0.0; 4],
+                    kerning: [0.0, w, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        f
+    }
+
+    /// C0538/C0539 — `wrap_lines` uses the shared `WrappedTextBuilder`
+    /// (`UIText.cs:179`, `ChatManager.cs:153`): explicit `'\n'` hard breaks and
+    /// the interior blank line survive, an unspaced long token hard-breaks with
+    /// `-`, and CJK text breaks between glyphs instead of overflowing.
     #[test]
-    fn wrap_lines_keeps_explicit_newlines() {
-        let measure = |s: &str| s.chars().count() as f32 * 8.0;
-        assert_eq!(wrap_hard_lines("aaaa\nbbbb", measure, 100.0), ["aaaa", "bbbb"]);
-        let texts = vec!["aaaa".to_string(), "bbbb".to_string(), "cccc".to_string()];
-        let joined = joined_secret_seed_string(&texts, 100.0, 100.0, 20.0, measure);
-        assert_eq!(joined, "aaaa|bbbb\ncccc");
-        assert_eq!(wrap_hard_lines(&joined, measure, 100.0), ["aaaa|bbbb", "cccc"]);
-        // A blank hard line stays blank; wrapping still applies inside a line.
-        assert_eq!(wrap_hard_lines("a\n\nb c d", measure, 16.0), ["a", "", "b", "c", "d"]);
+    fn a5_c0538_wrap_lines_uses_the_shared_wrapped_text_builder() {
+        let f = flat_font(8.0);
+        let en = tr_core::localization::GameCulture::English;
+        // Explicit '\n' is a hard break; a blank line stays blank, and the
+        // fitted space token stays on the committed row like C#.
+        assert_eq!(
+            wrap_with_font(Some(&f), "aaaa\nbbbb", 1.0, 100.0, en),
+            ["aaaa", "bbbb"]
+        );
+        assert_eq!(
+            wrap_with_font(Some(&f), "a\n\nb c d", 1.0, 16.0, en),
+            ["a", "", "b ", "c ", "d"]
+        );
+        // The old `split_whitespace` pass kept "aaaaaaaaaa" on one line; the
+        // builder hard-breaks it at 40 px with hyphens (`AppendWithHardBreaks`).
+        assert_eq!(
+            wrap_with_font(Some(&f), "aaaaaaaaaa", 1.0, 40.0, en),
+            ["aaaa-", "aaaa-", "aa"]
+        );
+        // A trailing newline drops the empty tail row (`LayoutSnippets` only
+        // yields non-empty rows).
+        assert_eq!(wrap_with_font(Some(&f), "one\n", 1.0, 1000.0, en), ["one"]);
+        // CJK text has no spaces: the Chinese branch breaks between glyphs.
+        let mut cjk = flat_font(8.0);
+        for c in "你好世界啊".chars() {
+            cjk.glyphs.insert(
+                c,
+                crate::assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad: [0.0; 4],
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        assert_eq!(
+            wrap_with_font(
+                Some(&cjk),
+                "你好世界啊",
+                1.0,
+                32.0,
+                tr_core::localization::GameCulture::Chinese
+            ),
+            ["你好世界", "啊"]
+        );
+        // The screen-px limit is divided by the text scale (`:326`).
+        assert_eq!(
+            wrap_with_font(Some(&f), "aa bb cc", 0.5, 40.0, en),
+            ["aa bb cc"]
+        );
     }
 
     /// The secret button's show rule (`RefreshSecretSeedButton`, `:166`).

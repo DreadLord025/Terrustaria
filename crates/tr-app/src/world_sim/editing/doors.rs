@@ -279,6 +279,11 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
         crate::npc::SeedAdjust::from_world(&app.world),
     );
     golem.hp = golem.max_hp;
+    // `NPC.NewNPC` (`NPC.cs:81751`): `timeLeft = (int)((double)activeTime * 1.25)`
+    // = 937 — the Golem 245 is not in `DoesntDespawnToInactivity`, so the altar
+    // summon carries the stock despawn window (the `SpawnOnPlayer` Golem arm
+    // stamps the same value).
+    golem.stamp_new_npc_window();
     // `:81505-81506` — the target latch (the solo player is slot 0; the
     // EverLastingTicker stand-in is the port's frame counter convention).
     golem.target = app.local_id as i32;
@@ -609,6 +614,65 @@ fn te_place_item_in_frame(
         app.mouse_item = app.inventory[slot].clone_item();
     }
     app.mine_released = false; // `releaseUseItem = false` (`TEItemFrame.cs:166`)
+    // `player.mouseInterface = true` (`TEItemFrame.cs:167`, `TEFoodPlatter.cs:150`):
+    // the port's one-tick claim (`mouse_interface_now`), cleared at the next
+    // update head (`world.rs`).
+    app.fullmap_close_mouse_claim = true;
+    // `PlayDroppedItemAnimation(20)` (`TEItemFrame.cs:168`, `TEWeaponsRack.cs:231`,
+    // `TEDeadCellsDisplayJar.cs:168`; `Player.cs:5214-5239`): JustDroppedAnItem,
+    // SetItemAnimation(20) + SetItemTime(20), and the held-projectile /
+    // aiStyle-61/160 interrupt. `TEFoodPlatter.cs:149-151` sets only
+    // releaseUseItem + mouseInterface — no drop animation.
+    if kind != 520 {
+        app.swing = 20.0 / 60.0;
+        app.swing_max = 20.0 / 60.0;
+        app.swing_style = 0;
+        app.item_time = 20.0 / 60.0;
+        if let Some(p) = app.player.as_mut() {
+            p.just_dropped_an_item = true;
+        }
+        drop_animation_interrupt_actions(app);
+    }
+}
+
+/// `Player.DropSelectedItem_InterruptActionsThatUseAnimations`
+/// (`Player.cs:5222-5240`): the owned held projectile dies first, then every
+/// owned aiStyle-61/160 projectile (fishing bobbers / kites). Twin of the
+/// private `items::drop_interrupt_actions` (same C# body).
+fn drop_animation_interrupt_actions(app: &mut App) {
+    let owner = app.local_id as u8;
+    if let Some(held) = app
+        .player
+        .as_ref()
+        .map(|p| p.held_proj)
+        .filter(|&h| h >= 0)
+    {
+        let held = held as usize;
+        if app
+            .projectiles
+            .slots()
+            .get(held)
+            .is_some_and(|pr| pr.active && pr.owner == owner)
+        {
+            app.projectiles.kill(held);
+        }
+    }
+    let doomed: Vec<usize> = app
+        .projectiles
+        .slots()
+        .iter()
+        .enumerate()
+        .filter(|(_, pr)| {
+            pr.active
+                && pr.owner == owner
+                && crate::projectile::proj_data(pr.kind)
+                    .is_some_and(|d| d.ai_style == 61 || d.ai_style == 160)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    for i in doomed {
+        app.projectiles.kill(i);
+    }
 }
 
 /// `TEItemFrame.OnPlayerInteraction` (`TEItemFrame.cs:88-115`) /
@@ -720,16 +784,12 @@ fn place_weapon_334(app: &mut App, x: i32, y: i32) {
     if let Some(t) = app.world.tile_mut(xx + 1, yy) {
         t.frame_x = right_frame as i16;
     }
-    if app.is_client() {
-        // `SendTileSquare(-1, x, y)` / `SendTileSquare(-1, x+1, y)` (A09-0084):
-        // the frameX pair rides the standard C# `20` square, not the removed
-        // private `17` kind 24.
-        app.request_tile_square(xx, yy, 1, 1);
-        app.request_tile_square(xx + 1, yy, 1, 1);
-    } else {
-        app.send_tile_square_echo(xx, yy, 1, 1);
-        app.send_tile_square_echo(xx + 1, yy, 1, 1);
-    }
+    // `SendTileSquare(-1, x, y)` / `SendTileSquare(-1, x+1, y)` (A09-0084):
+    // the frameX pair rides the standard C# `20` square, not the removed
+    // private `17` kind 24. A05-0131: `request_tile_square` is role-aware
+    // (Client -> `C2s::SectionRange`, Host relay, SP no-op).
+    app.request_tile_square(xx, yy, 1, 1);
+    app.request_tile_square(xx + 1, yy, 1, 1);
     let slot = app.selected;
     if app.inventory[slot].count > 0 {
         app.inventory[slot].count -= 1;
@@ -778,6 +838,19 @@ fn gem_lock_activate(app: &mut App, x: i32, y: i32, on: bool) {
         }
     } else {
         app.toggle_gem_lock_local(x, y, on);
+    }
+}
+
+/// A05-0131 — `WorldGen.Switch*` queues its tail `SendTileSquare` in
+/// `Wiring::tile_square_echoes` on any netMode != 0 (`WorldGen.cs:51527`,
+/// `:51675`, `:51725`); the `update_wiring` drain sends that queue through
+/// the Host-only `send_tile_square_echo`. A right-click on an MP client must
+/// still reach the server, and a Host must not broadcast twice, so drain the
+/// queue here and forward every square through the role-aware
+/// `request_tile_square` (Client -> `C2s::SectionRange`, Host relay, SP no-op).
+fn forward_tile_square_echoes(app: &mut App) {
+    for (x, y, w, h) in app.wiring.take_tile_square_echoes() {
+        app.request_tile_square(x, y, w, h);
     }
 }
 
@@ -954,7 +1027,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             flag10 = true;
         }
         if flag10 {
-            app.send_tile_square_echo(ax, ay, 4, 3);
+            // A05-0131 — `Player.cs:33309-33312`: `NetMessage.SendTileSquare(
+            // -1, ax, ay, 4, 3)`; client sends `20`, host relays.
+            app.request_tile_square(ax, ay, 4, 3);
         }
         if num60 != -1 && (num59 == 3 || num59 == 4) && num60 == 2 {
             crate::world_sim::wiring::replay_wired_cannon_shot(
@@ -1005,7 +1080,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             changed = true;
         }
         if changed {
-            app.send_tile_square_echo(ax, ay, 2, 2);
+            // A05-0131 — `Player.cs:33365-33367`: `NetMessage.SendTileSquare(
+            // -1, ax, ay, 2, 2)`; client sends `20`, host relays.
+            app.request_tile_square(ax, ay, 2, 2);
         }
         app.world_key = None;
         return true;
@@ -1496,8 +1573,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 mt.flags &= !tr_core::tile::FLAG_ACTIVE;
             }
         }
-        // A05-0060 / `WorldGen.cs:62778`: `NetMessage.SendTileSquare(-1, x, y, 1, 2)`.
-        app.send_tile_square_echo(tx, y, 1, 2);
+        // A05-0060 / `WorldGen.cs:62778`: `NetMessage.SendTileSquare(-1, x, y, 1, 2)`
+        // (A05-0131: role-aware — client sends `20`, host relays).
+        app.request_tile_square(tx, y, 1, 2);
         app.world_key = None;
         return true;
     }
@@ -1548,9 +1626,6 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // case-8/9 draws happen only after the attenuation gate.
     let door_kind = app.world.tile(tx, ty).filter(|t| t.active()).map(|t| t.kind);
     if matches!(door_kind, Some(386 | 387)) {
-        let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
-        let blocked =
-            |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
         let center_y = app.player.as_ref().map(|p| p.center().1);
         let tile_top = ty as f32 * TILE_PX;
         let above = center_y.is_some_and(|cy| tile_top > cy);
@@ -1563,89 +1638,74 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             Some(cy) if tile_top < cy => -1,
             _ => 0,
         };
-        let (mut res1, cue1) = edit::shift_trapdoor(
-            &mut app.world,
-            tx,
-            ty,
-            above,
-            -1,
-            &blocked,
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-        );
-        // C# executes both `ShiftTrapdoor` calls in full
-        // (`Player.cs:32595-32599`); each call's validate-square cleanup
-        // kills drop immediately, so the refused first attempt's cleanup
-        // drops (`res1.object_drops`) are kept, ahead of the retry's.
-        let mut drops = std::mem::take(&mut res1.object_drops);
-        let mut cell_kills = std::mem::take(&mut res1.cell_kills);
+        // Each `ShiftTrapdoor` call runs with its own entity-closure borrows so
+        // the first call's drops and refuse cue can be resolved before the retry.
+        let shift = |app: &mut App, player_above: bool| {
+            let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
+            let blocked = |x: i32, y: i32| {
+                cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y)
+            };
+            edit::shift_trapdoor(
+                &mut app.world,
+                tx,
+                ty,
+                player_above,
+                -1,
+                &blocked,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            )
+        };
+        let play_shift_cue =
+            |app: &mut App, cue: Option<(i32, i32)>, refuse: Option<(i32, i32)>| {
+                let (open, pos) = match (cue, refuse) {
+                    (Some(p), _) => (true, p),
+                    (None, Some(p)) => (false, p),
+                    (None, None) => return,
+                };
+                app.audio.play_door_sound(
+                    open,
+                    pos.0 as f32,
+                    pos.1 as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            };
+        let mut cell_kills: Vec<edit::CellKillEvent> = Vec::new();
         // A06-0032 — the trailing `TileFrame` loop's remaining `TileKill`
         // channels (`events`, `liquid_wakes`, `hit_cells`, ...): kept from
         // both attempts, drained through the edit-kill resolver below.
         let mut tails: Vec<edit::TileKill> = Vec::new();
+        // `Player.cs:32595-32599`: the first call runs in full before the mirror
+        // retry — its validate-square cleanup kills drop first (`Item.NewItem`
+        // velocity/prefix RNG), then its fall-through `PlaySound(9)` pitch
+        // (`WorldGen.cs:52125-52126`) is spent, and only then the retry runs.
+        let (mut res1, cue1) = shift(app, above);
+        spawn_shift_drops(app, &res1.object_drops);
+        play_shift_cue(app, cue1, res1.refuse_cue);
+        cell_kills.append(&mut res1.cell_kills);
         if !res1.tail.is_blank() {
             tails.push(std::mem::take(&mut res1.tail));
         }
-        let (res, cue, attempt) = if res1.shifted {
-            (res1, cue1, 1i32)
+        let attempt = if res1.shifted {
+            1i32
         } else {
             // `:32595-32599` — the mirror attempt with the flipped side.
             // The C# passes `myX, myY` (the ORIGINAL click) to both calls;
-            // each `GetTopLeftAndStyles` re-snaps from there.
-            let (mut res2, cue2) = edit::shift_trapdoor(
-                &mut app.world,
-                tx,
-                ty,
-                !above,
-                -1,
-                &blocked,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
+            // each `GetTopLeftAndStyles` re-snaps from there. The second call's
+            // drops spawn before its own Sound(8)/Sound(9) pitch, like the
+            // tall-gate arm.
+            let (mut res2, cue2) = shift(app, !above);
+            spawn_shift_drops(app, &res2.object_drops);
+            play_shift_cue(app, cue2, res2.refuse_cue);
+            cell_kills.append(&mut res2.cell_kills);
             if !res2.tail.is_blank() {
                 tails.push(std::mem::take(&mut res2.tail));
             }
             if res2.shifted {
-                // The first call refused (its fall-through 9 already played
-                // below); the second shifted — its 8 plays instead.
-                if let Some((cx, cy)) = res1.refuse_cue {
-                    app.audio.play_door_sound(
-                        false,
-                        cx as f32,
-                        cy as f32,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-                (res2, cue2, -1)
+                -1
             } else {
-                // Both refused: the C# plays the fall-through 9 inside EACH
-                // call (`:51594`) — two Door_Closed plays, in call order.
-                if let Some((cx, cy)) = res1.refuse_cue {
-                    app.audio.play_door_sound(
-                        false,
-                        cx as f32,
-                        cy as f32,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-                (res2, cue2, 0)
+                0
             }
         };
-        if let Some((cx, cy)) = cue {
-            // `:51470`/:51512/:51563 — the pitched 8 at the arm's position.
-            app.audio.play_door_sound(
-                true,
-                cx as f32,
-                cy as f32,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
-        } else if let Some((cx, cy)) = res.refuse_cue {
-            // `:51594` — the (second) fall-through refuse plays the pitched 9.
-            app.audio.play_door_sound(
-                false,
-                cx as f32,
-                cy as f32,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
-        }
         // W5-10 (F2) — `Player.cs:32600-32602`: the record uses `num24 != 0` (an
         // attempt shifted) and action `2 + (!flag3)` — 3 for the closed 386,
         // 2 for the open 387 — with the sign byte above.
@@ -1653,9 +1713,6 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             let action = if door_kind == Some(387) { 2 } else { 3 };
             app.send_door_toggle(action, tx, ty, attempt * side_sign);
         }
-        drops.extend(res.object_drops);
-        cell_kills.extend(res.cell_kills);
-        spawn_shift_drops(app, &drops);
         // c27867 — the closing row's cut/drip kills' `KillTile_DropItems`
         // (`WorldGen.cs:52094-52100`) resolve through `cell_drops` on the
         // same UpdatePlayers stream.
@@ -1844,19 +1901,14 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             if let Some(p) = app.player.as_mut() {
                 p.gamepad_enable_grapple_cooldown(); // `:32576`
             }
-            let (tile_kind, frame_x, frame_y) = app
-                .world
-                .tile(*x, *y)
-                .map(|t| (t.kind, t.frame_x, t.frame_y))
-                .unwrap_or((0, 0, 0));
             app.wiring.use_switch_monolith(&mut app.world, *x, *y);
-            // c24940 — `WorldGen.SwitchMonolith`'s tail
+            // c24940 / A05-0131 — `WorldGen.SwitchMonolith`'s tail
             // `NetMessage.SendTileSquare(-1, num3, num4, num, num2)`
-            // (`WorldGen.cs:51675`): the 2×3 anchor (3×3 for tile 733).
-            let w = if tile_kind == 733 { 3 } else { 2 };
-            let ax = *x - i32::from(frame_x / 18) % w;
-            let ay = *y - i32::from(frame_y / 18) % 3;
-            app.send_tile_square_echo(ax, ay, w, 3);
+            // (`WorldGen.cs:51675`): the core already queued the 2×3 anchor
+            // (3×3 for tile 733) in `Wiring::tile_square_echoes`; forward it
+            // through the role-aware `request_tile_square` (Client sends `20`,
+            // Host relays) so MP clients sync and the Host broadcasts once.
+            forward_tile_square_echoes(app);
             app.world_key = None;
             return true;
         }
@@ -2070,9 +2122,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             // `Player.cs:32679-32691`: the frameX flip runs in the core
             // dispatch; the arm sends `NetMessage.SendTileSquare(-1, myX,
             // myY)` (`:32688`), sets `flag2` and arms the quick-grapple
-            // lock (`:32689-32690`). c24940 — the 1×1 square rides the host
-            // echo (`app.send_tile_square_echo`, SP/client no-op).
-            app.send_tile_square_echo(tx, ty, 1, 1);
+            // lock (`:32689-32690`). A05-0131 — the 1×1 square rides the
+            // role-aware `request_tile_square` (client sends `20`, host relays).
+            app.request_tile_square(tx, ty, 1, 1);
             if let Some(p) = app.player.as_mut() {
                 p.gamepad_enable_grapple_cooldown(); // `:32690`
             }
@@ -2107,21 +2159,19 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 // `:32532-32533`: `WorldGen.SwitchMB` — the 2×2 frameX flip.
                 139 => {
                     app.wiring.switch_mb(&mut app.world, *x, *y, frame.0, frame.1);
-                    // c24940 — `SwitchMB`'s tail `SendTileSquare(-1, num,
-                    // num2, 2, 2)` (`WorldGen.cs:51527`) at the 2×2 anchor.
-                    let ax = *x - i32::from(frame.0 / 18) % 2;
-                    let ay = *y - i32::from(frame.1 / 18) % 2;
-                    app.send_tile_square_echo(ax, ay, 2, 2);
+                    // c24940 / A05-0131 — `SwitchMB`'s tail `SendTileSquare(-1,
+                    // num, num2, 2, 2)` (`WorldGen.cs:51527`) at the 2×2 anchor
+                    // is queued by the core; drain and forward role-aware.
+                    forward_tile_square_echoes(app);
                 }
                 // `:32570`: `WorldGen.SwitchFountain` — the 2×4 frameY flip.
                 207 => {
                     app.wiring
                         .switch_fountain(&mut app.world, *x, *y, frame.0, frame.1);
-                    // c24940 — `SwitchFountain`'s tail `SendTileSquare(-1,
-                    // num, num2, 2, 4)` (`WorldGen.cs:51725`) at the anchor.
-                    let ax = *x - i32::from(frame.0 / 18) % 2;
-                    let ay = *y - i32::from(frame.1 / 18) % 4;
-                    app.send_tile_square_echo(ax, ay, 2, 4);
+                    // c24940 / A05-0131 — `SwitchFountain`'s tail
+                    // `SendTileSquare(-1, num, num2, 2, 4)` (`WorldGen.cs:51725`)
+                    // is queued by the core; drain and forward role-aware.
+                    forward_tile_square_echoes(app);
                 }
                 // `:32577`: `WorldGen.SwitchMonolith` — and `:32576`'s
                 // `GamepadEnableGrappleCooldown` (`_quickGrappleCooldown = 3`,
@@ -2132,13 +2182,11 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                     }
                     app.wiring
                         .switch_monolith(&mut app.world, *x, *y, *kind, frame.0, frame.1);
-                    // c24940 — `SwitchMonolith`'s tail `SendTileSquare(-1,
-                    // num3, num4, num, num2)` (`WorldGen.cs:51675`): the
-                    // 2×3 anchor (3×3 for tile 733).
-                    let w = if *kind == 733 { 3 } else { 2 };
-                    let ax = *x - i32::from(frame.0 / 18) % w;
-                    let ay = *y - i32::from(frame.1 / 18) % 3;
-                    app.send_tile_square_echo(ax, ay, w, 3);
+                    // c24940 / A05-0131 — `SwitchMonolith`'s tail
+                    // `SendTileSquare(-1, num3, num4, num, num2)`
+                    // (`WorldGen.cs:51675`): queued by the core (2×3, 3×3 for
+                    // 733); drain and forward role-aware.
+                    forward_tile_square_echoes(app);
                 }
                 // `:32584`: `BirthdayParty.ToggleManualParty`
                 // (`BirthdayParty.cs:145-164`): c24941/c24942 — an MP client
@@ -2166,7 +2214,8 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                     {
                         let ax = *x - i32::from(frame.0 % 54 / 18);
                         let ay = *y - i32::from(frame.1 % 36 / 18);
-                        app.send_tile_square_echo(ax, ay, 3, 2);
+                        // A05-0131 — role-aware `20`: client sends, host relays.
+                        app.request_tile_square(ax, ay, 3, 2);
                     }
                 }
             }
@@ -2754,19 +2803,16 @@ fn cell_blocked_by_entity_peers(
     }
     for peer in peers.values() {
         // c24961 — `Collision.cs:1368-1374` loops every `Main.player` slot,
-        // so a live remote peer in the cell blocks it too. `net::PlayerNet`
-        // has no `ghost` flag yet (c0232 residual, same as
-        // `net_apply::entity_cell_blocked`): gated by `!dead`, the constant
-        // `WIDTH`×`HEIGHT` box at the truncated position.
-        if !peer.dead
-            && intersects(
-                peer.x as i32,
-                peer.y as i32,
-                crate::player::WIDTH as i32,
-                crate::player::HEIGHT as i32,
-            )
-        {
-            return true;
+        // so a live remote peer in the cell blocks it too. The C# gate is
+        // `active && !dead && !ghost` (`:1370`): `PlayerNet.control_flags_b`
+        // bit 6 is the synced ghost flag (`MessageBuffer.cs:1039`), and the
+        // box is the live `PlayerNet::hitbox()` (mount `PlayerSize` override
+        // included, same as `wiring::collect_entity_boxes`). C1017/C1018.
+        if !peer.dead && !peer.control_flags_b.get(6) {
+            let (px, py, pw, ph) = peer.hitbox();
+            if intersects(px, py, pw, ph) {
+                return true;
+            }
         }
     }
     npcs.iter().any(|n| {
@@ -2831,6 +2877,59 @@ mod entity_gate_peer_tests {
         assert!(
             !cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
             "a dead remote peer does not block"
+        );
+    }
+
+    /// C1017 — `Collision.EmptyTile` (`Collision.cs:1370`) skips a ghost
+    /// remote peer (`control_flags_b` bit 6, `MessageBuffer.cs:1039`).
+    #[test]
+    fn a5_c1017_ghost_remote_peer_does_not_block_entity_gate() {
+        let mut peers = std::collections::HashMap::new();
+        let mut ghost = crate::net::PlayerNet {
+            id: 4,
+            x: 10.0 * TILE_PX,
+            y: 19.0 * TILE_PX,
+            ..Default::default()
+        };
+        ghost.control_flags_b.set(6, true);
+        peers.insert(4, ghost);
+        assert!(
+            !cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
+            "a ghost remote peer is ignored by the entity gate"
+        );
+        peers.get_mut(&4).unwrap().control_flags_b.set(6, false);
+        assert!(
+            cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
+            "clearing the ghost bit makes the same peer block"
+        );
+    }
+
+    /// C1018 — the peer rectangle must be `PlayerNet::hitbox()` (live mount
+    /// size), not the fixed 20×42 constants: the Pixie mount (61, 8×14) box
+    /// stops blocking the neighbouring column/row the base box reaches.
+    #[test]
+    fn a5_c1018_peer_entity_gate_uses_mount_aware_hitbox() {
+        let mut peers = std::collections::HashMap::new();
+        let mut mounted = crate::net::PlayerNet {
+            id: 5,
+            x: 10.0 * TILE_PX,
+            y: 19.0 * TILE_PX,
+            mount_type: 61,
+            ..Default::default()
+        };
+        mounted.control_flags_b.set(7, true);
+        peers.insert(5, mounted);
+        assert!(
+            cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
+            "the mounted peer still blocks its own cell"
+        );
+        assert!(
+            !cell_blocked_by_entity_peers(None, &peers, &[], 11, 19),
+            "the 8px mount width does not reach column 11 (base 20px would)"
+        );
+        assert!(
+            !cell_blocked_by_entity_peers(None, &peers, &[], 10, 21),
+            "the 14px mount height does not reach row 21 (base 42px would)"
         );
     }
 }
@@ -5743,6 +5842,11 @@ mod tests {
             count: 0,
             prefix: 0,
         };
+        // Wait out the 20-tick `PlayDroppedItemAnimation` (`TEItemFrame.cs:168`):
+        // `UsingOrReusingItem` / `ItemTimeIsZero` gate the next click.
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        app.item_time = 0.0;
         assert!(interact_tile(&mut app, 10, 19), "removal click consumed");
         {
             let e = app.world.tile_entities.get_at(10, 19).expect("frame TE");
@@ -5797,8 +5901,8 @@ mod tests {
             .next()
             .expect("production part");
         let echo = prod
-            .find("app.send_tile_square_echo(tx, y, 1, 2);")
-            .expect("rocket 1x2 echo");
+            .find("app.request_tile_square(tx, y, 1, 2);")
+            .expect("rocket 1x2 square");
         let deact = prod
             .find("mt.flags &= !tr_core::tile::FLAG_ACTIVE;")
             .expect("rocket cell deactivation");
@@ -6025,5 +6129,340 @@ mod tests {
                 "door_helper {sig}: cleanup drops spawn before the pitched cue"
             );
         }
+    }
+
+    /// A05-0131 — every right-click / wiring `SendTileSquare(-1, ...)` in
+    /// doors.rs rides the role-aware `request_tile_square` (Client ->
+    /// `C2s::SectionRange`, Host relay), never the Host-only
+    /// `send_tile_square_echo` (which was a no-op on MP clients and, for the
+    /// `WorldGen.Switch*` arms, duplicated the `20` the Host's
+    /// `update_wiring` drain already broadcast). Source-scan on the
+    /// production text: the calls are pure send-half glue.
+    #[test]
+    fn a5_c0131_interact_tile_squares_are_role_aware() {
+        let src = include_str!("doors.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("doors production part");
+        assert!(
+            !prod.contains(".send_tile_square_echo("),
+            "no Host-only tile-square echo may remain in doors.rs (A05-0131)"
+        );
+        for call in [
+            // cannon 209 / arrow sign 510,511 / rocket 216 / candle /
+            // campfire 3x2 / held-item frame pair / switch drains
+            "app.request_tile_square(ax, ay, 4, 3);",     // Player.cs:33309-33312
+            "app.request_tile_square(ax, ay, 2, 2);",     // Player.cs:33365-33367
+            "app.request_tile_square(tx, y, 1, 2);",      // WorldGen.cs:62778
+            "app.request_tile_square(tx, ty, 1, 1);",     // Player.cs:32688
+            "app.request_tile_square(ax, ay, 3, 2);",     // Player.cs:32563
+            "app.request_tile_square(xx, yy, 1, 1);",     // A09-0084 pair
+            "app.request_tile_square(xx + 1, yy, 1, 1);", // A09-0084 pair
+            "app.request_tile_square(x, y, w, h);",       // drain helper
+        ] {
+            assert!(prod.contains(call), "missing role-aware square: {call}");
+        }
+        assert_eq!(
+            prod.matches("forward_tile_square_echoes(app);").count(),
+            4,
+            "monolith toggle + MB + fountain + monolith switch arms drain the core echo"
+        );
+        let helper = prod
+            .find("fn forward_tile_square_echoes(app: &mut App)")
+            .expect("drain helper present");
+        let helper_src = &prod[helper..];
+        assert!(
+            helper_src.contains("app.wiring.take_tile_square_echoes()"),
+            "the helper drains the core queue so update_wiring does not re-broadcast"
+        );
+        assert!(
+            helper_src.contains("app.request_tile_square(x, y, w, h);"),
+            "the drained core echo goes through the role-aware sender"
+        );
+    }
+
+    /// A05-0131 — with the `Wiring::net_mode` mirror live (MP Host/Client),
+    /// `WorldGen.SwitchMB` / `SwitchFountain` / `SwitchMonolith` queue their
+    /// `20` tail in `Wiring::tile_square_echoes`. The right-click arms drain
+    /// that queue in place (forwarding through `request_tile_square`), so the
+    /// later `update_wiring` drain finds nothing and the Host sends ONE
+    /// broadcast; the frames still flip on the local world.
+    #[test]
+    fn a5_c0131_switch_right_click_drains_core_tile_square_echo() {
+        let switch_app = |kind: u16, w: i32, h: i32, top: i32, net_mode: i32| {
+            let mut world = object_world();
+            for dx in 0..w {
+                for dy in 0..h {
+                    let (x, y) = (10 + dx, top + dy);
+                    set_tile(&mut world, x, y, kind);
+                    let i = world.index(x, y);
+                    world.tiles[i].frame_x = (dx * 18) as i16;
+                    world.tiles[i].frame_y = (dy * 18) as i16;
+                }
+            }
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = world;
+            let mut player = Player::spawn(&app.world);
+            player.x = 10.0 * TILE_PX;
+            player.y = top as f32 * TILE_PX;
+            app.player = Some(player);
+            // `update_wiring` mirrors `Main.netMode` into `Wiring::net_mode`
+            // (`Wiring.cs:77-88`); a client is 1, a host 2.
+            app.wiring.set_net_mode(net_mode);
+            app
+        };
+        // MB switch 139 (2x2, frameX flip ±36), Host mirror.
+        let mut app = switch_app(139, 2, 2, 18, 2);
+        assert!(interact_tile(&mut app, 10, 18), "MB click consumed");
+        assert_eq!(app.world.tile_frame_x(10, 18), 36, "SwitchMB flipped");
+        assert!(
+            app.wiring.take_tile_square_echoes().is_empty(),
+            "Host MB right-click must not leave a duplicate 20 for update_wiring"
+        );
+        // Fountain 207 (2x4, frameY flip ±72), Client mirror.
+        let mut app = switch_app(207, 2, 4, 16, 1);
+        assert!(interact_tile(&mut app, 10, 18), "fountain click consumed");
+        assert_eq!(app.world.tile_frame_y(10, 16), 72, "SwitchFountain flipped");
+        assert!(
+            app.wiring.take_tile_square_echoes().is_empty(),
+            "Client fountain right-click must not leave a dropped echo queued"
+        );
+        // Monolith 657 (2x3, frameY flip ±54), Client mirror — the
+        // `MonolithToggle` arm (`use_switch_monolith`).
+        let mut app = switch_app(657, 2, 3, 18, 1);
+        assert!(interact_tile(&mut app, 11, 19), "monolith click consumed");
+        assert_eq!(app.world.tile_frame_y(10, 18), 54, "SwitchMonolith flipped");
+        assert!(
+            app.wiring.take_tile_square_echoes().is_empty(),
+            "Client monolith right-click echo drained in place"
+        );
+        // SP mirror: the core queues nothing and the arm stays silent.
+        let mut app = switch_app(139, 2, 2, 18, 0);
+        assert!(interact_tile(&mut app, 10, 18));
+        assert_eq!(app.world.tile_frame_x(10, 18), 36, "SP SwitchMB flipped");
+        assert!(app.wiring.take_tile_square_echoes().is_empty());
+    }
+
+    /// C0561 — `Player.cs:32595-32599` + `WorldGen.cs:52125-52126`: the first
+    /// `ShiftTrapdoor` call runs in full before the mirrored retry — its
+    /// validate-square cleanup drops (`Item.NewItem` RNG) and its fall-through
+    /// `PlaySound(9)` pitch are spent BEFORE the second call, not after it.
+    #[test]
+    fn a5_c0561_trapdoor_refuse_drops_and_cue_precede_the_retry() {
+        // 386 2x2 at (10,18)-(11,19), but (11,19) is missing: the first call's
+        // validate kills the three remaining 386 cells and returns false (no
+        // cue); the retry starts on air and takes the `:52125` fall-through
+        // PlaySound(9) (Door_Closed).
+        let mut w = object_world();
+        for (x, y, fx, fy) in [
+            (10, 18, 0i16, 0i16),
+            (11, 18, 18, 0),
+            (10, 19, 0, 18),
+        ] {
+            set_tile(&mut w, x, y, 386);
+            let i = w.index(x, y);
+            w.tiles[i].frame_x = fx;
+            w.tiles[i].frame_y = fy;
+        }
+        w.frame_important[386] = true;
+        w.frame_important[387] = true;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.x = 4.0 * 16.0;
+        player.y = 18.0 * 16.0;
+        app.player = Some(player);
+        let before = app.audio.played_count();
+        assert!(interact_tile(&mut app, 10, 18), "the click is consumed");
+        assert!(
+            !app.world.tile(10, 18).is_some_and(|t| t.active() && t.kind == 386),
+            "the first call's validate cleanup killed the matching cells"
+        );
+        assert!(
+            !app.world.tile(10, 19).is_some_and(|t| t.active())
+                && !app.world.tile(11, 18).is_some_and(|t| t.active()),
+            "the first call refused instead of opening a trapdoor"
+        );
+        // `play_door_sound` has no cue-name witness (only its played counter);
+        // the first call early-returned with no cue, so the single delta is the
+        // retry's fall-through 9.
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the retry's fall-through 9 played"
+        );
+        // Source-scan the production arm: call1 -> its drops -> its cue -> retry
+        // -> its drops -> its cue (`Player.cs:32595-32599`).
+        let src = include_str!("doors.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("doors production part");
+        let arm_start = prod
+            .find("if matches!(door_kind, Some(386 | 387))")
+            .expect("386/387 arm present");
+        let arm_end = prod[arm_start..]
+            .find("if matches!(door_kind, Some(388 | 389))")
+            .expect("388/389 arm present")
+            + arm_start;
+        let arm = &prod[arm_start..arm_end];
+        let call1 = arm
+            .find("let (mut res1, cue1) = shift(app, above);")
+            .expect("first ShiftTrapdoor call");
+        let drops1 = arm
+            .find("spawn_shift_drops(app, &res1.object_drops);")
+            .expect("first call's drops");
+        let cue1 = arm
+            .find("play_shift_cue(app, cue1, res1.refuse_cue);")
+            .expect("first call's cue");
+        let call2 = arm
+            .find("let (mut res2, cue2) = shift(app, !above);")
+            .expect("retry ShiftTrapdoor call");
+        let drops2 = arm
+            .find("spawn_shift_drops(app, &res2.object_drops);")
+            .expect("retry's drops");
+        let cue2 = arm
+            .find("play_shift_cue(app, cue2, res2.refuse_cue);")
+            .expect("retry's cue");
+        assert!(
+            call1 < drops1 && drops1 < cue1 && cue1 < call2,
+            "the first call's drops and refuse cue are spent before the retry"
+        );
+        assert!(
+            call2 < drops2 && drops2 < cue2,
+            "the retry's drops spawn before its own cue pitch"
+        );
+    }
+
+    /// C0563 — `NPC.NewNPC` (`NPC.cs:81751`): the altar-summoned Golem 245 gets
+    /// `timeLeft = (int)(activeTime * 1.25)` = 937 (`Npc::NEW_NPC_TIME_LEFT`),
+    /// like the `SpawnOnPlayer` Golem arm; the Golem is not in
+    /// `DoesntDespawnToInactivity`, so without the stamp it never despawned.
+    #[test]
+    fn a5_c0563_golem_altar_stamps_new_npc_despawn_window() {
+        let mut w = World::new("t".into(), 64, 200);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
+        set_tile(&mut w, 12, 19, 237);
+        w.tile_mut(12, 19).unwrap().frame_x = 18;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.world.hard_mode = true;
+        app.world.downed_plant_boss = true;
+        let mut player = Player::spawn(&app.world);
+        player.x = 25.0 * TILE_PX;
+        player.y = 25.0 * TILE_PX;
+        app.player = Some(player);
+        assert!(spawn_golem_on_altar(&mut app), "the altar summon spawns the Golem");
+        let golem = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Golem)
+            .expect("the Golem is in the roster");
+        assert_eq!(
+            golem.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT,
+            "NewNPC timeLeft = (int)(activeTime * 1.25) = 937 (:81751)"
+        );
+        assert!(
+            !golem.doesnt_despawn_to_inactivity(false, false),
+            "the Golem rides the stock inactivity despawn clock"
+        );
+    }
+
+    /// C0564 — `TEItemFrame.PlaceItemInFrame` (`TEItemFrame.cs:166-169`):
+    /// `releaseUseItem = false; mouseInterface = true;
+    /// PlayDroppedItemAnimation(20)` (`Player.cs:5214-5239`: JustDroppedAnItem,
+    /// itemAnimation/itemTime 20, heldProj + aiStyle-61/160 interrupt).
+    /// `TEFoodPlatter.cs:149-151` sets only releaseUseItem + mouseInterface.
+    #[test]
+    fn a5_c0564_item_frame_place_plays_dropped_item_animation() {
+        let mut w = object_world();
+        for (x, y, fx, fy) in [
+            (10, 19, 0i16, 0i16),
+            (11, 19, 18, 0),
+            (10, 20, 0, 18),
+            (11, 20, 18, 18),
+        ] {
+            set_tile(&mut w, x, y, 395);
+            let i = w.index(x, y);
+            w.tiles[i].frame_x = fx;
+            w.tiles[i].frame_y = fy;
+        }
+        w.frame_important[395] = true;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.local_id = 0;
+        let mut player = Player::spawn(&app.world);
+        let held = app
+            .projectiles
+            .spawn(7, 0, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false)
+            .expect("held projectile slot");
+        let bobber_kind = (0..=2000u16)
+            .find(|&k| {
+                crate::projectile::proj_data(k).is_some_and(|d| d.ai_style == 61)
+            })
+            .expect("an aiStyle-61 projectile kind");
+        let bobber = app
+            .projectiles
+            .spawn(bobber_kind, 0, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false)
+            .expect("bobber slot");
+        let foreign = app
+            .projectiles
+            .spawn(bobber_kind, 7, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false)
+            .expect("foreign slot");
+        player.held_proj = held as i32;
+        app.player = Some(player);
+        app.world
+            .tile_entities
+            .place_unchecked(tr_core::tile_entities::TeKind::ItemFrame, 10, 19);
+        app.selected = 0;
+        app.inventory[0] = slot(3, 2);
+        app.item_time = 0.0;
+        assert!(interact_tile(&mut app, 10, 19), "frame click consumed");
+        assert_eq!(app.inventory[0].count, 1, "one stone spent");
+        assert_eq!(app.swing, 20.0 / 60.0, "SetItemAnimation(20)");
+        assert_eq!(app.swing_max, 20.0 / 60.0, "itemAnimationMax = 20");
+        assert_eq!(app.item_time, 20.0 / 60.0, "SetItemTime(20)");
+        assert!(
+            app.player.as_ref().unwrap().just_dropped_an_item,
+            "JustDroppedAnItem"
+        );
+        assert!(app.mouse_interface_now(), "player.mouseInterface = true");
+        assert!(!app.projectiles.slots()[held].active, "heldProj killed");
+        assert!(
+            !app.projectiles.slots()[bobber].active,
+            "owned aiStyle-61 projectile killed"
+        );
+        assert!(
+            app.projectiles.slots()[foreign].active,
+            "a foreign player's bobber survives"
+        );
+        // The 20-tick swing locks the frame interaction (`UsingOrReusingItem`
+        // gate at `Player.cs:32865` / the `ItemTimeIsZero` head of
+        // `PlaceItemInFrame`): no second placement can run inside the animation.
+        assert!(
+            !interact_tile(&mut app, 10, 19),
+            "the 20-tick swing refuses the immediate repeat click"
+        );
+        assert_eq!(app.inventory[0].count, 1, "no second stone spent");
+        // `TEFoodPlatter`: mouseInterface only, no drop animation.
+        let mut w = object_world();
+        set_tile(&mut w, 10, 19, 520);
+        w.frame_important[520] = true;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        app.world
+            .tile_entities
+            .place_unchecked(tr_core::tile_entities::TeKind::FoodPlatter, 10, 19);
+        app.selected = 0;
+        app.inventory[0] = slot(353, 2); // food
+        app.item_time = 0.0;
+        assert!(interact_tile(&mut app, 10, 19), "platter click consumed");
+        assert_eq!(app.inventory[0].count, 1, "one food spent");
+        assert_eq!(app.swing, 0.0, "the platter plays no drop animation");
+        assert_eq!(app.item_time, 0.0, "the platter sets no itemTime");
+        assert!(app.mouse_interface_now(), "the platter sets mouseInterface");
     }
 }

@@ -193,8 +193,11 @@ fn style10_core(
     let cycle_wrap = cycle + 50.0;
     let wake = 80.0f32;
     // `:21687-21690` — the skulls retarget every tick; the mimic only
-    // while its target is inactive/dead (flag12 || !active || dead).
-    if !is_mimic || player.dead {
+    // while its target is inactive/dead (flag12 || !active || dead). The
+    // C# `!Main.player[target].active` covers the 255 ClearTarget sentinel
+    // and any out-of-range slot.
+    let target_inactive = npc.target < 0 || npc.target >= 255;
+    if !is_mimic || target_inactive || player.dead {
         target_closest(npc, world, player);
     }
     // `:21691-21695` — the aim vector and its length (num147/num148).
@@ -319,7 +322,7 @@ fn style10_core(
     }
     // `:21813-21817` — a dead/inactive target: the flee vector along
     // the facing (`direction * num140 / 2`, `-num140 / 2` up).
-    if player.dead {
+    if npc.target < 0 || npc.target >= 255 || player.dead {
         dx = npc.facing as f32 * speed / 2.0;
         dy = (0.0 - speed) / 2.0;
     }
@@ -1045,5 +1048,23 @@ mod tests {
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         let out = style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
         assert_eq!(out.knock_back_resist, None, "the skulls never write kb");
+    }
+
+    /// C0314 — a freshly spawned WaterBoltMimic (target 255) and any
+    /// out-of-range/stale target slot must run `TargetClosest` while the
+    /// player is alive, mirroring `!Main.player[target].active`.
+    #[test]
+    fn a5_c0314_mimic_retargets_when_target_slot_inactive() {
+        let w = air();
+        let mut n = skull(WATER_BOLT_MIMIC, 1000.0, 1000.0);
+        assert_eq!(n.target, 255, "Npc::new ClearTarget sentinel");
+        let p = player_right(&n, &w, 400.0);
+        let mut rng = UnifiedRandom::new(0);
+        style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
+        assert_eq!(n.target, 0, "the fresh mimic targets the session player");
+        assert_eq!(n.old_target, 255, "oldTarget is the pre-AI latch (:91627)");
+        assert_eq!(n.facing, 1, "facing follows the player on the right");
+        assert_eq!(n.target_rect.2, p.width as i32);
+        assert!(n.target_rect.3 > 0);
     }
 }

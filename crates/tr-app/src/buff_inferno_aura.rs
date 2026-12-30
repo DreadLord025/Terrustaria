@@ -396,6 +396,12 @@ pub fn inferno_aura_scan_with_sink(
             // The aura must not lock the target's melee window
             // (`Player.cs:20592` has no `immune` write).
             npcs[idx].hurt_cd = prev_hurt_cd;
+            // `Player.cs:20597-20601`: `lastCreatureHit` is the struck NPC's
+            // banner index (`BannerSystem.NPCtoBanner(npc.BannerID())`) when
+            // `NPCtoBanner` answers >= 0 (`0` = no banner overwrites `-1` too).
+            if banner >= 0 {
+                p.last_creature_hit = banner;
+            }
             strikes.push(InfernoStrike { idx });
             // C# runs `ApplyDamageToNPC` per NPC inside the `k` loop
             // (`Player.cs:10308-10311`) -> `StrikeNPC_Inner`'s `HitEffect`
@@ -1018,6 +1024,32 @@ mod tests {
         assert_eq!(strikes.len(), 2, "both zombies struck");
         assert_eq!(order, vec![0, 1], "each landed strike drains per NPC, slot order");
         assert_eq!(texts.len(), 2, "one combat text per struck NPC");
+    }
+
+    /// A05 C0727 / `Player.cs:20597-20601`: `ApplyDamageToNPC` writes
+    /// `lastCreatureHit = BannerSystem.NPCtoBanner(npc.BannerID())` when the
+    /// banner index is >= 0 (Zombie net id 3 → banner 87).
+    #[test]
+    fn a5_c0727_inferno_strike_records_last_creature_hit() {
+        let mut p = player();
+        p.inferno = true;
+        assert_eq!(p.last_creature_hit, -1, "fresh player starts at -1");
+        let (cx, cy) = p.center();
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p,
+            &mut crate::projectile::ProjectilePool::new(),
+            &mut npcs,
+            true,
+            &metrics(),
+            &mut rng,
+            &mut texts,
+            None,
+        );
+        assert_eq!(strikes.len(), 1, "the strike landed");
+        assert_eq!(p.last_creature_hit, 87, "zombie banner id 87 (`:20597-20601`)");
     }
 
     /// A01-0004 / `Player.cs:10287-10311`: the Inferno (116) arm runs its NPC

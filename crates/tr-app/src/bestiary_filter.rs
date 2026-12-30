@@ -15,7 +15,7 @@
 //!
 //! Documented deviations (ANALYSIS "The bestiary grid/filters/sort (W4-e23)"):
 //! * `Alphabetical` approximates the C# `string.CompareTo` culture collation
-//!   (`SortingSteps.cs:140`) with [`compare_culture`] (case-folded primary,
+//!   (`SortingSteps.cs:140`) with [`culture_sort_key`] (case-folded primary,
 //!   apostrophe/hyphen dropped, raw tie-break): the engine has no ICU
 //!   dependency, so accented letters fall back to code-point order (c4259);
 //! * `BySearch` lowercases both sides (`Filters.cs:30`'s
@@ -418,6 +418,10 @@ pub struct SortKey<'a> {
     pub has_stats: bool,
     /// The localized name (`Language.GetTextValue(TypeName)`, `:136`).
     pub name: String,
+    /// Precomputed [`culture_sort_key`] of `name` — the `Alphabetical` step
+    /// compares these instead of rebuilding two Strings on every comparison
+    /// (`SortingSteps.cs:138-140` does no per-compare allocation).
+    pub name_sort_key: String,
     pub sorting_id: i32,
     pub stars: i32,
     pub damage: i32,
@@ -583,20 +587,23 @@ pub fn sort_key_with_scaling<'a>(
     // (`:18227-18522`), so Master (3.0) and the boss tweaks reorder the
     // `ByStat` steps exactly like the C#.
     let stats = sort_stats(entry, scaling, live_npcs, player_slots);
+    // `Alphabetical` compares the localized TypeName with NO unlock
+    // gate (`SortingSteps.cs:136`) — unlike the hover text's "???".
+    let name = {
+        let localized = crate::lang::npc_name(entry.net_id);
+        if localized.is_empty() {
+            entry.name.to_string()
+        } else {
+            localized
+        }
+    };
+    let name_sort_key = culture_sort_key(&name);
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
         has_stats: crate::bestiary::entry_has_stats(entry),
-        // `Alphabetical` compares the localized TypeName with NO unlock
-        // gate (`SortingSteps.cs:136`) — unlike the hover text's "???".
-        name: {
-            let localized = crate::lang::npc_name(entry.net_id);
-            if localized.is_empty() {
-                entry.name.to_string()
-            } else {
-                localized
-            }
-        },
+        name,
+        name_sort_key,
         sorting_id: sorting_id(entry.net_id),
         stars: crate::bestiary_data::rarity_stars(entry),
         damage: stats.damage,
@@ -643,7 +650,10 @@ pub fn compare_step(step: SortStep, x: &SortKey, y: &SortKey) -> Ordering {
         // `y.GetUnlockState().CompareTo(x...)` — known first (`:48`).
         SortStep::UnlockState => y.known.cmp(&x.known),
         SortStep::BestiarySortingId => x.sorting_id.cmp(&y.sorting_id), // `:77`
-        SortStep::Alphabetical => compare_culture(&x.name, &y.name),    // `:136`
+        SortStep::Alphabetical => x
+            .name_sort_key
+            .cmp(&y.name_sort_key)
+            .then_with(|| x.name.cmp(&y.name)), // `:136-140`
         SortStep::NetId => x.entry.net_id.cmp(&y.entry.net_id),         // `:31`
         SortStep::Attack => by_stat(|x, y| y.damage.cmp(&x.damage)),    // `:186`
         SortStep::Defense => by_stat(|x, y| y.defense.cmp(&x.defense)), // `:199`
@@ -660,15 +670,13 @@ pub fn compare_step(step: SortStep, x: &SortKey, y: &SortKey) -> Ordering {
 /// primary weight; this is what orders "Brain of Cthulhu" before
 /// "Brain Scrambler" in en-US, where ordinal puts 'S' (83) < 'o' (111));
 /// secondary key = the raw names (case/raw tie-break). Accented letters fall
-/// back to code-point order.
-fn compare_culture(a: &str, b: &str) -> Ordering {
-    let key = |s: &str| -> String {
-        s.chars()
-            .filter(|&c| c != '\'' && c != '-')
-            .flat_map(|c| c.to_lowercase())
-            .collect()
-    };
-    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
+/// back to code-point order. Computed once per [`SortKey`] (C0723), never per
+/// comparison.
+fn culture_sort_key(s: &str) -> String {
+    s.chars()
+        .filter(|&c| c != '\'' && c != '-')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 // --- EntrySorter (EntrySorter.cs) -------------------------------------------------
@@ -1166,15 +1174,65 @@ mod tests {
         let mut of = sort_key(entry(3), &tracker, false);
         let mut scr = sort_key(entry(3), &tracker, false);
         of.name = "Brain of Cthulhu".to_string();
+        of.name_sort_key = culture_sort_key(&of.name);
         scr.name = "Brain Scrambler".to_string();
+        scr.name_sort_key = culture_sort_key(&scr.name);
         assert_eq!(compare_step(SortStep::Alphabetical, &of, &scr), Ordering::Less);
         assert_eq!(compare_step(SortStep::Alphabetical, &scr, &of), Ordering::Greater);
         // A hyphen gets a near-zero primary weight ("Alien-Hornisse" == "Alienhornisse").
         let mut hy = sort_key(entry(3), &tracker, false);
         let mut plain = sort_key(entry(3), &tracker, false);
         hy.name = "Alien-Hornisse".to_string();
+        hy.name_sort_key = culture_sort_key(&hy.name);
         plain.name = "Alienhornisse".to_string();
+        plain.name_sort_key = culture_sort_key(&plain.name);
         assert_eq!(compare_step(SortStep::Alphabetical, &hy, &plain), Ordering::Less);
+    }
+
+    #[test]
+    fn a5_c0723_alphabetical_uses_precomputed_culture_key() {
+        // C0723: the culture key is built once when the SortKey is built and
+        // compared directly; only the raw-name tie-break reads `name`.
+        let tracker = WorldBestiary::new();
+        let key = sort_key(entry(3), &tracker, false);
+        assert_eq!(key.name_sort_key, culture_sort_key(&key.name));
+        assert_eq!(key.name_sort_key, key.name.to_lowercase());
+
+        // The primary key drops apostrophes/hyphens and case-folds.
+        assert_eq!(culture_sort_key("Alien-Hornisse"), "alienhornisse");
+        assert_eq!(culture_sort_key("Brain of Cthulhu"), "brain of cthulhu");
+        assert_eq!(culture_sort_key("Torch"), "torch");
+
+        // Comparison order is preserved: primary key, then raw tie-break.
+        let mut a = sort_key(entry(3), &tracker, false);
+        let mut b = sort_key(entry(3), &tracker, false);
+        a.name = "Brain of Cthulhu".to_string();
+        a.name_sort_key = culture_sort_key(&a.name);
+        b.name = "Brain Scrambler".to_string();
+        b.name_sort_key = culture_sort_key(&b.name);
+        assert_eq!(compare_step(SortStep::Alphabetical, &a, &b), Ordering::Less);
+        assert_eq!(compare_step(SortStep::Alphabetical, &b, &a), Ordering::Greater);
+
+        let mut c = sort_key(entry(3), &tracker, false);
+        let mut d = sort_key(entry(3), &tracker, false);
+        c.name = "Torch".to_string();
+        c.name_sort_key = culture_sort_key(&c.name);
+        d.name = "torch".to_string();
+        d.name_sort_key = culture_sort_key(&d.name);
+        assert_eq!(c.name_sort_key, d.name_sort_key);
+        assert_eq!(compare_step(SortStep::Alphabetical, &c, &d), Ordering::Less);
+
+        // Source pin: compare_step no longer calls a per-comparison key builder.
+        let src = include_str!("bestiary_filter.rs").replace("\r\n", "\n");
+        let head = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        let compare = &head[head.find("pub fn compare_step(").expect("compare_step")..
+            head.find("fn culture_sort_key(").expect("culture_sort_key")];
+        assert!(compare.contains("x\n            .name_sort_key\n            .cmp(&y.name_sort_key)"));
+        assert!(
+            !compare.contains("culture_sort_key("),
+            "compare_step must not rebuild the culture key per comparison"
+        );
+        assert!(!head.contains("fn compare_culture("));
     }
 
     #[test]

@@ -96,6 +96,27 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
+/// The walls the port's terrain pre-lays under every solid row below
+/// `top + 2` (`terrain.rs::fill_terrain`: dirt 2 / stone 1, plus sandstone
+/// 187 / hardened sand 216): the deviation counterpart of the C#'s
+/// `wall == 0` in passes before Cave Walls (same set as
+/// `spider_gem_moss.rs::BASELINE_WALLS`).
+const BASELINE_WALLS: [u16; 4] = [
+    super::WALL_STONE,
+    super::WALL_DIRT,
+    super::WALL_SANDSTONE,
+    216,
+];
+
+/// C# `tile.wall != 0` with the port's pre-laid baseline walls read as wall 0
+/// (mirrors `spider_gem_moss.rs::has_real_wall`; C0151).
+fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.wall != 0 && !BASELINE_WALLS.contains(&t.wall)
+}
+
 fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
@@ -3658,8 +3679,9 @@ fn place_campsite(
     for &(x, y) in &shape {
         clear_tile_keep(world, x, y);
         set_liquid(world, x, y, crate::tile::LiquidKind::Water, 0);
-        if world.tile(x, y).is_some_and(|t| t.wall == 0) {
-            // `OnlyWalls(0)` → `Actions.PlaceWall(type)` (`CampsiteBiome.cs:69`).
+        if !has_real_wall(world, x, y) {
+            // `OnlyWalls(0)` → `Actions.PlaceWall(type)` (`CampsiteBiome.cs:69`):
+            // wall 0 or a pre-laid baseline wall (C# wall 0 under the mountain).
             place_wall_action(world, rng, x, y, wall_type);
         }
     }
@@ -3760,7 +3782,8 @@ fn spike_solid_tile(world: &World, x: i32, y: i32, not_the_bees: bool) -> bool {
 /// the recursive `nextCount` order (left, right, up, down) over an explicit
 /// stack; only open cells enter the visited set (`:9577-9585`), so a solid
 /// boundary cell re-runs the counters per open neighbour, exactly like the
-/// C#. `jungle: false` bails on any non-zero wall (`:9539-9543`); `lavaOk`
+/// C#. `jungle: false` bails on any non-baseline non-zero wall (the port's
+/// pre-laid terrain walls 1/2/187/216 read as 0, `:9539-9543`); `lavaOk`
 /// never bails.
 fn spike_count_tiles(world: &World, x: i32, y: i32, not_the_bees: bool) -> (i32, i32) {
     const MAX_TILE_COUNT: i32 = 3500;
@@ -3790,7 +3813,7 @@ fn spike_count_tiles(world: &World, x: i32, y: i32, not_the_bees: bool) -> (i32,
             tiles = MAX_TILE_COUNT;
             continue;
         }
-        if t.wall != 0 {
+        if t.wall != 0 && !BASELINE_WALLS.contains(&t.wall) {
             tiles = MAX_TILE_COUNT;
             continue;
         }
@@ -6525,11 +6548,12 @@ fn dead_mans_good_spot(world: &World, x: i32, y: i32) -> bool {
     }
     // `:477-480`: countTiles(x, y, jungle: false, lavaOk: true) < 40 vetoes.
     // maxTileCount is 3500 at MicroBiomes time (`WorldGen.cs:19755`). The
-    // wall gate is the literal `wall != 0` bail (`WorldGen.cs:9539-9543`);
-    // the spider/moss baseline-wall adaptation does not apply to this caller
-    // (drain `a02-MB5-1`). At MicroBiomes time `Main.tileSolid[379]` is true
-    // (`WorldGen.cs:19748`), so active bubble 379 is solid (`WorldGen.cs:9577`).
-    let c = super::spider_gem_moss::count_tiles_bubble(world, x, y, true, 3500, true, true);
+    // wall gate is the non-strict baseline-wall-adapted reading: the port's
+    // pre-laid terrain walls 1/2/187/216 read as wall 0 (C0151), while any
+    // real wall (cave-wall pass / living wood 244) still bails to 3500. At
+    // MicroBiomes time `Main.tileSolid[379]` is true (`WorldGen.cs:19748`),
+    // so active bubble 379 is solid (`WorldGen.cs:9577`).
+    let c = super::spider_gem_moss::count_tiles_bubble(world, x, y, true, 3500, false, true);
     c.tiles >= 40
 }
 
@@ -8393,9 +8417,10 @@ mod tests {
     /// solid ceiling immediately — `yPush 0` — and the dart side-finds
     /// land on the walls 15-16 cells out), a solid floor row `y=504` for
     /// the explosive spots, and the style-1 gold chest 2×2 at `(450, 500)`
-    /// with its record. `dead_mans_good_spot` passes `strict_wall = true`, so
-    /// only a non-zero wall bails `count_tiles` at 3500 (`WorldGen.cs:9539-9543`);
-    /// the default wall 0 flood-fills the open pocket cells (well over the 40 gate).
+    /// with its record. `dead_mans_good_spot` passes `strict_wall = false` (the
+    /// baseline-wall adaptation, C0151), so the pre-laid walls 1/2/187/216 read
+    /// as wall 0 and the open pocket flood-fills (well over the 40 gate); only
+    /// a real wall bails `count_tiles` at 3500 (`WorldGen.cs:9539-9543`).
     fn dead_mans_world() -> World {
         let mut w = World::new("dmc".into(), 900, 800);
         for t in w.tiles.iter_mut() {
@@ -9015,11 +9040,15 @@ mod tests {
             "Main.cs:10522: tileSolid[225] = true at boot"
         );
         assert!(spike_solid_tile(&hive, 5, 5, true));
-        // `wall != 0` bails the non-jungle count (`WorldGen.cs:9539-9543`).
+        // Baseline pre-laid walls (1/2/187/216) read as wall 0 (C0151).
         let i = w.index(20, 20);
         w.tiles[i].wall = 1;
         let (tiles, _) = spike_count_tiles(&w, 11, 11, false);
-        assert_eq!(tiles, 3500, "a walled cell trips the maxTileCount bail");
+        assert_eq!(tiles, 1599, "a pre-laid baseline wall is not a real wall");
+        // A real wall bails the non-jungle count (`WorldGen.cs:9539-9543`).
+        w.tiles[i].wall = 3;
+        let (tiles, _) = spike_count_tiles(&w, 11, 11, false);
+        assert_eq!(tiles, 3500, "a real walled cell trips the maxTileCount bail");
     }
 
     #[test]
@@ -9892,5 +9921,122 @@ mod tests {
             &mut wb, &mut gv, flags, 200, 40, 21, 1, None, &mut rng
         ));
         assert!(!wb.tiles.iter().any(|t| t.active() && t.kind == 21));
+    }
+
+    // --- C0151: baseline pre-laid walls read as wall 0 -----------------------
+
+    #[test]
+    fn a5_c0151_spike_count_tiles_reads_baseline_walls_as_zero() {
+        // C0151 / `WorldGen.cs:9539-9543`: `countTiles(jungle: false)` bails on
+        // `wall != 0`. The port's `fill_terrain` pre-lays dirt/stone walls
+        // (1/2/187/216) under every solid row and carved air keeps them, so
+        // those baseline walls must read as wall 0; a real wall still bails.
+        let mut w = World::new("sp".into(), 60, 60);
+        for x in 0..60 {
+            for y in 0..60 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+                w.tiles[i].wall = [1u16, 2, 187, 216][((x + y) & 3) as usize];
+            }
+        }
+        for x in 10..50 {
+            for y in 10..50 {
+                let i = w.index(x, y);
+                let wall = w.tiles[i].wall;
+                w.tiles[i] = Tile::default();
+                // Carved air keeps its pre-laid baseline wall (`fill_terrain`).
+                w.tiles[i].wall = wall;
+            }
+        }
+        let c = w.index(30, 30);
+        w.tiles[c].kind = 70;
+        w.tiles[c].flags |= FLAG_ACTIVE;
+        assert_eq!(
+            spike_count_tiles(&w, 11, 11, false),
+            (1599, 4),
+            "baseline walls 1/2/187/216 read as wall 0"
+        );
+        // A real wall bails the non-jungle count to maxTileCount.
+        let i = w.index(20, 20);
+        w.tiles[i].wall = 3;
+        assert_eq!(spike_count_tiles(&w, 11, 11, false).0, 3500);
+    }
+
+    #[test]
+    fn a5_c0151_campsite_writes_over_baseline_walls_not_real_ones() {
+        // C0151 / `CampsiteBiome.cs:69`: `OnlyWalls(0)` → `PlaceWall(type)`.
+        // `clear_tile_keep` keeps the wall, so in the port the pre-laid
+        // baseline wall (1/2/187/216) must read as wall 0 and be overwritten
+        // by the campsite wall family 196..=199; a real wall survives.
+        let build = |wall: u16| {
+            let mut w = World::new("cp".into(), 400, 400);
+            for x in 0..400 {
+                for y in 100..400 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                    w.tiles[i].wall = wall;
+                }
+            }
+            w.world_surface = 50.0;
+            w.rock_layer = 100.0;
+            w
+        };
+        for baseline in [1u16, 2, 187, 216] {
+            let mut w = build(baseline);
+            let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
+            assert!(place_campsite(&mut w, 200, 120, &mut protected, &mut Rng(5)));
+            assert!(
+                w.tiles.iter().any(|t| (196..=199).contains(&t.wall)),
+                "baseline wall {baseline} reads as 0 and gets the campsite wall family"
+            );
+        }
+        let mut real = build(15);
+        let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
+        assert!(place_campsite(&mut real, 200, 120, &mut protected, &mut Rng(5)));
+        assert!(
+            !real.tiles.iter().any(|t| (196..=199).contains(&t.wall)),
+            "a real wall (mud 15) blocks OnlyWalls(0) and survives"
+        );
+        assert!(real.tiles.iter().any(|t| t.wall == 15));
+    }
+
+    #[test]
+    fn a5_c0151_dead_mans_good_spot_counts_baseline_wall_pockets() {
+        // C0151 / `DeadMansChestBiome.cs:478`: `countTiles(jungle: false,
+        // lavaOk: true) < 40` vetoes. The port's baseline walls (1/2/187/216)
+        // must read as wall 0: a tiny 8-cell pocket with baseline walls counts
+        // 8 and is rejected (the old strict reading bailed to 3500 and passed).
+        let mut w = dead_mans_world();
+        for x in 435..=464 {
+            for y in 496..=515 {
+                let keep = (450..=451).contains(&x) && (500..=503).contains(&y);
+                let i = w.index(x, y);
+                if !keep {
+                    w.tiles[i] = Tile::default();
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+                w.tiles[i].wall = [1u16, 2, 187, 216][((x + y) & 3) as usize];
+            }
+        }
+        assert!(
+            !dead_mans_good_spot(&w, 450, 500),
+            "8 open cells < 40 under baseline walls 1/2/187/216"
+        );
+        // A real wall at the start cell still bails countTiles to 3500 (>= 40),
+        // matching the C# `wall != 0` arm.
+        let i = w.index(450, 500);
+        w.tiles[i].wall = 3;
+        assert!(dead_mans_good_spot(&w, 450, 500));
+
+        // The full 30x20 cavern with baseline walls counts its open cells and
+        // passes the >= 40 gate.
+        let mut full = dead_mans_world();
+        for t in full.tiles.iter_mut() {
+            t.wall = if t.active() { 1 } else { 2 };
+        }
+        assert!(dead_mans_good_spot(&full, 450, 500));
     }
 }

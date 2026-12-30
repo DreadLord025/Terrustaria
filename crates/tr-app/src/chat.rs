@@ -978,6 +978,9 @@ pub struct ChatLine {
     lines: Vec<String>,
     /// The wrapped rows as spans — what the draw walks (`:83`).
     span_lines: Vec<Vec<ChatSpan>>,
+    /// The cached drawn rows, rebuilt whenever the wrapped rows change so
+    /// `visible_lines` can hand out borrowed rows with no per-frame clones.
+    rows: Vec<ChatRow>,
     /// `ChatHelper.SendChatMessageToClient` vs `BroadcastChatMessage`
     /// (`ChatHelper.cs:15-65`): false for a targeted command's output (the
     /// host relay must not fan it out) — F10.
@@ -1045,6 +1048,19 @@ impl ChatLine {
             .map(Vec::as_slice)
             .unwrap_or(&self.spans)
     }
+
+    /// Rebuilds the cached inversey-indexed draw rows from `lines` /
+    /// `span_lines` (called on construction and after every re-wrap).
+    fn rebuild_rows(&mut self) {
+        let rows: Vec<ChatRow> = (0..self.line_count())
+            .map(|row| ChatRow {
+                text: self.line_text(row).to_string(),
+                color: self.color,
+                spans: self.line_spans(row).to_vec(),
+            })
+            .collect();
+        self.rows = rows;
+    }
 }
 
 /// One drawn line of [`ChatMonitor::visible_lines`] — `RemadeChatMonitor.DrawChat`'s
@@ -1055,6 +1071,43 @@ pub struct ChatRow {
     pub color: [u8; 3],
     /// The colour-coded snippets this row draws (`ChatManager.cs:239-244`).
     pub spans: Vec<ChatSpan>,
+}
+
+/// The [`ChatMonitor::visible_lines`] iterator: yields borrowed rows from the
+/// containers' cached `rows` (no per-frame allocation or span cloning — the
+/// C# `DrawChat` reads `GetSnippetWithInversedIndex`'s cached array directly).
+pub struct VisibleLines<'a> {
+    messages: &'a [ChatLine],
+    drawing_player_chat: bool,
+    container: usize,
+    row_in_container: usize,
+    shown: usize,
+}
+
+impl<'a> Iterator for VisibleLines<'a> {
+    type Item = &'a ChatRow;
+
+    fn next(&mut self) -> Option<&'a ChatRow> {
+        if self.shown >= SHOW_COUNT {
+            return None;
+        }
+        loop {
+            let message = self.messages.get(self.container)?;
+            if !(self.drawing_player_chat || message.can_be_shown_when_chat_is_closed()) {
+                return None;
+            }
+            let count = message.line_count();
+            if self.row_in_container >= count {
+                self.container += 1;
+                self.row_in_container = 0;
+                continue;
+            }
+            let row = self.row_in_container;
+            self.row_in_container += 1;
+            self.shown += 1;
+            return Some(&message.rows[row]);
+        }
+    }
 }
 
 /// `ChatManager.LayoutSnippets` (`ChatManager.cs:132-179`) over the chat
@@ -1523,24 +1576,24 @@ impl ChatMonitor {
             .relay_out
             .as_ref()
             .map(|_| (original.clone(), color, wire_text.clone(), broadcast));
-        self.messages.insert(
-            0,
-            ChatLine {
-                parse_text: raw,
-                original,
-                text,
-                color,
-                time_left: MESSAGE_SHOW_TIME,
-                spans,
-                broadcast,
-                wire_text,
-                lines,
-                span_lines,
-                wrap_width,
-                prepared_with_font: false,
-                width_limit,
-            },
-        );
+        let mut line = ChatLine {
+            parse_text: raw,
+            original,
+            text,
+            color,
+            time_left: MESSAGE_SHOW_TIME,
+            spans,
+            broadcast,
+            wire_text,
+            lines,
+            span_lines,
+            rows: Vec::new(),
+            wrap_width,
+            prepared_with_font: false,
+            width_limit,
+        };
+        line.rebuild_rows();
+        self.messages.insert(0, line);
         while self.messages.len() > MESSAGE_CAP {
             self.messages.pop();
         }
@@ -1640,6 +1693,7 @@ impl ChatMonitor {
                 .collect();
             line.wrap_width = width_limit;
             line.prepared_with_font = font.is_some();
+            line.rebuild_rows();
         }
     }
 
@@ -1684,6 +1738,7 @@ impl ChatMonitor {
                     .collect();
                 line.wrap_width = limit;
                 line.prepared_with_font = font.is_some();
+                line.rebuild_rows();
             }
         }
     }
@@ -1891,7 +1946,7 @@ impl ChatMonitor {
     /// rows (`:90-96`) in **inversed** order (`GetSnippetWithInversedIndex`,
     /// `ChatMessageContainer.cs:54-58`): row 0 is the container's last wrapped
     /// line — the bottom screen row (`chat_row_anchor` puts row 0 lowest).
-    pub fn visible_lines(&self, drawing_player_chat: bool) -> impl Iterator<Item = ChatRow> {
+    pub fn visible_lines(&self, drawing_player_chat: bool) -> VisibleLines<'_> {
         let mut container = 0usize;
         let mut skip = self.start_line;
         let mut row_in_container = 0usize;
@@ -1908,29 +1963,13 @@ impl ChatMonitor {
                 skip = 0;
             }
         }
-        let mut rows = Vec::new();
-        let mut shown = 0usize;
-        while shown < SHOW_COUNT && container < self.messages.len() {
-            let message = &self.messages[container];
-            if !(drawing_player_chat || message.can_be_shown_when_chat_is_closed()) {
-                break;
-            }
-            let count = message.line_count();
-            while row_in_container < count && shown < SHOW_COUNT {
-                rows.push(ChatRow {
-                    text: message.line_text(row_in_container).to_string(),
-                    color: message.color,
-                    spans: message.line_spans(row_in_container).to_vec(),
-                });
-                row_in_container += 1;
-                shown += 1;
-            }
-            if row_in_container >= count {
-                container += 1;
-                row_in_container = 0;
-            }
+        VisibleLines {
+            messages: &self.messages,
+            drawing_player_chat,
+            container,
+            row_in_container,
+            shown: 0,
         }
-        rows.into_iter()
     }
 
     /// `DoUpdate_HandleChat`'s send arm (`Main.cs:18355-18364`): the
@@ -2082,7 +2121,7 @@ impl ChatMonitor {
                 // dead players are silenced (`:12-16`), the pick is
                 // `NextFromList(RPSRock, RPSPaper, RPSScissors)` (`:23`)
                 // shown as the 360-tick emote bubble.
-                if player.is_some_and(|p| p.dead) {
+                if self.net_mode != 2 && player.is_some_and(|p| p.dead) {
                     return;
                 }
                 // `Main.rand.NextFromList<int>(37, 38, 36)` (`RockPaperScissorsCommand.cs:23`).
@@ -2104,8 +2143,9 @@ impl ChatMonitor {
             "Emoji" => {
                 // `EmojiCommand.ProcessOutgoingMessage` (`:44-72`): the int
                 // parse first, then the name table; a dead player is
-                // silenced (`:46-49`), a bad argument just consumes.
-                if player.is_some_and(|p| p.dead) {
+                // silenced (`:46-49`, unless the host `Main.netMode == 2`), a
+                // bad argument just consumes.
+                if self.net_mode != 2 && player.is_some_and(|p| p.dead) {
                     return;
                 }
                 if let Some(id) = resolve_emoji_argument(text) {
@@ -2883,7 +2923,7 @@ mod tests {
         // The 10-row cap keeps the FIRST ten lines (`WordwrapStringSmart`'s
         // `.Take(maxLines)`), bottom-up through the inversed index.
         assert_eq!(chat.messages[0].line_count(), MAX_CHAT_LINES);
-        let rows: Vec<String> = chat.visible_lines(true).map(|r| r.text).collect();
+        let rows: Vec<String> = chat.visible_lines(true).map(|r| r.text.clone()).collect();
         assert_eq!(rows.len(), MAX_CHAT_LINES);
         // Row 0 is the container's last kept line (index 9 = BossDamage).
         assert_eq!(
@@ -3202,7 +3242,7 @@ mod tests {
         // `GetSnippetWithInversedIndex` (`ChatMessageContainer.cs:54-58`):
         // row 0 is the LAST wrapped line (the bottom screen row), so the
         // drawn order is bottom-up: "cccc" first, then "aaaa bbbb ".
-        let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text.clone()).collect();
         assert_eq!(rows, ["cccc", "aaaa bbbb "]);
         // A wider live limit folds it back to one row.
         chat.prepare_wrap(None, 400);
@@ -3220,7 +3260,7 @@ mod tests {
         chat.open = true;
         chat.new_text_with_limit("aaaa bbbb cccc", COLOR_DEATH, 80);
         assert_eq!(chat.messages[0].line_count(), 2);
-        let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text.clone()).collect();
         assert_eq!(rows, ["cccc", "aaaa bbbb "]);
         // `OnWidthLimitChanged` invalidates only `-1` containers (`:37-43`),
         // so a live-width draw pass leaves the fixed width untouched.
@@ -3252,7 +3292,7 @@ mod tests {
         }
         chat.prepare_wrap(None, 80);
         assert!(chat.total_lines() > SHOW_COUNT, "each message wraps");
-        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text.clone()).collect();
         assert_eq!(shown.len(), SHOW_COUNT);
         // Bottom row first: the newest container's OWN last wrapped line is
         // row 0, then its earlier lines upward, then the older containers.
@@ -3286,7 +3326,7 @@ mod tests {
         assert!(chat.total_lines() > SHOW_COUNT + 1);
         // Set the line offset directly (the clamp allows it for this log).
         chat.start_line = 1;
-        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text.clone()).collect();
         let newest = &chat.messages[0].lines;
         assert_eq!(shown[0], newest[newest.len() - 2], "second-to-last line");
         assert!(
@@ -4383,5 +4423,63 @@ mod tests {
         assert_eq!(chat.messages[0].wrap_width, 600);
         assert_eq!(chat.messages[2].spans[0].color, [200, 200, 200]);
         assert_eq!(chat.messages[2].lines.len(), 1);
+    }
+
+    /// A05 C0731 — `RemadeChatMonitor.DrawChat` reads the cached
+    /// `GetSnippetWithInversedIndex` rows instead of cloning them per frame:
+    /// `visible_lines` must yield borrows of the container's cached rows, and
+    /// re-wrapping must refresh that cache in place.
+    #[test]
+    fn a5_c0731_visible_lines_borrows_cached_rows() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("aaaa bbbb cccc", COLOR_DEATH);
+        chat.prepare_wrap(None, 80);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        assert_eq!(chat.messages[0].rows.len(), 2);
+        let row = chat.visible_lines(true).next().unwrap();
+        assert!(
+            std::ptr::eq(row, &chat.messages[0].rows[0]),
+            "the row is borrowed from the cached container rows (no per-frame clone)"
+        );
+        assert_eq!(row.text, "cccc");
+        assert_eq!(row.color, COLOR_DEATH);
+        // Re-wrap refreshes the cached rows.
+        chat.prepare_wrap(None, 400);
+        assert_eq!(chat.messages[0].line_count(), 1);
+        assert_eq!(chat.messages[0].rows.len(), 1);
+        let rows: Vec<_> = chat.visible_lines(true).collect();
+        assert_eq!(rows.len(), 1);
+        assert!(std::ptr::eq(rows[0], &chat.messages[0].rows[0]));
+        assert_eq!(rows[0].text, "aaaa bbbb cccc");
+    }
+
+    /// A05 C0732 — `RockPaperScissorsCommand.ProcessOutgoingMessage`
+    /// (`:14`) and `EmojiCommand.ProcessOutgoingMessage` (`:48`) gate on
+    /// `Main.netMode != 2 && Main.LocalPlayer.dead`: a listen host
+    /// (`net_mode == 2`) may run `/rps` and `/emoji` while dead; single-player
+    /// and clients still silence the dead player.
+    #[test]
+    fn a5_c0732_rps_emoji_dead_gate_exempts_host() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut dead = crate::player::Player::spawn(&tr_core::World::new("t".into(), 64, 800));
+        dead.dead = true;
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut emotes = crate::emotes::EmoteSystem::default();
+        let mut sp = ChatMonitor::default();
+        sp.execute_command_with_deaths("RPS", "", "Belsin", &mut rng, &mut emotes, Some(&dead), None);
+        assert_eq!(sp.pending_npc_emote_react, None, "SP dead player silenced");
+        sp.execute_command_with_deaths("Emoji", "heart", "Belsin", &mut rng, &mut emotes, Some(&dead), None);
+        assert_eq!(sp.pending_npc_emote_react, None, "SP dead player silenced");
+        let mut host = ChatMonitor::default();
+        host.net_mode = 2;
+        host.execute_command_with_deaths("RPS", "", "Belsin", &mut rng, &mut emotes, Some(&dead), None);
+        let pick = host
+            .pending_npc_emote_react
+            .expect("a dead listen host can /rps (`Main.netMode != 2`)");
+        assert!([36, 37, 38].contains(&pick));
+        host.execute_command_with_deaths("Emoji", "heart", "Belsin", &mut rng, &mut emotes, Some(&dead), None);
+        assert_eq!(host.pending_npc_emote_react, Some(0), "a dead listen host can /emoji");
     }
 }

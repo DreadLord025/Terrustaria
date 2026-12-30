@@ -111,20 +111,38 @@ pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: Str
 }
 
 /// `IngameUIWindows.CloseAll(quiet: true)` (`IngameUIWindows.cs:10-70`) —
-/// the port's live windows, ALL quiet (no cue): the fullscreen map
-/// (`:12-19`), the fancy-UI bestiary (`:28-31`), the talk latch + the chat
-/// text (`:33-41`), the sign close (`:43` — `Main.LocalPlayer.CloseSign
-/// (quiet)`), the hair window (`:44` — `Main.CancelHairWindow(quiet)`), the
-/// chest (`:50-57`), the inventory (`:58-65`), the shop index (`:66` —
-/// `Main.SetNPCShopIndex(0)`) + the crafting panel (`:68`). The clothes/
-/// building/capture/tile-entity windows have no port state.
+/// the port's live windows: the fullscreen map (`:12-19`), the options
+/// window (`:24-27` — `IngameOptions.Close(quiet)`), the fancy-UI bestiary
+/// (`:28-31`), the capture manager (`:32` — `CaptureManager.Active = false`),
+/// the talk latch + the chat text (`:33-41`), the sign close (`:43` —
+/// `Main.LocalPlayer.CloseSign(quiet)`), the hair window (`:44` —
+/// `Main.CancelHairWindow(quiet)`), the chest (`:50-57`), the inventory
+/// (`:58-65`), the shop index (`:66` — `Main.SetNPCShopIndex(0)`) + the
+/// crafting panel (`:68`). The clothes/building/tile-entity windows have no
+/// port state (A5-C0489: the options + capture arms were missing here while
+/// the twin `App::close_all_ingame_windows` already had them).
 pub(crate) fn close_all_windows_quiet(app: &mut App) {
     if let Some(m) = app.map.as_mut() {
         m.set_open(false);
     }
+    // `:24-27` — `if (Main.ingameOptionsWindow) IngameOptions.Close(quiet)`:
+    // only when the key-rebind grab is idle (`Main.setKey == -1`, the port's
+    // `controls.listening.is_none()`, `IngameOptions.cs:99-111`); quiet
+    // suppresses the sound 11 but `Main.SaveSettings()` still runs.
+    if app.ingame_options.open && app.ingame_options.controls.listening.is_none() {
+        app.ingame_options.close();
+        let _ = app.settings.save();
+    }
     // `IngameFancyUI.Close(quiet)` → `SetState(null)` → `Deactivate` → `OnDeactivate` (A08-0165).
     app.bestiary_ui.search.on_deactivate();
     app.bestiary_open = false;
+    // `:32` — `CaptureManager.Instance.Active = false`: the setter's own
+    // `ToggleCamera(false)` active-edge cue (sound 11) is NOT gated by
+    // `quiet` in C# (`CaptureManager.cs:29-42`, `CaptureInterface.cs`
+    // `ToggleCamera`), so the returned cue plays when capture was active.
+    if let Some(cue) = app.capture.set_active(false) {
+        app.audio.play_menu(cue);
+    }
     // `:33-42` — `if (talkNPC >= 0) SetTalkNPC(-1)`: the seam resets the
     // `NotInShop` shopping settings (`Player.cs:4371-4374`), not a bare latch.
     if app.talk_npc.is_some() {
@@ -226,27 +244,18 @@ pub(crate) fn read_sign(world: &mut World, i: i32, j: i32, create_if_missing: bo
 }
 
 /// `Player.OpenSign` (`Player.cs:33862-33871`): `IngameUIWindows.CloseAll
-/// (quiet: true)` first (the port's live pieces: the fullscreen map, the
-/// options window, the emotes wheel and the talk latch — the building mode
-/// and capture manager have no port state), then for `s >= 0` sound 10, the
-/// index latch and `Main.npcChatText = Main.sign[s].text` (the read
-/// display).
+/// (quiet: true)` first (the fullscreen map, the options window, the
+/// capture manager, the bestiary and the talk latch all ride
+/// [`close_all_windows_quiet`]), then for `s >= 0` sound 10, the index latch
+/// and `Main.npcChatText = Main.sign[s].text` (the read display).
 pub(crate) fn open_sign(app: &mut App, s: i32) {
-    // `IngameUIWindows.CloseAll(quiet: true)` — the W4-e10 pieces: the
-    // fullscreen map, the bestiary, the talk latch + chat text, the chest,
-    // the inventory, the shop index and the crafting panel.
+    // `IngameUIWindows.CloseAll(quiet: true)` — the W4-e10 pieces (fullscreen
+    // map, bestiary, talk latch + chat text, chest, inventory, shop index,
+    // crafting panel) plus the W4-f22/C0489 pieces (options window close,
+    // capture deactivation).
     close_all_windows_quiet(app);
-    // The W4-f22 pieces of the same C# close: the options window and the
-    // emotes wheel (plus the fancy-UI close's bestiary-selection drop).
-    // `IngameUIWindows.cs:24-27` — `if (Main.ingameOptionsWindow)
-    // IngameOptions.Close(quiet)`; `IngameOptions.cs:99-111` saves only
-    // when `Main.setKey == -1` (the port's `controls.listening.is_none()`).
-    if app.ingame_options.open && app.ingame_options.controls.listening.is_none() {
-        app.ingame_options.close();
-        // `IngameOptions.Close(quiet: true)` (`:99-111`) still runs
-        // `Main.SaveSettings()` (`:109`) — the quiet flag only mutes sound 11.
-        let _ = app.settings.save();
-    }
+    // The W4-f22 piece of the same C# close that still lives outside it: the
+    // emotes wheel.
     app.emotes.close();
     app.bestiary_selected = None;
     if s >= 0 {
@@ -726,6 +735,43 @@ mod tests {
         assert!(app.npc_chat_text.is_empty(), "`:33854` npcChatText cleared");
         assert!(!app.sign_editing(), "`:33853` Main.editSign = false");
         assert_eq!(app.audio.played_count(), before, "quiet: no sound 11");
+    }
+
+    /// A5-C0489 — `IngameUIWindows.CloseAll` (`IngameUIWindows.cs:24-27`,
+    /// `:32`): the quiet helper closes the in-game options window
+    /// (`IngameOptions.Close(quiet)`, gated on `Main.setKey == -1`) and
+    /// deactivates capture (`CaptureManager.Instance.Active = false`), the
+    /// two arms it omitted while `open_sign` compensated piecemeal and its
+    /// twin `close_all_ingame_windows` had both.
+    #[test]
+    fn a5_c0489_close_all_windows_quiet_closes_options_and_capture() {
+        let mut app = sign_app_with_record();
+        app.ingame_options.open();
+        assert!(app.ingame_options.open);
+        assert_eq!(app.capture.set_active(true).as_deref(), Some("Menu_Open"));
+        assert!(app.capture.interface.active);
+        let before = app.audio.played_count();
+        close_all_windows_quiet(&mut app);
+        assert!(!app.ingame_options.open, "`:24-27` IngameOptions.Close(quiet)");
+        assert!(!app.capture.interface.active, "`:32` CaptureManager.Active = false");
+        // `ToggleCamera(false)`'s own active-edge sound 11 is not gated by
+        // `quiet` in C# (`CaptureInterface.ToggleCamera`), same as clicks.rs.
+        assert_eq!(app.audio.played_count(), before + 1);
+        // Second call: capture is already off and options already closed.
+        let mid = app.audio.played_count();
+        close_all_windows_quiet(&mut app);
+        assert_eq!(app.audio.played_count(), mid, "no active edge, no cue");
+
+        // `Main.setKey != -1` (a listening key-rebind row): IngameOptions.Close
+        // refuses to close the window (`IngameOptions.cs:99-101`).
+        app.ingame_options.open();
+        app.ingame_options.controls.listening =
+            Some(("sp1", crate::input_profiles::InputMode::Keyboard));
+        close_all_windows_quiet(&mut app);
+        assert!(app.ingame_options.open, "Close blocked while rebinding");
+        app.ingame_options.controls.listening = None;
+        close_all_windows_quiet(&mut app);
+        assert!(!app.ingame_options.open);
     }
 
     /// W4-e10 — `Player.CloseSign` (`Player.cs:33848-33860`): a live latch

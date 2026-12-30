@@ -93,13 +93,36 @@ fn is_bucket(kind: u16) -> bool {
     )
 }
 
+/// The live held item — `Player.inventory[selectedItem]` (`HeldItem`,
+/// `Player.cs:3840`). While the cursor stack owns the live slot
+/// (`PickItemSelectionOverride` sets `selectedItem = 58`, `:17511-17517`;
+/// `inventory[58] = Main.mouseItem.Clone()`, `:5125`), the port's override is
+/// `SelectionState::cursor_selected` + `app.mouse_item`.
+fn held_item(app: &App) -> ItemSlot {
+    if app.selection.cursor_selected {
+        app.mouse_item
+    } else {
+        app.inventory[app.selected]
+    }
+}
+
+/// Mutable live held slot for `sItem.stack--` (`Player.cs:46833`/`:46838`/
+/// `:46847`/`:46918`/`:46938`/`:46958`) and the `TurnToAir` cleanup.
+fn held_item_mut(app: &mut App) -> &mut ItemSlot {
+    if app.selection.cursor_selected {
+        &mut app.mouse_item
+    } else {
+        &mut app.inventory[app.selected]
+    }
+}
+
 /// `Player.ItemCheck_UseBuckets` (`Player.cs:46795-46981`). Returns `true`
 /// when the held item is a bucket/sponge (the caller consumes the tick — the
 /// C# bucket has `damage = -1`, no pick/axe/hammer and no `createTile`, so it
 /// never mines, melees or places; the bug-net precedent). The swing start is
 /// the generic autoReuse use-start, NOT reach-gated; the liquid action is.
 pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
-    let held = app.inventory[app.selected];
+    let held = held_item(app);
     if !is_bucket(held.kind) {
         return false;
     }
@@ -124,7 +147,7 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
         // clears the emptied slot to `EMPTY_SLOT` at the swing end, the
         // `TurnToAir` tick (`Player.cs:43234-43238`).
         if app.swing <= 0.0 {
-            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+            *held_item_mut(app) = crate::item::EMPTY_SLOT;
             return false;
         }
         return true;
@@ -402,7 +425,7 @@ fn bucket_place(app: &mut App, tx: i32, ty: i32, held: ItemSlot, target: tr_core
 /// `:42824-42828`); a zero count reads as air to the hand-back's selected-slot
 /// arm, exactly like `Item.IsAir` (`Item.cs:385-395`).
 fn consume_one(app: &mut App) {
-    let slot = &mut app.inventory[app.selected];
+    let slot = held_item_mut(app);
     slot.count = slot.count.saturating_sub(1);
 }
 
@@ -426,10 +449,11 @@ fn put_item_from_usage(app: &mut App, kind: u16) {
             return;
         }
     }
-    // `:42152-42156` — the selected slot if it IsAir.
-    let sel = app.selected;
-    if app.inventory[sel].kind == 0 || app.inventory[sel].count == 0 {
-        app.inventory[sel] = ItemSlot {
+    // `:42155-42158` — the selected slot if it IsAir. `selectedItem` is 58
+    // while the cursor stack owns the live slot (`:5125`, `:43738-43741`), so
+    // the write lands on `Main.mouseItem` / `app.mouse_item` then.
+    if held_item(app).is_air() {
+        *held_item_mut(app) = ItemSlot {
             kind,
             name: registry::name(kind),
             count: 1,
@@ -824,5 +848,172 @@ mod tests {
             helper.contains("liquid: t.liquid,") && helper.contains("liquid_type,"),
             "the 48 body is read back off the tile (liquid + liquidType)"
         );
+    }
+
+    /// C0130 — `ItemCheck_UseBuckets(sItem)` gets `inventory[selectedItem]`
+    /// (`Player.cs:43987`/`:46797`), and while the cursor stack owns the live
+    /// slot (`PickItemSelectionOverride` -> `selectedItem = 58`,
+    /// `:17511-17517`; `inventory[58] = Main.mouseItem.Clone()`, `:5125`) the
+    /// held item is `Main.mouseItem`, not the underlying hotbar slot.
+    /// A Water Bucket on the cursor pours, consumes the cursor stack and (once
+    /// emptied) hands the Empty Bucket back to the cursor
+    /// (`PutItemInInventoryFromItemUsage` `:42155-42158` -> `:43738-43741`),
+    /// leaving the hotbar item untouched.
+    #[test]
+    fn a5_c0130_bucket_on_cursor_pours_and_consumes_cursor() {
+        let mut app = test_app();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * tr_core::TILE_PX - p.width * 0.5;
+        p.y = 19.0 * tr_core::TILE_PX - p.height;
+        app.player = Some(p);
+        app.inventory[app.selected] = slot(3, 5); // Stone Block in the hotbar
+        app.mouse_item = slot(206, 1); // Water Bucket on the cursor
+        app.selection.cursor_selected = true;
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(super::use_buckets(&mut app, 20, 19));
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            255,
+            "the cursor bucket pours, not the hotbar stone"
+        );
+        assert_eq!(
+            app.mouse_item.kind, 205,
+            "the Empty Bucket hand-back lands on the cursor (`:43738-43741`)"
+        );
+        assert_eq!(app.mouse_item.count, 1);
+        assert_eq!(app.inventory[app.selected].kind, 3, "hotbar item untouched");
+        assert_eq!(app.inventory[app.selected].count, 5);
+
+        // Stacked cursor bucket: `consume_one` decrements the cursor stack;
+        // the Empty Bucket hand-back goes through `GetOrDropItem` (the cursor
+        // slot is not air), never touching the hotbar item.
+        let mut app = test_app();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * tr_core::TILE_PX - p.width * 0.5;
+        p.y = 19.0 * tr_core::TILE_PX - p.height;
+        app.player = Some(p);
+        app.inventory[app.selected] = slot(3, 5);
+        app.mouse_item = slot(206, 2);
+        app.selection.cursor_selected = true;
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(super::use_buckets(&mut app, 20, 19));
+        assert_eq!(app.world.tile(20, 19).unwrap().liquid, 255);
+        assert_eq!(app.mouse_item.kind, 206);
+        assert_eq!(
+            app.mouse_item.count, 1,
+            "one bucket drawn from the cursor stack"
+        );
+        assert_eq!(app.inventory[app.selected].kind, 3, "hotbar item untouched");
+        assert_eq!(app.inventory[app.selected].count, 5);
+        assert!(
+            app.inventory.iter().any(|s| s.kind == 205 && s.count == 1),
+            "the Empty Bucket hand-back lands in the inventory (`:42157-42159`)"
+        );
+    }
+
+    /// C0130 — the other half of the cursor override: a non-bucket item on
+    /// the cursor (`inventory[58]` = `Main.mouseItem`) hides the bucket in the
+    /// hotbar, so `ItemCheck_UseBuckets` refuses without pouring.
+    #[test]
+    fn a5_c0130_cursor_non_bucket_hides_hotbar_bucket() {
+        let mut app = test_app();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * tr_core::TILE_PX - p.width * 0.5;
+        p.y = 19.0 * tr_core::TILE_PX - p.height;
+        app.player = Some(p);
+        app.inventory[app.selected] = slot(206, 1); // Water Bucket in the hotbar
+        app.mouse_item = slot(3, 1); // Stone Block on the cursor
+        app.selection.cursor_selected = true;
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(
+            !super::use_buckets(&mut app, 20, 19),
+            "the held item is the cursor Stone Block, not the hotbar bucket"
+        );
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            0,
+            "no pour when the cursor item is not a bucket"
+        );
+        assert_eq!(app.inventory[app.selected].kind, 206);
+        assert_eq!(app.inventory[app.selected].count, 1, "hotbar bucket untouched");
+        assert_eq!(app.mouse_item.kind, 3);
+        assert_eq!(app.mouse_item.count, 1);
+    }
+
+    /// C0130 — a Super Absorbant Sponge on the cursor is the live held item
+    /// (`Player.cs:5125`/`:46797`): it draws the shimmer cell and is not
+    /// consumed, while the hotbar item stays put.
+    #[test]
+    fn a5_c0130_cursor_sponge_picks_up_without_consuming() {
+        let mut app = test_app();
+        {
+            let t = app.world.tile_mut(20, 19).unwrap();
+            t.liquid = 120;
+            t.set_liquid_kind(LiquidKind::Shimmer);
+        }
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * tr_core::TILE_PX - p.width * 0.5;
+        p.y = 19.0 * tr_core::TILE_PX - p.height;
+        app.player = Some(p);
+        app.inventory[app.selected] = slot(3, 5); // Stone Block in the hotbar
+        app.mouse_item = slot(3032, 1); // Super Absorbant Sponge on the cursor
+        app.selection.cursor_selected = true;
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(super::use_buckets(&mut app, 20, 19));
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            0,
+            "the cursor sponge draws the shimmer cell"
+        );
+        assert_eq!(app.mouse_item.kind, 3032);
+        assert_eq!(app.mouse_item.count, 1, "sponges draw without consuming");
+        assert_eq!(app.inventory[app.selected].kind, 3, "hotbar item untouched");
+        assert_eq!(app.inventory[app.selected].count, 5);
+    }
+
+    /// C0130 + c2763 — the emptied-slot cleanup (`TurnToAir`,
+    /// `Player.cs:43234-43238`) clears the live held slot: with the cursor
+    /// stack owning it, the zero-count ghost is cleared on `app.mouse_item`
+    /// and the underlying hotbar item survives.
+    #[test]
+    fn a5_c0130_zero_count_cursor_bucket_clears_cursor_at_swing_end() {
+        let mut app = test_app();
+        app.inventory[app.selected] = slot(3, 5); // Stone Block in the hotbar
+        app.mouse_item = slot(206, 0); // ghost Water Bucket on the cursor
+        app.selection.cursor_selected = true;
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(
+            super::use_buckets(&mut app, 20, 19),
+            "the cursor bucket kind still consumes the use tick"
+        );
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            0,
+            "the zero-stack cursor bucket never pours mid-swing"
+        );
+        assert_eq!(app.mouse_item.kind, 206, "cursor keeps the kind through the swing");
+        assert_eq!(app.mouse_item.count, 0);
+        app.swing = 0.0;
+        assert!(!super::use_buckets(&mut app, 20, 19));
+        assert_eq!(
+            app.mouse_item,
+            crate::item::EMPTY_SLOT,
+            "the emptied cursor slot clears at the swing end (`TurnToAir`)"
+        );
+        assert_eq!(
+            app.inventory[app.selected].kind, 3,
+            "the underlying hotbar slot is untouched"
+        );
+        assert_eq!(app.inventory[app.selected].count, 5);
     }
 }

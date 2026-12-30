@@ -6,6 +6,101 @@ use glam::Vec2;
 use crate::app::App;
 use crate::projectile::{FlailInputs, ProjTrackedCue, Projectile, SHURIKEN, YoyoInputs};
 
+/// `Player.HeldItem` (`Player.cs:3840`): `inventory[selectedItem]`. While the
+/// cursor stack owns the live slot (`selected == 58`,
+/// `SelectionState::cursor_selected`), the held item is `Main.mouseItem`
+/// (`inventory[58] = Main.mouseItem.Clone()`, `Player.cs:5125`), not the
+/// underlying hotbar slot (C0608/C0609).
+fn held_item(app: &App) -> crate::item::ItemSlot {
+    if app.selection.cursor_selected {
+        app.mouse_item
+    } else {
+        app.inventory[app.selected]
+    }
+}
+
+/// C0610 — whether this projectile tick needs the `GolfContext` snapshot at
+/// all. The context's `GolfState` clone, player name and inventory scan are
+/// only consumed by the aiStyle 149/150 golf arms (and the 198 flint's
+/// player/mouse snapshot, the 203 storm lightning's MouseWorld fallback, and
+/// the foreign/peer-owner reads of every arm); with no active projectile that
+/// reads them, building it is a dead per-tick heap clone.
+fn golf_context_needed(app: &App, local_owner: u8) -> bool {
+    let has_peer = app
+        .remote_players
+        .keys()
+        .any(|&id| id != app.local_id && id < 255);
+    app.projectiles.slots().iter().any(|pr| {
+        pr.active
+            && (has_peer
+                || (pr.owner < 255 && pr.owner != local_owner)
+                || crate::projectile::proj_data(pr.kind).is_some_and(|d| {
+                    matches!(d.ai_style, 149 | 150 | 198 | 203)
+                }))
+    })
+}
+
+/// C1044 — whether a slot needs the per-step tracked-sound snapshot
+/// (`ProjStepWatch`). Only the cues this file synthesizes read it: bombs with
+/// a fuse (`BombFuseEnsure`/`BombFuseStop`), Flameburst shots
+/// (`HandlePlayFollow`), Explosive Traps (`GlobalOneShot`), Jim's Drone /
+/// Betsy's fireball / 711 (Kill-tail stops) and aiStyle-16 kills. Other
+/// active projectiles skip the `center()` snapshot and `fuse_alive` Arc
+/// clone; the pre-scan also keeps any slot whose `fuse_alive` is armed (the
+/// RC Car `EngineLoop` reconcile).
+fn proj_step_watch_relevant(kind: u16) -> bool {
+    crate::projectile::is_bomb_with_fuse(kind)
+        || matches!(
+            kind,
+            crate::projectile::FLAME_BURST_SHOT_1
+                | crate::projectile::FLAME_BURST_SHOT_2
+                | crate::projectile::FLAME_BURST_SHOT_3
+                | crate::projectile::EXPLOSIVE_TRAP_1
+                | crate::projectile::EXPLOSIVE_TRAP_2
+                | crate::projectile::EXPLOSIVE_TRAP_3
+                | crate::projectile::JIMS_DRONE
+                | crate::projectile::BETSY_FIREBALL
+                | 711
+        )
+        || crate::projectile::proj_data(kind).is_some_and(|d| d.ai_style == 16)
+}
+
+/// C1045 — `Player.CanNPCBeHitByPlayerOrPlayerProjectile(npc)`'s critter
+/// shield (`Player.cs:20658-20673`) for the Electric Eel chain-hit drain:
+/// with `dontHurtCritters` (`Guide to Critter Companionship`) a
+/// `CountsAsCritter` NPC is refused unless it turned hostile
+/// (`IsCritterThatIsHostileToPlayers`, `NPC.cs:19861-19869`). The C#
+/// `TryHittingNPC(nPC, ..., projectile: null)` passes no projectile, so the
+/// minion/sentry exemptions do not apply.
+fn chain_hit_critter_shielded(n: &crate::npc::Npc, dont_hurt_critters: bool) -> bool {
+    if !dont_hurt_critters {
+        return false;
+    }
+    let hostile_critter = n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
+        && crate::npc_ai3_speeds::TURN_CRITTERS.contains(&n.kind.cs_id());
+    crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id()) && !hostile_critter
+}
+
+/// C1048 — the bobber snapshot (`BobberInputs`: fishing-conditions scan over
+/// the inventory/coins/ammo) is only consumed by an active aiStyle-61 bobber
+/// slot; with no player or no active bobber it is dead per-tick work.
+fn bobber_inputs_needed(app: &App) -> bool {
+    app.player.is_some()
+        && app
+            .projectiles
+            .slots()
+            .iter()
+            .any(|p| p.active && crate::projectile_bobber::handles(p.kind))
+}
+
+/// C1048 — at least one active projectile slot: the `npc_banner_buff`
+/// snapshot is only read by an active projectile's Damage_EVP / Damage_PVE
+/// banner arm. Empty pool → clear the snapshot without cloning
+/// `SceneMetrics::npc_banner_buff`.
+fn any_active_projectile(app: &App) -> bool {
+    app.projectiles.slots().iter().any(|p| p.active)
+}
+
 /// W4-d80 — one drained bomb-fuse tracked-sound intent: the ensure-play /
 /// stop dance against the pool, the handle float written back into
 /// `Projectile.local_ai[2]` (the C# `localAI[2]` dance,
@@ -423,10 +518,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         melee_speed: app
             .player
             .as_ref()
-            .map_or(1.0, |p| p.melee_speed(app.inventory[app.selected].kind)),
+            .map_or(1.0, |p| p.melee_speed(held_item(app).kind)),
         // S1-E-21h d75 — the drill hum's `inventory[selectedItem].pick > 0`
         // read (`Projectile.cs:25512`), snapshotted off the held ItemDef.
-        held_pick_positive: crate::registry::item(app.inventory[app.selected].kind)
+        held_pick_positive: crate::registry::item(held_item(app).kind)
             .is_some_and(|it| it.pick > 0),
         // W4-d10 — `AI_099_1_Counterweights`'s channel push (`:67521`):
         // the frame-head `UpdateMainMouse` snapshot (`PlayerInput.cs:
@@ -462,8 +557,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             let (cx, cy) = p.center();
             let (mx, my) = p.mounted_center();
             // `Main.LocalPlayer.inventory[selectedItem].shoot` (`:43850`) —
-            // the dual-flail flag5's selected-item gate.
-            let held = app.inventory[app.selected];
+            // the dual-flail flag5's selected-item gate (`HeldItem` = mouse
+            // item while the cursor owns slot 58, C0608/C0609).
+            let held = held_item(app);
             let selected_shoot = if held.count > 0 {
                 crate::registry::projectile(held.kind)
             } else {
@@ -490,7 +586,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 // `CapAttackSpeeds` `:29021-29039`), keyed on the owner's
                 // selected item exactly like `BonusMeleeSpeedMultiplier
                 // [inventory[selectedItem].type]`.
-                melee_speed: p.melee_speed(app.inventory[app.selected].kind),
+                melee_speed: p.melee_speed(held_item(app).kind),
                 local_owner: app.local_id as u8,
                 selected_shoot,
             }
@@ -527,7 +623,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             channel: p.channel,
             // i12's held-kind form (`Player.cs:25912` reads
             // `BonusMeleeSpeedMultiplier[selectedItem.type]`).
-            melee_speed: p.melee_speed(app.inventory[app.selected].kind),
+            melee_speed: p.melee_speed(held_item(app).kind),
             wet: p.wet,
             player_vel: Vec2::new(p.vx, p.vy),
             player_pos: Vec2::new(p.x, p.y),
@@ -605,18 +701,35 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `FishingCheck`'s `Main.player[owner]` reads, `Projectile.cs:53658+`).
     // Built from the live player/world/scene state before the pass (the
     // `set_disco` precedent); `None` when no player exists.
-    let bobber_inputs = app.player.as_ref().map(|p| {
-        let held = app.inventory[app.selected];
+    // C1048 — skip the per-tick fishing-conditions scan (`BobberInputs`) when
+    // no active bobber slot consumes it; clear the stale snapshot instead.
+    let bobber_inputs = if bobber_inputs_needed(app) {
+        app.player.as_ref().map(|p| {
+        let held = held_item(app);
         let held_def = crate::registry::get(held.kind);
         let (mcx, mcy) = p.mounted_center();
         // `RotatedRelativePoint(MountedCenter).Y` (`Projectile.cs:20624`,
         // `Player.cs:4212-4238`).
         let mounted_y = p.rotated_relative_point(Vec2::new(mcx, mcy), 0).y;
+        // `Fishing_GetBestFishingPole` (`Player.cs:42685-42701`) reads
+        // `inventory[selectedItem]`; while the cursor owns slot 58 that is
+        // `Main.mouseItem` (C0608), so pass the slot-58 view.
+        let cursor_inv;
+        let (fish_selected, fish_inventory): (usize, &[crate::item::ItemSlot]) =
+            if app.selection.cursor_selected {
+                let mut v = app.inventory.to_vec();
+                v.resize(59, crate::item::EMPTY_SLOT);
+                v[58] = app.mouse_item;
+                cursor_inv = v;
+                (58, cursor_inv.as_slice())
+            } else {
+                (app.selected, &app.inventory[..])
+            };
         let cond = p.fishing_conditions(
-            &app.inventory,
+            fish_inventory,
             &app.equip.coins,
             &app.equip.ammo,
-            app.selected,
+            fish_selected,
             &app.world,
             app.rain.is_raining(),
             app.rain.cloud_bg(),
@@ -670,7 +783,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // `:54749`) read it (`a06-x106-1`).
             local_owner: app.local_id as u8,
         }
-    });
+        })
+    } else {
+        None
+    };
     app.projectiles.set_bobber_inputs(bobber_inputs);
     // W4-d7 F3 — the Companion Cube's darkness read (`Projectile.cs:50401-
     // 50404`): the two `Lighting.GetColor` samples (the cube's centre tile +
@@ -746,11 +862,16 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // c18908/c18909 — the 931/932 fairy-queen death colour's dev-name switch
     // reads `Main.player[owner].name` (`app.player_name`).
     app.projectiles.set_player_name(&app.player_name);
-    // `Player.SceneMetrics.NPCBannerBuff` as the hostile shots' `Damage_EVP`
-    // banner arm reads it (`Projectile.cs:14832` → `Player.cs:44197`); the
-    // per-tick scene-scan snapshot (the `set_disco` precedent).
-    app.projectiles
-        .set_npc_banner_buff(app.scene_metrics.npc_banner_buff.clone());
+    // `Player.SceneMetrics.NPCBannerBuff` as the active projectiles' banner
+    // arms read it (`Projectile.cs:14832` → `Player.cs:44197`, `:13315-13318`);
+    // C1048 — with no active projectile nothing reads it: clear without
+    // cloning the 293-bool `SceneMetrics::npc_banner_buff` vector.
+    if any_active_projectile(app) {
+        app.projectiles
+            .set_npc_banner_buff(app.scene_metrics.npc_banner_buff.clone());
+    } else {
+        app.projectiles.set_npc_banner_buff(Vec::new());
+    }
     // W4-d1 — `Main.infectedSeed` as the PurificationPowder 10's spawn-time
     // box growth reads it (`Projectile.cs:907-911`): the world's
     // `SecretSeed.worldIsInfected` micro-seed flag (`WorldGen.cs:559-562`).
@@ -858,7 +979,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `ticks_of` convention); the use button is the gated `control_use_item`
     // (the flail `control_use_item` precedent).
     let kite_ctx = app.player.as_ref().map(|_| {
-        let held = app.inventory[app.selected];
+        let held = held_item(app);
         let selected_shoot = if held.count > 0 {
             crate::registry::projectile(held.kind).unwrap_or(0)
         } else {
@@ -881,19 +1002,24 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // port feeds the press edge the players phase latched before
     // `update_editing` refreshes `place_prev_down` (`App::raw_right_press`,
     // `frame/world.rs:483`; the Wire Kite precedent above).
-    let golf_ctx = app.player.as_ref().map(|p| {
-        let (cx, cy) = p.center();
-        let (bx, by) = p.bottom();
-        let held = app
-            .inventory
-            .get(app.selected)
-            .filter(|s| s.count > 0)
-            .map(|s| s.kind)
-            .unwrap_or(0);
-        let use_animation = crate::registry::get(held).map_or(0, |d| d.use_animation as i32);
-        let armor_usable: [bool; 20] =
-            std::array::from_fn(|i| p.is_item_slot_unlocked_and_usable(i));
-        crate::projectile_ai_golf::GolfContext {
+    // C0610 — build the snapshot only when an active projectile actually reads
+    // it (aiStyle 149/150 golf arms, 198 flint, 203 storm lightning, or a peer
+    // / foreign-owner snapshot); otherwise this per-tick `GolfState` clone and
+    // inventory scan were dead allocations.
+    let golf_ctx = if golf_context_needed(app, local_owner) {
+        app.player.as_ref().map(|p| {
+            let (cx, cy) = p.center();
+            let (bx, by) = p.bottom();
+            let held_slot = held_item(app);
+            let held = if held_slot.count > 0 {
+                held_slot.kind
+            } else {
+                0
+            };
+            let use_animation = crate::registry::get(held).map_or(0, |d| d.use_animation as i32);
+            let armor_usable: [bool; 20] =
+                std::array::from_fn(|i| p.is_item_slot_unlocked_and_usable(i));
+            crate::projectile_ai_golf::GolfContext {
             golf_state: app.golf_state.clone(),
             // `Main.gameTimeCache.TotalGameTime.TotalSeconds` — the port's
             // game clock (`anim_time`, the same seconds the camera's
@@ -946,12 +1072,27 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 app.world.width,
                 app.world.height,
             ),
-            tee_preferred: crate::projectile_ai_golf::preferred_golf_ball_from_inventory(
-                app.selected,
-                &app.inventory,
-                &p.equipped,
-                &armor_usable,
-            ),
+            // `GetPreferredGolfBallToUse` (`Player.cs:50358-50389`) reads
+            // `inventory[selectedItem]`; while the cursor owns slot 58 that
+            // is `Main.mouseItem` (C0608/C0609), so pass the slot-58 view.
+            tee_preferred: if app.selection.cursor_selected {
+                let mut inv = app.inventory.to_vec();
+                inv.resize(59, crate::item::EMPTY_SLOT);
+                inv[58] = app.mouse_item;
+                crate::projectile_ai_golf::preferred_golf_ball_from_inventory(
+                    58,
+                    &inv,
+                    &p.equipped,
+                    &armor_usable,
+                )
+            } else {
+                crate::projectile_ai_golf::preferred_golf_ball_from_inventory(
+                    app.selected,
+                    &app.inventory,
+                    &p.equipped,
+                    &armor_usable,
+                )
+            },
             player_name: app.player_name.clone(),
             golfer_score: p.golfer_score,
             // The connected peers' `Main.player[owner]` snapshots for a
@@ -999,7 +1140,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 })
                 .collect(),
         }
-    });
+        })
+    } else {
+        None
+    };
     if let Some(ctx) = golf_ctx {
         app.projectiles.set_golf_context(ctx);
     }
@@ -1059,7 +1203,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         {
             let slots = app.projectiles.slots();
             for (idx, p) in slots.iter().enumerate() {
-                if !p.active {
+                // C1044 — snapshot only the slots whose tracked-audio cues the
+                // reconcile/producers read (plus any armed `fuse_alive` loop):
+                // other active projectiles skip the `center()` + Arc clone.
+                if !p.active
+                    || !(proj_step_watch_relevant(p.kind) || p.fuse_alive.is_some())
+                {
                     continue;
                 }
                 let style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
@@ -1545,7 +1694,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // `KillTile_DropItems(x, y, tileCache)` (`:71312`): the
             // bonus-wood roll reads the closest player's held axe
             // (`WorldGen.cs:66255-66256` — the port's one player).
-            let axe_power = crate::registry::get(app.inventory[app.selected].kind)
+            let axe_power = crate::registry::get(held_item(app).kind)
                 .map(|d| i32::from(d.axe))
                 .unwrap_or(0);
             // `SpecialSeedFeatures.ShouldDropExtraWood`
@@ -1624,12 +1773,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.local_id as u8,
         );
     }
+    let held_kind = held_item(app).kind;
     if let Some(p) = app.player.as_mut() {
-        let held = app.inventory[app.selected].kind;
         crate::hurt_modifiers::drain_golf_club_kill(
             p,
             &mut app.projectiles,
-            held,
+            held_kind,
             app.local_id as u8,
         );
     }
@@ -1824,17 +1973,28 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     }
     // `WhipTagEffect_ElectricEel.CreateLightningBlast`'s `TryHittingNPC`
     // bolts (`WhipTagEffect_ElectricEel.cs:47`: `owner.TryHittingNPC(nPC, 20,
-    // 0f, null, 5478, 0, 0)` -> `Player.cs:20556-20575`): the proc arm in
+    // 0f, null, 5478, 0, 0)` -> `Player.cs:20556-20606`): the proc arm in
     // `tag_damage_for` queued `(target slot, 20, owner)`; the pass-tail drain
-    // applies the direct hits and arms `immune[owner] = 10`. The scan only
-    // admits `CanBeChasedBy` (!friendly) targets, so the strike's town-NPC
-    // reaction never draws on the stream.
+    // runs the full `TryHittingNPC` -> `ApplyDamageToNPC` path (banner
+    // DamageDealt, `Player.OnHit`, armour penetration + defence fold, then
+    // `StrikeNPC`) and arms `immune[owner] = 10`. The scan only admits
+    // `CanBeChasedBy` (!friendly) targets, so the strike's town-NPC reaction
+    // never draws on the stream. C0607.
+    // C1045 — `TryHittingNPC`'s `CanNPCBeHitByPlayerOrPlayerProjectile(npc)`
+    // guard (`Player.cs:20558`, `:20658-20673`): the Guide to Critter
+    // Companionship flag refuses `CountsAsCritter` targets (unless hostile).
+    let dont_hurt_critters = app
+        .player
+        .as_ref()
+        .is_some_and(|p| p.dont_hurt_critters);
     for (who, dmg, owner) in app.projectiles.drain_chain_hits() {
         let Some(n) = app.npcs.get(who) else { continue };
-        if !(n.hp > 0 && !n.dont_take_damage && !n.friendly && n.immune[owner as usize] == 0) {
+        if !(n.hp > 0 && !n.dont_take_damage && !n.friendly && n.immune[owner as usize] == 0)
+            || chain_hit_critter_shielded(n, dont_hurt_critters)
+        {
             continue;
         }
-        let (ncx, _) = n.center();
+        let (ncx, ncy) = app.npcs[who].center();
         let dir = app.player.as_ref().map_or(1, |pl| {
             if pl.vx < 0.0 {
                 -1
@@ -1845,17 +2005,126 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             }
         });
         let from_x = ncx - dir as f32 * 1000.0;
-        crate::npc::Npc::strike_projectile(
-            &mut app.npcs,
-            who,
-            dmg,
-            from_x,
-            0.0,
-            false,
-            Some(owner),
-            false,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-        );
+        // `Player.cs:20569` — `if (whoAmI == Main.myPlayer)` gates the damage
+        // call; a non-local owner only arms the immunity.
+        if owner as u32 == app.local_id {
+            let mut amount = dmg;
+            if let Some(p) = app.player.as_mut() {
+                // `Player.cs:20584-20587` — placed-banner `DamageDealt` sample.
+                let banner_net = crate::banners::npc_banner_net_id(&app.npcs[who]);
+                if let Some((dealt, _)) = p.banner_buff_for_npc(banner_net) {
+                    amount = (amount as f32 * dealt) as i32;
+                }
+                // `Player.cs:20588` — `OnHit(npc.Center.X, npc.Center.Y, npc)`.
+                crate::ui::bars::request_tracking(app.npcs[who].uid);
+                let victim_chaseable = crate::projectile::chaseable(&app.npcs[who]);
+                let victim_vel = Vec2::new(app.npcs[who].vx, app.npcs[who].vy);
+                let victim_blocked = app.npcs[who].spawned_from_statue
+                    || app.npcs[who].kind.net_id() == 488;
+                let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
+                let owner_id = app.local_id as u8;
+                let cooldown_blocked = p.titanium_storm_cooldown > 0;
+                if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+                    let (cx, cy) = p.center();
+                    let (hw, hh) = crate::projectile::proj_data(
+                        crate::projectile::TITANIUM_STORM_SHARD,
+                    )
+                    .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
+                    app.projectiles.spawn_with_data_ai_owned(
+                        908,
+                        owner_id,
+                        cx - hw,
+                        cy - hh,
+                        0.0,
+                        0.0,
+                        50,
+                        15.0,
+                        0.0,
+                        0.0,
+                    );
+                }
+                p.on_hit_dodge_grant();
+                if p.stardust_minion {
+                    for i in 0..app.projectiles.slots().len() {
+                        let fire = {
+                            let pr = &app.projectiles.slots()[i];
+                            pr.active
+                                && pr.owner == owner_id
+                                && pr.kind == crate::projectile::STARDUST_CELL
+                                && !(pr.local_ai[1] > 0.0)
+                                && rng.next_range(0, 2) == 0
+                        };
+                        if !fire {
+                            continue;
+                        }
+                        let (px, py, shot_damage) = {
+                            let pr = &app.projectiles.slots()[i];
+                            (
+                                pr.pos.x + pr.w * 0.5,
+                                pr.pos.y + pr.h * 0.5,
+                                pr.damage / 3,
+                            )
+                        };
+                        let mut vector = Vec2::new(ncx - px, ncy - py);
+                        if vector.length() > 0.0 {
+                            vector = vector.normalize();
+                        }
+                        vector *= 20.0;
+                        let (hw, hh) = crate::projectile::proj_data(
+                            crate::projectile::STARDUST_CELL_MINION_SHOT,
+                        )
+                        .map_or((8.0, 8.0), |d| (d.w * 0.5, d.h * 0.5));
+                        app.projectiles.spawn_with_data_ai_owned(
+                            crate::projectile::STARDUST_CELL_MINION_SHOT,
+                            owner_id,
+                            px - hw,
+                            py - hh,
+                            vector.x,
+                            vector.y,
+                            shot_damage,
+                            0.0,
+                            0.0,
+                            who as f32,
+                        );
+                        app.projectiles.set_local_ai1(
+                            i,
+                            30.0 + rng.next_range(0, 4) as f32 * 10.0,
+                        );
+                    }
+                }
+                app.projectiles.petal_on_hit(p, ncx, ncy, rng);
+                app.projectiles.crystal_leaf_on_hit(
+                    p,
+                    ncx,
+                    ncy,
+                    victim_chaseable,
+                    victim_vel,
+                );
+                // `Player.cs:20589` + `NPC.cs:82222` — armour penetration add
+                // then the defence fold before `StrikeNPC`.
+                let n = &app.npcs[who];
+                amount += tr_core::damage::check_armor_penetration(
+                    p.get_armor_penetration(false),
+                    0.0,
+                    n.defense(),
+                    n.last_buff_flags.ichor,
+                    n.last_buff_flags.broken_armor,
+                    n.last_buff_flags.betsys_curse,
+                );
+                amount = tr_core::damage::strike_npc_damage(amount, n.defense(), false);
+            }
+            crate::npc::Npc::strike_projectile(
+                &mut app.npcs,
+                who,
+                amount,
+                from_x,
+                0.0,
+                false,
+                Some(owner),
+                false,
+                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            );
+        }
         if let Some(n) = app.npcs.get_mut(who) {
             n.immune[owner as usize] = 10;
         }
@@ -2280,7 +2549,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             n.sprite_dir = dir;
             n.net_update = true;
         }
-        app.npcs.push(n);
+        // C1046 — `NPC.NewNPC` -> `GetAvailableNPCSlot` (`NPC.cs:81776-81807`):
+        // appends below 200 live rows, else overwrites the first
+        // `CanBeReplacedByOtherNPCs` row, else refuses the spawn. No mark
+        // write-back depends on the slot.
+        crate::npc::place_new_npc(&mut app.npcs, n);
     }
     // W4-d9 wiring — the aiStyle-89 ritual's 300-tick dragon/squid spawn
     // (`Projectile.cs:32869-32879`): the VANILLA ids 454/521 resolve through
@@ -2327,11 +2600,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // the spawned host's stable `uid` instead — the `:32895`
         // `Main.npc[ai[1]].active` read resolves it back by identity
         // (`projectile_ai_style89::ai_cultist_ritual`, a07-st8789-01-2).
+        // C1046 — `NPC.NewNPC` -> `GetAvailableNPCSlot`: the spawn is refused
+        // at 200 live rows with no replaceable row; only a successful spawn
+        // allocates the uid and writes `ai[1]` (`Projectile.cs:32873`).
         let uid = app.next_npc_uid;
-        app.next_npc_uid += 1;
         n.uid = uid;
-        app.npcs.push(n);
-        app.projectiles.set_ai1(slot, uid as f32);
+        if crate::npc::place_new_npc(&mut app.npcs, n) {
+            app.next_npc_uid += 1;
+            app.projectiles.set_ai1(slot, uid as f32);
+        }
     }
     // W4-d11 DOC-SWEEP — the 584's catch `HealEffect`
     // (`Projectile.cs:34657` → `NPC.HealEffect`, `NPC.cs:78386-78401`):
@@ -2466,7 +2743,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         n.ai[2] = ai2;
         n.ai[3] = ai3;
         n.net_update = true;
-        app.npcs.push(n);
+        // C1046 — `NPC.NewNPC` -> `GetAvailableNPCSlot` (`NPC.cs:81776-81807`).
+        crate::npc::place_new_npc(&mut app.npcs, n);
     }
     // W4-d1 — the aiStyle-6 fertilizer cloud's sapling growth
     // (`Projectile.cs:24213-24220`'s `AttemptToGrowTreeFromSapling` calls):
@@ -3180,12 +3458,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     }
     // The 655 bee-hive death's bee spawns (`:75116-75118`): `NPC.NewNPC`'s
     // Bottom placement (`NPC.cs:80769-80770` — the Queen-Bee volley precedent,
-    // `world_sim/npcs.rs:5507`), the rolled velocity kicks, `netUpdate`.
-    // `CanBeReplacedByOtherNPCs` has no port field — dropped (the volley's
-    // recorded fold). The For-the-Worthy `Next(3)` gate already ran inside
-    // the kill hook (`NPC.cs:81731`), between the kind roll and the velocity
-    // pair, so the payload's kind is final here (c26840).
-    let mut boulder_bees = Vec::new();
+    // `world_sim/npcs.rs:5507`), the rolled velocity kicks, `netUpdate`, and
+    // `CanBeReplacedByOtherNPCs = true` (`Projectile.cs:76666`). The
+    // For-the-Worthy `Next(3)` gate already ran inside the kill hook
+    // (`NPC.cs:81731`), between the kind roll and the velocity pair, so the
+    // payload's kind is final here (c26840). C1046 — route through
+    // `GetAvailableNPCSlot` (`place_new_npc`): append below 200 live rows,
+    // else overwrite the first replaceable row, else refuse.
     for (kind, x, y, vx, vy) in app.projectiles.drain_boulder_bees() {
         let npc_kind = match kind {
             210 => crate::npc::NpcKind::Bee,
@@ -3200,9 +3479,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         bee.vx = vx;
         bee.vy = vy;
         bee.net_update = true;
-        boulder_bees.push(bee);
+        // `Projectile.cs:76666`: `Main.npc[num656].CanBeReplacedByOtherNPCs = true`.
+        bee.can_be_replaced_by_other_npcs = true;
+        crate::npc::place_new_npc(&mut app.npcs, bee);
     }
-    app.npcs.append(&mut boulder_bees);
     // The `Collision.SwitchTiles` requests the arm parked (the `:17089`
     // objType-3 plate scan, the `:19863`/`:17790` objType-4 pad calls). The
     // scan's plate drops and Mech-28 clicks ride THIS pass's stream (the C#
@@ -6290,6 +6570,427 @@ mod a04_dd2_shake_drain_tests {
                 "roll 0 enters KillTile_DropItems (the drop rolls follow)"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod a5_md114_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::item::ItemSlot;
+    use crate::projectile::{
+        BOBBER_WOODEN, CULTIST_RITUAL, DEAD_CELLS_FLINT, GOLF_BALL, STORM_LIGHTNING,
+    };
+
+    fn source_text() -> &'static str {
+        let src: &'static str = include_str!("projectiles.rs");
+        if src.contains("\r\n") {
+            let owned: &'static mut str =
+                Box::leak(src.replace("\r\n", "\n").into_boxed_str());
+            let borrowed: &'static str = owned;
+            borrowed
+        } else {
+            src
+        }
+    }
+
+    fn update_projectiles_body() -> &'static str {
+        let src = source_text();
+        let start = src
+            .find("pub(crate) fn update_projectiles(")
+            .expect("update_projectiles");
+        let end = src[start..].find("\n}\n").expect("end of update_projectiles");
+        &src[start..start + end]
+    }
+
+    /// C0607 — the Electric Eel chain-hit drain runs `TryHittingNPC` ->
+    /// `ApplyDamageToNPC`: banner `DamageDealt`, `Player.OnHit`, armour
+    /// penetration + defence fold, then `StrikeNPC`.
+    #[test]
+    fn a5_c0607_electric_eel_chain_hit_uses_apply_damage_to_npc_path() {
+        let src = source_text();
+        let start = src
+            .find("for (who, dmg, owner) in app.projectiles.drain_chain_hits()")
+            .expect("chain-hit drain");
+        let end = src[start..]
+            .find("// S1-E-21 wave C")
+            .expect("end of chain-hit drain");
+        let body = &src[start..start + end];
+        for needle in [
+            "banner_buff_for_npc",
+            "on_hit_dodge_grant",
+            "petal_on_hit",
+            "crystal_leaf_on_hit",
+            "get_armor_penetration",
+            "strike_npc_damage",
+            "strike_projectile(",
+        ] {
+            assert!(
+                body.contains(needle),
+                "Electric Eel chain-hit drain must route through ApplyDamageToNPC's {needle}"
+            );
+        }
+    }
+
+    /// C0608 — `Player.HeldItem` is `Main.mouseItem` while the cursor owns
+    /// the live slot (`cursor_selected`), and every `update_projectiles`
+    /// held-item snapshot routes through the helper instead of reading the
+    /// underlying hotbar slot.
+    #[test]
+    fn a5_c0608_held_item_reads_cursor_stack_when_selected() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory[app.selected] = ItemSlot {
+            kind: 1,
+            count: 1,
+            ..crate::item::EMPTY_SLOT
+        };
+        app.mouse_item = ItemSlot {
+            kind: 2,
+            count: 3,
+            ..crate::item::EMPTY_SLOT
+        };
+        app.selection.cursor_selected = false;
+        assert_eq!(held_item(&app).kind, 1);
+        assert_eq!(held_item(&app).count, 1);
+        app.selection.cursor_selected = true;
+        assert_eq!(held_item(&app).kind, 2, "cursor stack is HeldItem");
+        assert_eq!(held_item(&app).count, 3);
+
+        let body = update_projectiles_body();
+        assert!(
+            !body.contains("app.inventory[app.selected]"),
+            "update_projectiles must not read the underlying hotbar slot directly"
+        );
+        assert!(
+            !body.contains(".get(app.selected)"),
+            "update_projectiles must not read the underlying hotbar slot by index"
+        );
+        assert!(
+            body.contains("held_item(app)"),
+            "update_projectiles snapshots go through held_item"
+        );
+    }
+
+    /// C0609 — the flail/yoyo/spear/bobber/kite/golf held-item snapshots and
+    /// the golf tee ball scan honour `cursor_selected` (`selected == 58`).
+    #[test]
+    fn a5_c0609_projectile_held_snapshots_honor_cursor_selected() {
+        let body = update_projectiles_body();
+        for needle in [
+            "p.melee_speed(held_item(app).kind)",
+            "let held = held_item(app);",
+            "let held_slot = held_item(app);",
+            "v[58] = app.mouse_item;",
+            "inv[58] = app.mouse_item;",
+        ] {
+            assert!(
+                body.contains(needle),
+                "update_projectiles must snapshot HeldItem via {needle}"
+            );
+        }
+        assert!(
+            body.contains("preferred_golf_ball_from_inventory("),
+            "GetPreferredGolfBallToUse runs on the cursor slot-58 view"
+        );
+        assert!(
+            body.contains("v.resize(59, crate::item::EMPTY_SLOT);"),
+            "the fishing pole scan reads inventory[58] = Main.mouseItem"
+        );
+    }
+
+    /// C0610 — the per-tick `GolfContext` (1000-slot `GolfState` clone,
+    /// player name, remote vec, inventory scan) is only built when an active
+    /// projectile actually consumes it.
+    #[test]
+    fn a5_c0610_golf_context_built_only_when_an_active_consumer_needs_it() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.local_id = 0;
+        let p = crate::player::Player::spawn(&app.world);
+        app.player = Some(p);
+        assert!(
+            !golf_context_needed(&app, 0),
+            "no active projectile -> no GolfContext clone/scan"
+        );
+
+        let ball = app
+            .projectiles
+            .spawn_with_data_ai_owned(GOLF_BALL, 0, 32.0, 32.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .expect("golf ball spawns");
+        assert!(
+            golf_context_needed(&app, 0),
+            "active aiStyle-149 golf ball needs the context"
+        );
+        app.projectiles.slots_mut()[ball].active = false;
+        assert!(!golf_context_needed(&app, 0));
+
+        let flint = app
+            .projectiles
+            .spawn_with_data_ai_owned(
+                DEAD_CELLS_FLINT,
+                0,
+                32.0,
+                32.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("flint spawns");
+        assert!(
+            golf_context_needed(&app, 0),
+            "active aiStyle-198 flint reads ctx.player/mouse_world"
+        );
+        app.projectiles.slots_mut()[flint].active = false;
+
+        let bolt = app
+            .projectiles
+            .spawn_with_data_ai_owned(
+                STORM_LIGHTNING,
+                0,
+                32.0,
+                32.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("storm lightning spawns");
+        assert!(
+            golf_context_needed(&app, 0),
+            "active aiStyle-203 storm lightning reads ctx.mouse_world fallback"
+        );
+        app.projectiles.slots_mut()[bolt].active = false;
+
+        let plain = app
+            .projectiles
+            .spawn_with_data_ai_owned(SHURIKEN, 0, 32.0, 32.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("shuriken spawns");
+        assert!(
+            !golf_context_needed(&app, 0),
+            "local non-golf projectile with no peers skips the GolfContext build"
+        );
+        app.projectiles.slots_mut()[plain].active = false;
+        assert!(
+            !golf_context_needed(&app, 0),
+            "deactivated projectile no longer needs the context"
+        );
+    }
+
+    /// C1044 — the per-step tracked-sound watch snapshot only covers the
+    /// kinds whose cues the reconcile/producers synthesize; other active
+    /// projectiles skip the `center()` + `fuse_alive` Arc clone.
+    #[test]
+    fn a5_c1044_step_watch_only_snapshots_relevant_kinds() {
+        for kind in [
+            crate::projectile::FLAME_BURST_SHOT_1,
+            crate::projectile::FLAME_BURST_SHOT_2,
+            crate::projectile::FLAME_BURST_SHOT_3,
+            crate::projectile::EXPLOSIVE_TRAP_1,
+            crate::projectile::EXPLOSIVE_TRAP_2,
+            crate::projectile::EXPLOSIVE_TRAP_3,
+            crate::projectile::JIMS_DRONE,
+            crate::projectile::BETSY_FIREBALL,
+            711,
+            28, // bomb with fuse (`is_bomb_with_fuse`)
+        ] {
+            assert!(proj_step_watch_relevant(kind), "tracked kind {kind}");
+        }
+        for kind in [SHURIKEN, GOLF_BALL, BOBBER_WOODEN] {
+            assert!(
+                !proj_step_watch_relevant(kind),
+                "non-tracked kind {kind} skips the pre-step snapshot"
+            );
+        }
+        let body = update_projectiles_body();
+        assert!(body.contains(
+            "!(proj_step_watch_relevant(p.kind) || p.fuse_alive.is_some())"
+        ));
+        assert!(
+            body.contains("if !p.active\n                    || !(proj_step_watch_relevant(p.kind) || p.fuse_alive.is_some())"),
+            "pre-scan filter is in place"
+        );
+        assert!(
+            !body.contains("for (idx, p) in slots.iter().enumerate() {\n                if !p.active {\n                    continue;\n                }\n                let style = crate::projectile::proj_data(p.kind)"),
+            "old all-active snapshot removed"
+        );
+    }
+
+    /// C1045 — the Electric Eel chain-hit drain applies
+    /// `CanNPCBeHitByPlayerOrPlayerProjectile(npc)`'s critter shield
+    /// (`Player.cs:20658-20673`): `dontHurtCritters` refuses a
+    /// `CountsAsCritter` NPC unless it turned hostile.
+    #[test]
+    fn a5_c1045_electric_eel_chain_hit_respects_critter_shield() {
+        let bunny = crate::npc::Npc::new(crate::npc::NpcKind::Bunny, 0.0, 0.0, 1, 0.0);
+        assert!(
+            chain_hit_critter_shielded(&bunny, true),
+            "shielded critter with dontHurtCritters"
+        );
+        assert!(
+            !chain_hit_critter_shielded(&bunny, false),
+            "no shield without dontHurtCritters"
+        );
+        let squirrel = crate::npc::Npc::new(crate::npc::NpcKind::Squirrel, 0.0, 0.0, 1, 0.0);
+        assert!(chain_hit_critter_shielded(&squirrel, true));
+        let mut hostile = squirrel.clone();
+        hostile.ai_style_override = Some(3);
+        assert!(
+            !chain_hit_critter_shielded(&hostile, true),
+            "a critter that turned hostile is exempt"
+        );
+        let zombie = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        assert!(!chain_hit_critter_shielded(&zombie, true));
+        let src = source_text();
+        let start = src
+            .find("for (who, dmg, owner) in app.projectiles.drain_chain_hits()")
+            .expect("chain-hit drain");
+        let end = src[start..]
+            .find("// S1-E-21 wave C")
+            .expect("end of chain-hit drain");
+        let body = &src[start..start + end];
+        assert!(body.contains("chain_hit_critter_shielded(n, dont_hurt_critters)"));
+        assert!(src.contains("let dont_hurt_critters = app"));
+        assert!(body.contains("n.immune[owner as usize] == 0)"));
+    }
+
+    /// C1046 — the projectile mark / ritual / shark / boulder-bee spawn
+    /// drains route through `npc::place_new_npc` (`GetAvailableNPCSlot`,
+    /// `NPC.cs:81776-81807`): at 200 live rows they overwrite a replaceable
+    /// row or refuse the spawn instead of growing `app.npcs` past the cap.
+    #[test]
+    fn a5_c1046_projectile_npc_drains_respect_max_npcs_and_replaceable() {
+        let cap = crate::npc_ai_style59::MAX_NPCS as usize;
+        let live_zombie = || {
+            let mut n = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 10.0, 10.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n
+        };
+        let (mut app, slot) = {
+            let mut app = flow_app(None, vec![], vec![]);
+            let slot = app
+                .projectiles
+                .spawn_hostile_ai(CULTIST_RITUAL, Vec2::new(40.0, 40.0), Vec2::ZERO, 0, 0.0, 0.0, 0.0)
+                .expect("the 490 row spawns");
+            (app, slot)
+        };
+        for _ in 0..cap {
+            app.npcs.push(live_zombie());
+        }
+        assert_eq!(app.npcs.len(), cap);
+        app.projectiles.slots_mut()[slot]
+            .wants_mark_spawn
+            .push((405, 60.0, 80.0, 0.0, 0.0));
+        app.projectiles.slots_mut()[slot].wants_ritual_npc_spawn = Some((454, 60.0, 80.0));
+        app.projectiles.slots_mut()[slot].wants_shark_spawn =
+            Some((372, 60.0, 80.0, 0.0, 0.0, 0.0, 0.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(app.npcs.len(), cap, "no NPC spawned beyond Main.maxNPCs");
+        assert!(app.npcs.iter().all(|n| n.kind == crate::npc::NpcKind::Zombie));
+        assert_eq!(
+            app.projectiles.slots()[slot].ai[1], 0.0,
+            "the ritual marker does not write ai[1] on a refused spawn"
+        );
+
+        // With a replaceable row at the cap, the ritual spawn overwrites it in
+        // place and writes its uid to the marker's ai[1].
+        let mut app2 = flow_app(None, vec![], vec![]);
+        let slot2 = app2
+            .projectiles
+            .spawn_hostile_ai(CULTIST_RITUAL, Vec2::new(40.0, 40.0), Vec2::ZERO, 0, 0.0, 0.0, 0.0)
+            .expect("the 490 row spawns");
+        let mut replaceable = live_zombie();
+        replaceable.can_be_replaced_by_other_npcs = true;
+        app2.npcs.push(replaceable);
+        for _ in 1..cap {
+            app2.npcs.push(live_zombie());
+        }
+        app2.projectiles.slots_mut()[slot2].wants_ritual_npc_spawn = Some((454, 60.0, 80.0));
+        update_projectiles(&mut app2, 1.0 / 60.0);
+        assert_eq!(app2.npcs.len(), cap, "replaceable slot reused, no growth");
+        assert_eq!(
+            app2.npcs[0].kind,
+            crate::npc::NpcKind::CultistDragonHead,
+            "the replaceable row was overwritten by the ritual spawn"
+        );
+        assert!(
+            app2.projectiles.slots()[slot2].ai[1] > 0.0,
+            "the ritual writes the created NPC uid on success"
+        );
+
+        // Same for the mark drain: overwrite the replaceable row at the cap.
+        let mut app3 = flow_app(None, vec![], vec![]);
+        let slot3 = app3
+            .projectiles
+            .spawn_hostile_ai(CULTIST_RITUAL, Vec2::new(40.0, 40.0), Vec2::ZERO, 0, 0.0, 0.0, 0.0)
+            .expect("the 490 row spawns");
+        let mut replaceable = live_zombie();
+        replaceable.can_be_replaced_by_other_npcs = true;
+        app3.npcs.push(replaceable);
+        for _ in 1..cap {
+            app3.npcs.push(live_zombie());
+        }
+        app3.projectiles.slots_mut()[slot3]
+            .wants_mark_spawn
+            .push((405, 60.0, 80.0, 0.0, 0.0));
+        update_projectiles(&mut app3, 1.0 / 60.0);
+        assert_eq!(app3.npcs.len(), cap);
+        assert_eq!(
+            app3.npcs[0].kind,
+            crate::npc::NpcKind::StardustCellBig,
+            "the mark spawn overwrote the replaceable row"
+        );
+
+        let body = update_projectiles_body();
+        assert_eq!(
+            body.matches("crate::npc::place_new_npc(&mut app.npcs,").count(),
+            4,
+            "all four projectile NPC drains route through place_new_npc"
+        );
+        assert!(!body.contains("app.npcs.push(n);"), "no raw NPC pushes remain");
+        assert!(!body.contains("app.npcs.append(&mut boulder_bees);"));
+        assert!(body.contains("bee.can_be_replaced_by_other_npcs = true;"));
+    }
+
+    /// C1048 — with no active bobber / no active projectile the per-tick
+    /// `BobberInputs` scan and the `npc_banner_buff` clone are skipped; the
+    /// golf context is already gated by `golf_context_needed` (C0610).
+    #[test]
+    fn a5_c1048_skip_unconditional_snapshots_with_empty_pool() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(!bobber_inputs_needed(&app), "no player -> no bobber snapshot");
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        assert!(
+            !bobber_inputs_needed(&app),
+            "player but empty pool -> no bobber snapshot"
+        );
+        assert!(!any_active_projectile(&app), "empty pool");
+
+        app.projectiles.slots_mut()[0].active = true;
+        app.projectiles.slots_mut()[0].kind = SHURIKEN;
+        assert!(any_active_projectile(&app));
+        assert!(
+            !bobber_inputs_needed(&app),
+            "non-bobber projectile does not need BobberInputs"
+        );
+
+        app.projectiles.slots_mut()[0].kind = BOBBER_WOODEN;
+        assert!(
+            bobber_inputs_needed(&app),
+            "active bobber needs the fishing-conditions snapshot"
+        );
+        app.projectiles.slots_mut()[0].active = false;
+        assert!(!bobber_inputs_needed(&app));
+
+        let body = update_projectiles_body();
+        assert!(body.contains("let bobber_inputs = if bobber_inputs_needed(app) {"));
+        assert!(body.contains("let golf_ctx = if golf_context_needed(app, local_owner) {"));
+        assert!(body.contains("if any_active_projectile(app) {"));
+        assert!(body.contains("app.projectiles.set_npc_banner_buff(Vec::new());"));
+        assert!(!body.contains("let bobber_inputs = app.player.as_ref().map(|p| {"));
     }
 }
 

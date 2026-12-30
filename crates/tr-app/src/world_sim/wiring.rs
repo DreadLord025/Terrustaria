@@ -17,17 +17,18 @@ use crate::player::Player;
 /// rectangles into the wiring engine right before a trip entry
 /// (`hit_switch`/`trip_wire`/plate poke/sensor scan/`update`). The C#
 /// `Collision.EmptyTile(ignoreTiles: true)` reads `Main.player`/`Main.npc`
-/// at gate time (`Collision.cs:1366-1377`); the flood never moves entities
+/// at gate time (`Collision.cs:1361-1383`); the flood never moves entities
 /// itself (the teleport events drain AFTER the step), so a per-entry
-/// snapshot is order-identical. The dead-player gate (`:1368`) filters the
-/// local player; the port has no ghost flag (`player.rs` note). The local
-/// player box is the live `Player.width`/`height` (`Entity.Hitbox`,
-/// `Entity.cs:171-176`; resized by mounts/`ResizeHitbox`,
-/// `Player.cs:29450-29464`). The NPC box is `Npc::size()` (the live override
-/// — King Slime's hp-scaled body, the `Rectangle((int)position.X, …,
-/// width, height)` truth). MP peers join with their `PlayerNet` position
-/// (`hp > 0` stands in for the C# `active && !dead` — `PlayerNet` carries
-/// no dead/size fields, ANALYSIS note).
+/// snapshot is order-identical. C0622 — the C# player gate is
+/// `active && !dead && !ghost` (`:1370`): the local player is filtered by
+/// `!dead && !ghost` and the peers by `!dead && !ghost` (`control_flags_b`
+/// bit 6, `MessageBuffer.cs:1041`). The local player box is the live
+/// `Player.width`/`height` (`Entity.Hitbox`, `Entity.cs:171-176`; resized
+/// by mounts/`ResizeHitbox`, `Player.cs:29450-29464`); the peer box is
+/// `PlayerNet::hitbox()` (the same live size, mount override included). The
+/// NPC box is `Npc::size()` (the live override — King Slime's hp-scaled
+/// body, the `Rectangle((int)position.X, …, width, height)` truth);
+/// `hp > 0` stands in for `Main.npc[l].active` (`Collision.cs:1377`).
 pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
     let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
     app.wiring.set_entity_boxes(boxes);
@@ -87,7 +88,8 @@ pub(crate) fn collect_entity_boxes(
     peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
 ) -> Vec<(f32, f32, f32, f32)> {
     let mut boxes = Vec::new();
-    if let Some(p) = player.filter(|p| !p.dead) {
+    // C0622 — `Collision.cs:1370`: `active && !dead && !ghost`.
+    if let Some(p) = player.filter(|p| !p.dead && !p.ghost) {
         boxes.push((p.x, p.y, p.width, p.height));
     }
     // `Main.npc[l].active` (`Collision.cs:1377`): the port's inactive Npc is
@@ -98,8 +100,12 @@ pub(crate) fn collect_entity_boxes(
         boxes.push((n.x, n.y, w, h));
     }
     for peer in peers.values() {
-        if peer.hp > 0 {
-            boxes.push((peer.x, peer.y, crate::player::WIDTH, crate::player::HEIGHT));
+        // C0622 — `Collision.cs:1370-1373`: the peer's `dead` flag and ghost
+        // bit (`control_flags_b` bit 6), with the live `Player.getRect()`
+        // size (`PlayerNet::hitbox`, mount override included).
+        if !peer.dead && !peer.control_flags_b.get(6) {
+            let (x, y, w, h) = peer.hitbox();
+            boxes.push((x as f32, y as f32, w as f32, h as f32));
         }
     }
     boxes
@@ -809,7 +815,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 // W4-d3 — the boulder statue's projectile 99 (`Wiring.cs:2002-
                 // 2010`): `NewProjectile((num89+1)*16, num90*16+28, 0, 0, 99,
                 // 70, 10, myPlayer)`. The core emits the centre point; the
-                // pool's `spawn_with_data` takes the top-left, so the 31×31
+                // pool's `spawn_with_data_owned` takes the top-left, so the 31×31
                 // box subtracts its half (`NewProjectile` `Projectile.cs:
                 // 10876-10877`). The aiStyle-25 arm owns the roll. The merge
                 // keep-one: e21's device-shot seam carried the same −15.5
@@ -817,15 +823,21 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 // whose top-left convention left the anchor latent-buggy (the
                 // C# `NewProjectile` centre needs d3's direct arm). Do NOT
                 // widen `spawn_device_kind` — the blast/trap families share it.
+                // C0620 — the C# owner is `Main.myPlayer` (`Wiring.cs:2083`),
+                // the port's `App::local_id` (0 in SP/host, the client's own
+                // slot in MP), not the pool's hardcoded 0.
                 tr_core::wiring::StatueSpawn::Boulder { x, y } => {
-                    app.projectiles.spawn_with_data(
+                    app.projectiles.spawn_with_data_owned(
                         crate::projectile::BOULDER,
+                        app.local_id as u8,
                         x as f32 - 15.5,
                         y as f32 - 15.5,
                         0.0,
                         0.0,
                         70,
                         10.0,
+                        0.0,
+                        0.0,
                     );
                 }
             }
@@ -953,6 +965,13 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         tile_square_echoes.extend(app.wiring.take_tile_square_echoes());
         hit_switch_echoes.extend(app.wiring.take_hit_switch_echoes());
     });
+    // C0624 — `Main.cs:17294-17295` clamps the wiring accumulator after every
+    // update; the port's `FixedStepper` caps the kept backlog at `max_steps`
+    // steps (`step.rs::cap_backlog`, the same call `world_tick_step` and
+    // `app.te_step` make). Without it a sustained frame time above 8/60 s
+    // grows `wiring_step`'s residual without bound, so wiring runs a permanent
+    // 8-step catch-up every frame and never recovers after FPS normalises.
+    wiring_step.cap_backlog();
     app.wiring_step = wiring_step;
     // c29515 — the burnt-out logic gates' smoke poofs (`Wiring.cs:824-826`):
     // `Utils.PoofOfSmoke` at `(lampX, i) * 16 - (10, 10)` on the
@@ -1928,9 +1947,17 @@ fn spawn_device_kind(
     // already does its own -15.5 and does not come through here.
     let x = x - data.w * 0.5;
     let y = y - data.h * 0.5;
+    // C0620 — every wiring device spawn passes `owner = Main.myPlayer`:
+    // `Wiring.cs:1416` (snowball cannon), `:1505` (toilet), `:1547`
+    // (firework fountain), `:2035`/`:2053` (trap emissions), `:2083` (boulder
+    // statue, its direct statue arm above), `:2112` (explosive), `:3163` (mine),
+    // `:3198` (geyser), and the wire cannon's `fromWire` replay
+    // (`WorldGen.cs:51220-51225`). The port mirrors `Main.myPlayer` as
+    // `App::local_id` (0 in SP/host, the client's own slot in MP).
+    let owner = app.local_id as u8;
     let slot = app
         .projectiles
-        .spawn_with_data_ai(kind, x, y, vx, vy, damage, knock_back, ai0, ai1);
+        .spawn_with_data_ai_owned(kind, owner, x, y, vx, vy, damage, knock_back, ai0, ai1);
     // c2936 — `Projectile.cs:7066-7079` (type 654, Geyser Trap): `friendly =
     // true; hostile = true;` (`:7075-7076`), alongside `trap = true` and
     // `penetrate = -1` (`:7077-7078`). The spawn seam already yields that pair
@@ -2209,7 +2236,8 @@ pub(crate) fn replay_wired_cannon_shot(
     let scale = speed / norm;
     let (vx, vy) = (num2 * scale, num3 * scale);
     // `:51225`: `NewProjectile` owned by the local player (`fromWire` folds
-    // `owner = Main.myPlayer`, `:51220-51223`).
+    // `owner = Main.myPlayer`, `:51220-51223`; C0620 — `spawn_device_kind`
+    // passes `app.local_id` as the owner).
     spawn_device_kind(app, kind, vx_pos, vy_pos, vx, vy, damage, knock_back, ai0, ai1);
 }
 
@@ -4405,5 +4433,125 @@ mod tests {
             app.npcs.push(bunny(0));
         }
         assert!(bunny_cannon_can_fire(&app), "dead rows leave the slots free");
+    }
+
+    /// C0620 — the wire cannon's `108` replay (`WorldGen.cs:51112-51227`, the
+    /// `fromWire: true` arm: owner = `Main.myPlayer`, `:51220-51225`) and the
+    /// shared wiring device spawn (`Projectile.NewProjectile(..., Main.myPlayer)`,
+    /// `Wiring.cs:1416`/`:1505`/`:1547`/`:2035`/`:2053`/`:2112`/`:3163`/
+    /// `:3198`) carry the local player's slot (`App::local_id`) as `owner`, not
+    /// the hardcoded 0; the bunny cannon's `ai1 = owner + 1` agrees with it.
+    #[test]
+    fn a5_c0620_wiring_spawns_owner_is_local_player() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.local_id = 3;
+        // ammo 0 = cannonball (162), ammo 2 = bunny cannon (281).
+        replay_wired_cannon_shot(&mut app, 10, 10, 0, 0, 50, 2.0);
+        replay_wired_cannon_shot(&mut app, 10, 10, 0, 2, 50, 2.0);
+        let slots = app.projectiles.slots();
+        let ball = slots
+            .iter()
+            .find(|p| p.active && p.kind == 162)
+            .expect("the cannonball spawned");
+        assert_eq!(ball.owner, 3, "cannonball owner = Main.myPlayer (local_id)");
+        let bunny = slots
+            .iter()
+            .find(|p| p.active && p.kind == 281)
+            .expect("the bunny cannon shot spawned");
+        assert_eq!(bunny.owner, 3, "bunny owner = Main.myPlayer (local_id)");
+        assert_eq!(bunny.ai[1], 4.0, "ai1 = owner + 1");
+        // The shared device spawn (trap emissions / blast device shots):
+        // same owner.
+        let slot = spawn_device_kind(
+            &mut app,
+            crate::projectile::BOULDER,
+            100.0,
+            100.0,
+            0.0,
+            0.0,
+            70,
+            10.0,
+            0.0,
+            0.0,
+        )
+        .expect("the device projectile spawned");
+        assert_eq!(app.projectiles.slots()[slot].owner, 3, "device spawn owner");
+    }
+
+    /// C0622 — `Collision.EmptyTile(ignoreTiles: true)` (`Collision.cs:1368-
+    /// 1373`): the entity snapshot skips the local ghost/dead player, dead and
+    /// ghost peers (`control_flags_b` bit 6), and uses the live player sizes
+    /// (`Player.width`/`height`, `PlayerNet::hitbox` with the mount override).
+    #[test]
+    fn a5_c0622_entity_boxes_filter_ghost_dead_and_use_live_hitboxes() {
+        let w = world();
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 10.0;
+        p.y = 20.0;
+        let empty: std::collections::HashMap<u32, crate::net::PlayerNet> =
+            std::collections::HashMap::new();
+        p.ghost = true;
+        assert!(
+            collect_entity_boxes(Some(&p), &[], &empty).is_empty(),
+            "a local ghost does not block the cell"
+        );
+        p.ghost = false;
+        p.dead = true;
+        assert!(
+            collect_entity_boxes(Some(&p), &[], &empty).is_empty(),
+            "the dead local player is filtered"
+        );
+        p.dead = false;
+        p.width = 28.0;
+        p.height = 50.0;
+        assert_eq!(
+            collect_entity_boxes(Some(&p), &[], &empty),
+            vec![(10.0, 20.0, 28.0, 50.0)],
+            "the local player uses the live width/height"
+        );
+        // Peers: one live mounted peer (Bat 56 → 20×18 `player_size_override`,
+        // `hitbox()` truncates 100.9/200.9), one dead and one ghost peer.
+        let mut peers = std::collections::HashMap::new();
+        let mut live = crate::net::PlayerNet { id: 1, ..Default::default() };
+        live.x = 100.9;
+        live.y = 200.9;
+        live.mount_type = 56;
+        live.control_flags_b.set(7, true);
+        peers.insert(1, live);
+        let mut dead = crate::net::PlayerNet { id: 2, ..Default::default() };
+        dead.x = 100.0;
+        dead.y = 200.0;
+        dead.dead = true;
+        peers.insert(2, dead);
+        let mut ghost = crate::net::PlayerNet { id: 3, ..Default::default() };
+        ghost.x = 100.0;
+        ghost.y = 200.0;
+        ghost.control_flags_b.set(6, true);
+        peers.insert(3, ghost);
+        assert_eq!(
+            collect_entity_boxes(None, &[], &peers),
+            vec![(100.0, 200.0, 20.0, 18.0)],
+            "only the live mounted peer box (peer.hitbox()) is stamped"
+        );
+    }
+
+    /// C0624 — the wiring fixed stepper caps its kept backlog after the tick
+    /// (the port's `FixedStepper::cap_backlog`, same as `world_tick_step`/
+    /// `te_step`; `Main.cs:17294-17295` clamps the C# accumulator): sustained
+    /// frame times above 8/60 s must not grow the residual past 8 steps.
+    #[test]
+    fn a5_c0624_wiring_stepper_caps_backlog() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs.clear();
+        for _ in 0..5 {
+            update_wiring(&mut app, 0.25);
+        }
+        let cap = 8.0 / 60.0;
+        let residual = app.wiring_step.residual();
+        assert!(
+            residual <= cap + 1e-4,
+            "the wiring accumulator is capped at 8 steps: {residual} > {cap}"
+        );
+        assert!(residual > 0.0, "the kept backlog survives the cap");
     }
 }

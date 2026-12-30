@@ -1100,20 +1100,35 @@ impl NetText {
     pub fn write_to(self, w: NetWriter) -> NetWriter {
         self.0.write_to(w)
     }
-    /// `NetworkText.Deserialize` (`NetworkText.cs:84-90` + `:104-114`):
+    /// C# `NetworkText.Deserialize` (`NetworkText.cs:84-90` + `:104-114`):
     /// mode, string, then — for every non-literal mode — a substitution
     /// count byte and that many recursively serialized substitutions. The
     /// raw mode/key/substitutions are kept (the caller resolves when it
     /// displays the text), so the following field stays aligned and the key
     /// survives (`9 Status`, `107 SmartText`, `2 Disconnect`).
+    /// Maximum substitution nesting accepted by [`NetText::read_from`]. C#
+    /// `NetworkText.DeserializeSubstitutionList` (`NetworkText.cs:104-114`)
+    /// recurses without a bound; a 64 KiB frame fits ~21.8k 3-byte levels,
+    /// enough to overflow the client reader's stack and abort the process.
+    /// The cap keeps decode (and `WireText::resolve`) shallow; real messages
+    /// nest only a few levels deep.
+    const MAX_DEPTH: u8 = 16;
+
     pub fn read_from(r: &mut NetReader) -> Option<Self> {
+        Self::read_from_at(r, 0)
+    }
+
+    fn read_from_at(r: &mut NetReader, depth: u8) -> Option<Self> {
         let mode = r.u8()?;
         let s = r.str()?;
         let mut subs: Vec<crate::chat::WireText> = Vec::new();
         if mode != 0 {
             let count = r.u8()?;
+            if count > 0 && depth >= Self::MAX_DEPTH {
+                return None;
+            }
             for _ in 0..count {
-                subs.push(Self::read_from(r)?.0);
+                subs.push(Self::read_from_at(r, depth + 1)?.0);
             }
         }
         let text = match mode {
@@ -1177,18 +1192,24 @@ impl PlayLegacySound {
     /// `NetSoundInfo.WriteSelfTo` (`NetMessage.cs:35-53`).
     pub fn write_to(&self, w: NetWriter) -> NetWriter {
         let mut b = BitsByte::new();
-        b.set(0, self.style.is_some());
-        b.set(1, self.volume.is_some());
-        b.set(2, self.pitch.is_some());
+        // `Style != -1`, `volume != -1f`, `pitchOffset != -1f`
+        // (`NetMessage.cs:45-47`): a Some sentinel is absent on the wire, not
+        // an override (A5 C0773).
+        let has_style = self.style.is_some_and(|v| v != -1);
+        let has_volume = self.volume.is_some_and(|v| v != -1.0);
+        let has_pitch = self.pitch.is_some_and(|v| v != -1.0);
+        b.set(0, has_style);
+        b.set(1, has_volume);
+        b.set(2, has_pitch);
         let mut w = w.f32(self.x).f32(self.y).u16(self.sound_index).bitsbyte(b);
-        if let Some(v) = self.style {
-            w = w.i32(v);
+        if has_style {
+            w = w.i32(self.style.unwrap_or(-1));
         }
-        if let Some(v) = self.volume {
-            w = w.f32(v);
+        if has_volume {
+            w = w.f32(self.volume.unwrap_or(-1.0));
         }
-        if let Some(v) = self.pitch {
-            w = w.f32(v);
+        if has_pitch {
+            w = w.f32(self.pitch.unwrap_or(-1.0));
         }
         w
     }
@@ -2085,20 +2106,24 @@ impl PlayerNet {
     /// `Player.getRect()` (`Player.cs:42518-42521`: `new Rectangle((int)position.X,
     /// (int)position.Y, width, height)`) for the unsimulated peer.
     /// `ResizeHitbox` (`Player.cs:29450-29465`) gives every active slot
-    /// `width = 20`, `height = 42` (`player::WIDTH`/`HEIGHT`, the local
-    /// player's live `p.width`/`p.height`), overridden by the mount's
-    /// `PlayerSize` delegate while `mount.Active` (`control_flags_b` bit 7,
-    /// `MessageBuffer.cs:1039`) — the port's row is
-    /// `mount::MountData::player_size_override`. The peer has no sim, so the
-    /// size comes from the synced mount type.
+    /// `width = 20`, `height = 42 + HeightOffsetBoost` (`player::WIDTH`/`HEIGHT`,
+    /// the local player's live `p.width`/`p.height`); while `mount.Active`
+    /// (`control_flags_b` bit 7, `MessageBuffer.cs:1039`) `Mount.SetMount`'s
+    /// non-delegate branch sets the height to `42 + _data.heightBoost`
+    /// (`Mount.cs:6344`), and only a mount with a `PlayerSize` delegate
+    /// (`mount::MountData::player_size_override`, the Rat/Bat/Pixie rows)
+    /// replaces `width`/`height` outright. The peer has no sim, so the size
+    /// comes from the synced mount type.
     pub fn hitbox(&self) -> (i32, i32, i32, i32) {
         let (mut w, mut h) = (crate::player::WIDTH, crate::player::HEIGHT);
         if self.control_flags_b.get(7) {
-            if let Some((mw, mh)) = crate::mount::mount_data(self.mount_type as i32)
-                .and_then(|d| d.player_size_override)
-            {
-                w = mw;
-                h = mh;
+            if let Some(d) = crate::mount::mount_data(self.mount_type as i32) {
+                if let Some((mw, mh)) = d.player_size_override {
+                    w = mw;
+                    h = mh;
+                } else {
+                    h = 42.0 + d.height_boost as f32;
+                }
             }
         }
         (self.x as i32, self.y as i32, w as i32, h as i32)
@@ -2185,22 +2210,154 @@ impl PlayerNet {
             if !usable {
                 return false;
             }
-            let worn = self
-                .inventory
-                .get(&(Self::ARMOR_0 + s))
-                .filter(|it| it.kind > 0 && it.stack > 0);
-            let effective = worn.or_else(|| {
-                // `GetEffectiveArmor`: the first favourited non-air loadout
-                // item for the slot, in Loadout1→3 order.
-                (0..3i16).find_map(|i| {
-                    self.inventory
-                        .get(&(Self::LOADOUT_ARMOR_0 + i * Self::LOADOUT_STRIDE + s))
-                        .filter(|it| it.favorited && it.kind > 0 && it.stack > 0)
-                })
-            });
+            // `GetEffectiveArmor(s)` (`Player.cs:5680-5707`): the worn item, or
+            // the first favourited loadout item `CanShareArmor` accepts (a
+            // refused share breaks the scan and returns the air worn slot).
+            let effective = self.effective_armor(s);
             effective.is_some_and(|it| matches!(it.kind, 938 | 3997 | 3998))
         })
     }
+
+    /// `Player.GetEffectiveArmor(int slot)` (`Player.cs:5680-5707`).
+    fn effective_armor(&self, slot: i16) -> Option<&NetItem> {
+        if let Some(worn) = self.inventory.get(&(Self::ARMOR_0 + slot)) {
+            if worn.kind > 0 && worn.stack > 0 {
+                return Some(worn);
+            }
+        }
+        for i in 0..3i16 {
+            let wire = Self::LOADOUT_ARMOR_0 + i * Self::LOADOUT_STRIDE + slot;
+            let Some(item) = self.inventory.get(&wire) else {
+                continue;
+            };
+            if item.kind <= 0 || item.stack <= 0 || !item.favorited {
+                continue;
+            }
+            if !self.can_share_armor(item, slot) {
+                break;
+            }
+            return Some(item);
+        }
+        None
+    }
+
+    fn net_armor_kind(&self, armor_slot: i16) -> i16 {
+        self.inventory
+            .get(&(Self::ARMOR_0 + armor_slot))
+            .map_or(0, |it| it.kind)
+    }
+
+    fn net_armor_non_air(&self, armor_slot: i16) -> bool {
+        self.inventory
+            .get(&(Self::ARMOR_0 + armor_slot))
+            .is_some_and(|it| it.kind > 0 && it.stack > 0)
+    }
+
+    /// `ItemSlot.HasSameItemInSlot` (`UI/ItemSlot.cs:3533-3554`) over
+    /// `armor[start..start+len]` (kind or shared incompatibility class).
+    fn net_has_same_item_in_slot(&self, new_item: &NetItem, start: i16, len: i16) -> bool {
+        if new_item.kind <= 0 || new_item.stack <= 0 {
+            return false;
+        }
+        let t = net_accessory_incompat_type(new_item.kind);
+        (0..len).any(|i| {
+            let k = self.net_armor_kind(start + i);
+            k == new_item.kind || (t != -1 && t == net_accessory_incompat_type(k))
+        })
+    }
+
+    /// `ItemSlot.CanEquipAccessoryInSlot` (`UI/ItemSlot.cs:3530-3540`): an
+    /// incompatible worn accessory is tolerated only at the target slot.
+    fn net_can_equip_accessory_in_slot(
+        &self,
+        new_acc: &NetItem,
+        vanity: bool,
+        start: i16,
+        slot: i16,
+    ) -> bool {
+        for i in 0..7i16 {
+            let k = self.net_armor_kind(start + i);
+            if !net_can_equip_both_accessories(new_acc.kind, k, vanity) {
+                return slot == start + i;
+            }
+        }
+        true
+    }
+
+    /// `ItemSlot.CanEquipInArmorSlot` (`UI/ItemSlot.cs:1399-1454`) for the
+    /// functional accessory slots 3..9 (`slot % 10 >= 3`, `slot < 10`).
+    fn net_can_equip_in_armor_slot(&self, item: &NetItem, slot: i16) -> bool {
+        if item.kind <= 0 {
+            return false;
+        }
+        if !crate::registry::get(item.kind as u16).is_some_and(|d| d.accessory) {
+            return false;
+        }
+        self.net_can_equip_accessory_in_slot(item, false, 3, slot)
+            && !self.net_has_same_item_in_slot(item, 13, 7)
+    }
+
+    /// `Player.CanShareArmor` (`Player.cs:5709-5737`): the loadout item must
+    /// equip in the slot and must not collide with a favorited loadout item in
+    /// any lower air accessory slot (first incompatible one refuses sharing).
+    fn can_share_armor(&self, share_item: &NetItem, slot: i16) -> bool {
+        if !self.net_can_equip_in_armor_slot(share_item, slot) {
+            return false;
+        }
+        let vanity = slot >= 10;
+        let mut slot = slot;
+        while slot % 10 > 3 {
+            slot -= 1;
+            if self.net_armor_non_air(slot) {
+                continue;
+            }
+            for i in 0..3i16 {
+                let wire = Self::LOADOUT_ARMOR_0 + i * Self::LOADOUT_STRIDE + slot;
+                let Some(item) = self.inventory.get(&wire) else {
+                    continue;
+                };
+                if item.kind > 0 && item.stack > 0 && item.favorited {
+                    if net_can_equip_both_accessories(share_item.kind, item.kind, vanity) {
+                        break;
+                    }
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// `ItemID.Sets.AccessoryIncompatibilityType` (`ID/ItemID.cs:58`) - the only
+/// non-default rows: `CreateIntSet(-1, 6168, 6168, 6169, 6168, 6194, 6168,
+/// 6193, 6168)`.
+fn net_accessory_incompat_type(kind: i16) -> i32 {
+    match kind {
+        6168 | 6169 | 6193 | 6194 => 6168,
+        _ => -1,
+    }
+}
+
+/// `ItemSlot.CanEquipBothAccessories` (`UI/ItemSlot.cs:3476-3497`) over two
+/// item kinds: same type never doubles, two wings never stack (the
+/// `vanity && 3580` Yoraiz0r exception aside), incompatibility classes collide.
+fn net_can_equip_both_accessories(a: i16, b: i16, vanity: bool) -> bool {
+    if a == b {
+        return false;
+    }
+    if crate::player::Player::wing_slot(a as i32) > 0
+        && crate::player::Player::wing_slot(b as i32) > 0
+    {
+        if vanity && (a == 3580 || b == 3580) {
+            return true;
+        }
+        return false;
+    }
+    let (ta, tb) = (
+        net_accessory_incompat_type(a),
+        net_accessory_incompat_type(b),
+    );
+    !(ta != -1 && ta == tb)
 }
 
 /// `msg 13 PlayerState`'s body (`NetMessage.cs:452-519`): the player id, four
@@ -10178,12 +10335,24 @@ struct Outbox {
     sock: Mutex<Option<TcpStream>>,
 }
 
+/// Cap on one peer's queued outbound bytes. The C# sends from a fixed
+/// 131070-byte per-client `writeBuffer` straight to the socket
+/// (`MessageBuffer.cs:34-40`, `NetMessage.cs:1955-1970`); the port's writer
+/// thread blocks on a non-reading peer, so without a cap the queue grows
+/// until the host OOMs (C0247/C0248). Overflow drops the peer via
+/// [`Outbox::hard_close`] (whole frames only, so no stream is desynced).
+const OUTBOX_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Cap on queued frames (guards tiny-frame floods; the byte cap bounds large).
+const OUTBOX_MAX_FRAMES: usize = 4096;
+
 /// One peer's outbox state under a single lock: the frame queue plus the
 /// `closed` flag. Keeping both under the same mutex closes the lost-wakeup
 /// window between `pop`'s empty check and its `Condvar::wait` (AUDIT
 /// 18/a18-014).
 struct OutboxState {
     frames: VecDeque<(Vec<u8>, bool)>,
+    /// Total payload bytes currently queued (`frames` sum).
+    bytes: usize,
     /// Set by [`Outbox::close`] / [`Outbox::hard_close`]; the writer shuts the
     /// socket down as soon as the queue drains (AUDIT a14-n18-1).
     closed: bool,
@@ -10194,6 +10363,7 @@ impl Outbox {
         Self {
             queue: Mutex::new(OutboxState {
                 frames: VecDeque::new(),
+                bytes: 0,
                 closed: false,
             }),
             cv: Condvar::new(),
@@ -10201,8 +10371,27 @@ impl Outbox {
         }
     }
     fn push(&self, frame: Vec<u8>, close: bool) {
-        if let Ok(mut q) = self.queue.lock() {
-            q.frames.push_back((frame, close));
+        let overflow = {
+            let Ok(mut q) = self.queue.lock() else {
+                return;
+            };
+            if q.closed {
+                return;
+            }
+            let len = frame.len();
+            if q.bytes.saturating_add(len) > OUTBOX_MAX_BYTES
+                || q.frames.len() >= OUTBOX_MAX_FRAMES
+            {
+                true
+            } else {
+                q.bytes += len;
+                q.frames.push_back((frame, close));
+                false
+            }
+        };
+        if overflow {
+            self.hard_close();
+            return;
         }
         self.cv.notify_one();
     }
@@ -10210,6 +10399,7 @@ impl Outbox {
         let mut q = self.queue.lock().expect("net outbox lock");
         loop {
             if let Some(f) = q.frames.pop_front() {
+                q.bytes = q.bytes.saturating_sub(f.0.len());
                 return Some(f);
             }
             if q.closed {
@@ -11393,6 +11583,7 @@ impl Outbox {
             let mut q = self.queue.lock().expect("net outbox lock");
             q.closed = true;
             q.frames.clear();
+            q.bytes = 0;
         }
         if let Ok(s) = self.sock.lock() {
             if let Some(s) = s.as_ref() {
@@ -11719,6 +11910,62 @@ mod tests {
         p.inventory.insert(59 + 9, shield);
         assert!(!p.paladin_shield(true, false), "slot 9 needs master mode");
         assert!(p.paladin_shield(true, true), "master unlocks slot 9");
+    }
+
+    /// A5 C0774 - `GetEffectiveArmor` runs `CanShareArmor`
+    /// (`Player.cs:5687-5737`): a loadout shield duplicating a worn vanity
+    /// accessory (`CanEquipInArmorSlot` -> `HasSameItemInSlot`) is refused
+    /// (break -> air), not accepted as active.
+    #[test]
+    fn a5_c0774_paladin_shield_obeys_can_share_armor() {
+        let shield = NetItem {
+            kind: 938,
+            stack: 1,
+            prefix: 0,
+            favorited: true,
+            blocked: false,
+        };
+        let mut p = PlayerNet {
+            hp: 200,
+            max_hp: 400,
+            stat_life_max2: 400,
+            ..Default::default()
+        };
+        // Loadout 0 armour slot 3 = wire 903: favourited Paladin shield.
+        p.inventory.insert(903, shield);
+        // Vanity accessory slot 13 = wire 72: same shield already worn there,
+        // so CanEquipInArmorSlot(slot 3) fails HasSameItemInSlot and
+        // CanShareArmor breaks -> GetEffectiveArmor returns air.
+        p.inventory.insert(
+            72,
+            NetItem {
+                favorited: false,
+                ..shield
+            },
+        );
+        assert!(
+            !p.paladin_shield(false, false),
+            "duplicate vanity shield blocks sharing"
+        );
+        // Without the vanity duplicate the loadout shield is shared.
+        p.inventory.remove(&72);
+        assert!(p.paladin_shield(false, false), "the loadout shield is shared");
+        // A non-accessory favourite in the loadout slot cannot be shared.
+        p.inventory.remove(&903);
+        p.inventory.insert(
+            903,
+            NetItem {
+                kind: 2,
+                stack: 1,
+                prefix: 0,
+                favorited: true,
+                blocked: false,
+            },
+        );
+        assert!(
+            !p.paladin_shield(false, false),
+            "non-accessory loadout item is refused by CanEquipInArmorSlot"
+        );
     }
 
     /// A09-0365 / `Player.cs:2538-2550`: the Player field initializers are the
@@ -12513,6 +12760,35 @@ mod tests {
         assert_eq!(r.u32(), Some(sentinel), "the next field is aligned");
     }
 
+    /// C0249: a hostile host can pack ~21.8k nested NetworkText levels into a
+    /// 64 KiB frame (3 bytes each) and overflow the client reader's stack.
+    /// The decoder caps the depth and rejects the frame (`None`) instead of
+    /// recursing without bound; normal nesting still decodes.
+    #[test]
+    fn a5_c0249_network_text_depth_is_capped() {
+        let nested = |levels: usize| {
+            let mut buf = Vec::new();
+            for _ in 0..levels {
+                buf.push(1); // Formattable
+                buf.push(0); // empty string
+                buf.push(1); // one substitution
+            }
+            buf.push(0); // leaf Literal
+            buf.push(0); // empty string
+            buf
+        };
+        let max = NetText::MAX_DEPTH as usize;
+        let ok = nested(max);
+        assert!(NetText::read_from(&mut NetReader::new(&ok)).is_some());
+        for levels in [max + 1, 65533 / 3] {
+            let bad = nested(levels);
+            assert!(
+                NetText::read_from(&mut NetReader::new(&bad)).is_none(),
+                "{levels} levels must be rejected"
+            );
+        }
+    }
+
     /// c6949/c6950: a `LocalizationKey` NetText is written as mode 2 + key +
     /// substitution list (`NetworkText.cs:57-82`), decoded keeping its key
     /// (`IsFromKey`, `NetworkText.cs:123-130`), resolved on demand; the
@@ -12614,6 +12890,60 @@ mod tests {
                 .expect("legacy sound");
             assert_eq!(back, s);
         }
+    }
+
+    /// A5 C0773 - `NetSoundInfo.WriteSelfTo` sets each override bit from the
+    /// C# sentinel compare (`style != -1`, `volume != -1f`, `pitchOffset != -1f`),
+    /// so a `Some(-1)`/`Some(-1.0)` is absent on the wire, not written.
+    #[test]
+    fn a5_c0773_play_legacy_sound_sentinel_is_absent_on_wire() {
+        let sentinel = PlayLegacySound {
+            x: 1.5,
+            y: 2.5,
+            sound_index: 7,
+            style: Some(-1),
+            volume: Some(-1.0),
+            pitch: Some(-1.0),
+        };
+        let none = PlayLegacySound {
+            style: None,
+            volume: None,
+            pitch: None,
+            ..sentinel
+        };
+        let a = sentinel
+            .write_to(NetWriter::open(id::PLAY_LEGACY_SOUND))
+            .finish();
+        let b = none
+            .write_to(NetWriter::open(id::PLAY_LEGACY_SOUND))
+            .finish();
+        assert_eq!(a, b, "sentinels match None on the wire");
+        assert_eq!(a.len(), 3 + 4 + 4 + 2 + 1, "header only; no override fields");
+        assert_eq!(a[3 + 10], 0, "all three override bits clear");
+        let back = PlayLegacySound::read_from(&mut NetReader::new(&a[3..])).expect("decode");
+        assert_eq!(back, none);
+        // A real value mixed with sentinels keeps only its own bit/field.
+        let mixed = PlayLegacySound {
+            style: Some(5),
+            volume: Some(-1.0),
+            pitch: Some(-1.0),
+            ..none
+        };
+        let m = mixed
+            .write_to(NetWriter::open(id::PLAY_LEGACY_SOUND))
+            .finish();
+        assert_eq!(m[3 + 10], 0b001, "only the style bit is set");
+        assert_eq!(m.len(), 3 + 11 + 4, "only the style i32 is appended");
+        let back = PlayLegacySound::read_from(&mut NetReader::new(&m[3..])).expect("decode");
+        assert_eq!(
+            back,
+            PlayLegacySound {
+                style: Some(5),
+                volume: None,
+                pitch: None,
+                ..none
+            }
+        );
     }
 
     /// L7-11: `Netplay.GetSectionX` truncates toward zero and
@@ -13477,6 +13807,107 @@ mod tests {
             None
         );
         h.join().expect("waiter thread");
+    }
+
+    /// C0247: `push` after `close`/`hard_close` is ignored (no frames pile up
+    /// in a closed outbox), and the byte cap closes a non-reading peer instead
+    /// of growing the host's queue without bound.
+    #[test]
+    fn a5_c0247_outbox_ignores_push_after_close_and_caps_bytes() {
+        let out = Outbox::new();
+        out.close();
+        out.push(vec![1, 2, 3], false);
+        assert_eq!(out.pop(), None, "push after close must not queue");
+
+        let out = Outbox::new();
+        let half = vec![0u8; OUTBOX_MAX_BYTES / 2];
+        out.push(half.clone(), false);
+        out.push(half, false);
+        assert!(!out.is_closed(), "at the byte cap the peer is still alive");
+        out.push(vec![0u8], false);
+        assert!(out.is_closed(), "one byte past the cap closes the peer");
+        assert_eq!(out.pop(), None, "overflow clears the backlog");
+        out.push(vec![1], false);
+        assert_eq!(out.pop(), None, "closed outbox rejects pushes");
+
+        // The overflow path also wakes a writer parked in `pop`.
+        let out = Arc::new(Outbox::new());
+        let waiter = out.clone();
+        let (tx, rx) = mpsc::channel();
+        let h = thread::spawn(move || {
+            let _ = tx.send(waiter.pop());
+        });
+        thread::sleep(Duration::from_millis(10));
+        out.push(vec![0u8; OUTBOX_MAX_BYTES + 1], false);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2))
+                .expect("overflow wakes the writer"),
+            None
+        );
+        h.join().expect("waiter thread");
+    }
+
+    /// C0248: the frame-count cap bounds tiny-frame floods even when the byte
+    /// total is small; `pop` drains normally and frees a slot below the caps.
+    #[test]
+    fn a5_c0248_outbox_caps_frames_and_drains() {
+        let out = Outbox::new();
+        for i in 0..OUTBOX_MAX_FRAMES {
+            out.push(vec![i as u8], false);
+        }
+        assert!(!out.is_closed(), "at the frame cap the peer is still alive");
+        assert_eq!(out.pop(), Some((vec![0], false)), "frames drain from the front");
+        out.push(vec![7], false);
+        assert!(!out.is_closed(), "popping freed a frame slot");
+        out.push(vec![8], false);
+        assert!(out.is_closed(), "past the frame cap the peer is closed");
+        assert_eq!(out.pop(), None, "hard close drops the queued backlog");
+    }
+
+    /// C0250: `PlayerNet::hitbox` applies `Mount.SetMount`'s
+    /// `height = 42 + _data.heightBoost` (`Mount.cs:6344`) for a mounted peer
+    /// without a `PlayerSize` delegate (Rudolph 0: +20 -> 62), matching
+    /// `ResizeHitbox` (`Player.cs:29450-29465`).
+    #[test]
+    fn a5_c0250_hitbox_applies_mount_height_boost() {
+        let p = PlayerNet {
+            x: 100.5,
+            y: 200.25,
+            control_flags_b: BitsByte(1 << 7),
+            mount_type: 0, // Rudolph, height_boost 20, no override
+            ..Default::default()
+        };
+        assert_eq!(p.hitbox(), (100, 200, 20, 62));
+        // Dismounted (bit 7 clear) keeps the base 20x42 box even with a
+        // stale mount_type.
+        let unmounted = PlayerNet {
+            control_flags_b: BitsByte(0),
+            ..p.clone()
+        };
+        assert_eq!(unmounted.hitbox(), (100, 200, 20, 42));
+    }
+
+    /// C0251: mounts WITH a `PlayerSize` delegate (`player_size_override`,
+    /// the Rat/Bat/Pixie rows) override both dimensions; the non-override
+    /// branch reads `height_boost` (Unicorn 10: 42 + 34 = 76) instead of
+    /// leaving every remote mount at 42 px.
+    #[test]
+    fn a5_c0251_hitbox_uses_mount_override_else_height_boost() {
+        let bat = PlayerNet {
+            control_flags_b: BitsByte(1 << 7),
+            mount_type: 56, // Bat: PlayerSize delegate -> 20x18
+            ..Default::default()
+        };
+        assert_eq!(bat.hitbox(), (0, 0, 20, 18));
+        let unicorn = crate::mount::mount_data(10).expect("unicorn row");
+        assert_eq!(unicorn.player_size_override, None);
+        assert_eq!(unicorn.height_boost, 34);
+        let p = PlayerNet {
+            control_flags_b: BitsByte(1 << 7),
+            mount_type: 10,
+            ..Default::default()
+        };
+        assert_eq!(p.hitbox(), (0, 0, 20, 76));
     }
 
     /// AUDIT 18/a18-084 + c7081/c7082: `Client::connect` hands the TCP dial to

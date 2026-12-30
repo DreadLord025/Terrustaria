@@ -567,6 +567,12 @@ fn wet_step_factor(
 /// free mover integrates the capture rather than the AI-modified velocity.
 #[inline]
 pub(crate) fn free_move_velocity(p: &Projectile) -> glam::Vec2 {
+    // `:20456-20459` — `UpdatePosition`'s skip list returns BEFORE the
+    // `if (wet) position += wetVelocity; else position += velocity;` integrate
+    // (`:20460-20467`), wet or dry.
+    if update_position_skips(p) {
+        return glam::Vec2::ZERO;
+    }
     if p.wet {
         p.wet_capture.unwrap_or(p.vel)
     } else {
@@ -1706,5 +1712,33 @@ mod tests {
             Vec2::new(8.0, 4.0),
             "post TileCollision == pre velocity in open water"
         );
+    }
+
+    /// C0918 — `Projectile.cs:20451-20467`: `UpdatePosition`'s skip list
+    /// returns before the wet/dry integrate, so `free_move_velocity` yields
+    /// ZERO for a skip-listed slot even in the `tileCollide = false` arm;
+    /// non-skipped slots keep the capture (wet) / velocity (dry) behavior.
+    #[test]
+    fn a5_c0918_free_move_velocity_honours_update_position_skips() {
+        // Wet, not skip-listed: the pre-AI capture integrates.
+        let mut p = shot(3);
+        p.wet = true;
+        p.vel = Vec2::new(1.0, 2.0);
+        p.wet_capture = Some(Vec2::new(5.0, 6.0));
+        assert!(!update_position_skips(&p));
+        assert_eq!(free_move_velocity(&p), Vec2::new(5.0, 6.0));
+        // Dry, not skip-listed: velocity integrates.
+        p.wet = false;
+        assert_eq!(free_move_velocity(&p), Vec2::new(1.0, 2.0));
+        // Skip-listed (721 golf ball): no integrate, wet or dry, even with a
+        // capture.
+        let mut skip = shot(721);
+        skip.wet = true;
+        skip.vel = Vec2::new(8.0, 4.0);
+        skip.wet_capture = Some(Vec2::new(8.0, 4.0));
+        assert!(update_position_skips(&skip));
+        assert_eq!(free_move_velocity(&skip), Vec2::ZERO, "wet skip: ZERO");
+        skip.wet = false;
+        assert_eq!(free_move_velocity(&skip), Vec2::ZERO, "dry skip: ZERO");
     }
 }

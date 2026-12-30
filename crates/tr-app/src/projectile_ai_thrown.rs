@@ -493,7 +493,10 @@ fn nfd(rng: &mut dyn DropRng) -> f32 {
 /// aiStyle-113 card dust tint (`Projectile.cs:41319`, `:41372`, `:41562`;
 /// `t = i / 10f`).
 fn sticker_dust_color(i: i32) -> Color {
-    let t = (i as f32 / 10.0).clamp(0.0, 1.0);
+    // XNA/MonoGame `Color.Lerp` extrapolates for t > 1 (no clamp): the
+    // stick-entry ring's 12th dust passes `11 / 10f = 1.1f` and yields
+    // (128, 231, 172) rather than the clamped (140, 234, 180).
+    let t = i as f32 / 10.0;
     let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
     Color::new(l(255, 140), l(255, 234), l(255, 180), 255)
 }
@@ -1185,6 +1188,7 @@ fn target_sticker_step_body(
                 // it); the single-call witness entries run it here.
                 p.vel = Vec2::ZERO;
                 p.ai[0] = 2.0;
+                p.net_update = true;
                 transitioned = true;
                 if matches!(stage, StickerStage::StopBeforeReturn) {
                     return true;
@@ -1447,8 +1451,10 @@ pub(crate) fn bee_step(
     // `:27624-27627` — a bee drowns on contact with water (not honey or
     // shimmer); `type != 307` is the exemption (`:27624`).
     if p.kind != 307 && p.wet && !p.honey_wet && !p.shimmer_wet {
+        // `Kill()` does not return: C# still runs the alpha/rotation/homing
+        // AI tail and `HandleMovement` on the dead slot this tick
+        // (`Projectile.cs:27624-27627`, `:17025-17040`).
         p.kill_now();
-        return;
     }
     // `:27628-27639` — the alpha fade-in: `alpha>0` → `alpha-=50`, else
     // `extraUpdates=0`; clamp 0.
@@ -3593,5 +3599,73 @@ mod tests {
         let v = tile_collision_vel(&w, 472.0, 456.0, 8.0, 40.0, Vec2::new(20.0, 30.0));
         assert_eq!(v.x, 0.0, "the wall left face stops X (480 - 480)");
         assert_eq!(v.y, 16.0, "the floor resolves Y: 512 - 496 (not poisoned by the platform)");
+    }
+
+    /// C0909 — `Projectile.cs:41450-41457`: the Killing Deck card's
+    /// stuck→return transition sets `netUpdate = true` alongside
+    /// `velocity = Zero; ai[0] = 2f`. The live split entry stops before the
+    /// return block, so the flag must already be set on that call.
+    #[test]
+    fn a5_c0909_card_return_transition_sets_net_update() {
+        let w = empty_world();
+        let (mut dust, dctx) = scratch_dust(&w);
+        let mut rng = census();
+        let mut p = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
+        p.active = true;
+        p.ai[0] = 1.0;
+        p.ai[1] = -1.0; // tile-stuck scan: no tile found → return transition
+        p.local_ai[0] = 100.0; // past the stick-entry ring dust
+        p.time_left = 300;
+        p.pos = Vec2::new(520.0, 520.0);
+        p.vel = Vec2::new(2.0, 0.0);
+        p.net_update = false;
+        let transitioned = target_sticker_step_dusted_to_return(
+            &mut p, &w, &[], &mut rng, None, &mut dust, &dctx,
+        );
+        assert!(transitioned, "no tile → the card arms its return");
+        assert_eq!(p.ai[0], 2.0);
+        assert_eq!(p.vel, Vec2::ZERO);
+        assert!(p.net_update, "transition flags the card for network sync (:41453)");
+    }
+
+    /// C0910/C0911 — `Projectile.cs:27624-27627`: `Kill()` on water contact
+    /// does not return; C# still runs the alpha fade (255 → 205), the
+    /// frame/rotation update and the steering/movement tail on the dead slot.
+    #[test]
+    fn a5_c0910_bee_drown_continues_ai() {
+        let w = empty_world();
+        let mut p = proj(BEE);
+        p.active = true;
+        p.alpha = 255;
+        p.wet = true;
+        p.pos = Vec2::new(500.0, 500.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        p.ai[0] = 1.0; // below the homing pin: no NPC scan
+        p.frame_counter = 0;
+        p.frame = 0;
+        call_bee_step(&mut p, &w, &[]);
+        assert!(!p.active, "water contact kills the bee");
+        assert_eq!(p.alpha, 205, "alpha fade ran after Kill() (:27628-27639)");
+        assert_eq!(p.frame_counter, 1, "the 3-tick frame flutter ran");
+        assert!((p.rot - 1.0).abs() < 1e-5, "rotation = velocity.X * 0.1 ran");
+        assert!(
+            (p.vel.x - 9.9).abs() < 1e-4,
+            "steering ran on the dead slot: vel.x {}",
+            p.vel.x
+        );
+    }
+
+    /// C0912 — `Projectile.cs:41319`/`:41372`/`:41562`: XNA `Color.Lerp`
+    /// extrapolates for the stick-entry ring's 12th dust (`j = 11`,
+    /// `t = 1.1f`): (128, 231, 172) instead of the clamped (140, 234, 180).
+    #[test]
+    fn a5_c0912_sticker_dust_color_extrapolates() {
+        assert_eq!(sticker_dust_color(0), Color::new(255, 255, 255, 255));
+        assert_eq!(sticker_dust_color(10), Color::new(140, 234, 180, 255));
+        assert_eq!(
+            sticker_dust_color(11),
+            Color::new(128, 231, 172, 255),
+            "j=11 lerps past the endpoint (no clamp)"
+        );
     }
 }

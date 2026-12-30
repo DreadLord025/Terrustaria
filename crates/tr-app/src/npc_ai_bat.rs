@@ -568,6 +568,10 @@ pub fn ai_style_8_step(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> Option<CasterShot> {
+    // `Main.netMode` (`NpcBuffs::net_mode`, the App mirror stamped by the
+    // sim): C# gates the teleport attempt and every spawn/RNG block below on
+    // `Main.netMode != 1` (C0306). Sounds stay outside the gates.
+    let is_client = npc.buffs.net_mode == 1;
     // `:20889` — `flag4 = RedHatSkeletronAdjustmentsEnabled()`.
     let mut flag4 = npc.red_hat_skeletron_adjustments_enabled();
     // `:20890-20898` — the Dark Caster latches `localAI[3] = 1` while the
@@ -773,8 +777,8 @@ pub fn ai_style_8_step(
     if npc.kind == NpcKind::DesertDjinn && npc.ai[0] >= 360.0 {
         npc.ai[0] = 650.0;
     }
-    // `:21169-21198` — the teleport attempt (single-player: netMode != 1).
-    if npc.ai[0] >= 650.0 {
+    // `:21169-21198` — the teleport attempt (`Main.netMode != 1`).
+    if npc.ai[0] >= 650.0 && !is_client {
         npc.ai[0] = 1.0;
         // `:21172-21173` — `(int)player.Center.X / 16` (truncate first).
         let (pcx, pcy) = player.center();
@@ -850,7 +854,8 @@ pub fn ai_style_8_step(
                     x: npc.x,
                     y: npc.y,
                 });
-                // `:21208` — single-player/host only (the port's fold).
+                // `:21208` — host/server only (`Main.netMode != 1`).
+                if !is_client {
                 let (scx, scy) = npc.center();
                 let (pcx, pcy) = player.center();
                 // `:21219-21222` — the >2000-px gate draws NOTHING.
@@ -882,6 +887,7 @@ pub fn ai_style_8_step(
                         });
                     }
                 }
+                }
             }
         } else if npc.kind == NpcKind::FireImp {
             // `:21250-21260` — the imp spawns the Burning Sphere 25 at
@@ -895,13 +901,16 @@ pub fn ai_style_8_step(
                     x: npc.x,
                     y: npc.y,
                 });
-                let (w, _) = npc.size();
-                shot = Some(CasterShot {
-                    kind: NpcKind::BurningSphere,
-                    x: npc.x as i32 as f32 + (w as i32 / 2) as f32 + npc.facing as f32 * 8.0,
-                    y: npc.y as i32 as f32 + 20.0,
-                    ai3: 0.0,
-                });
+                // `:21255` — host/server only (`Main.netMode != 1`).
+                if !is_client {
+                    let (w, _) = npc.size();
+                    shot = Some(CasterShot {
+                        kind: NpcKind::BurningSphere,
+                        x: npc.x as i32 as f32 + (w as i32 / 2) as f32 + npc.facing as f32 * 8.0,
+                        y: npc.y as i32 as f32 + 20.0,
+                        ai3: 0.0,
+                    });
+                }
             }
         } else if npc.ai[1] == num89 {
             // `:21261-21370` — the standard shoot tick. W4-d38 ports the
@@ -917,6 +926,8 @@ pub fn ai_style_8_step(
                     | NpcKind::DiabolistRed
                     | NpcKind::DiabolistWhite
             ) {
+                // `:21265` — host/server only (`Main.netMode != 1`).
+                if !is_client {
                 // `:21263-21314` — the hardmode dungeon skeleton shot. NO
                 // Item8 puff (the C#'s 281-286 branch sits before the
                 // `type != 172` play). The spawn is the body's top-centre
@@ -982,6 +993,7 @@ pub fn ai_style_8_step(
                 }
                 // `:21312` — localAI[0] = 0.
                 npc.local_ai[0] = 0.0;
+                }
             } else {
             // `:21315-21370` — the else arm of the standard shoot tick: the
             // Item8 puff, the 29/45/32 spawns (`:21323-21334`), the 693 book
@@ -995,6 +1007,8 @@ pub fn ai_style_8_step(
                     y: npc.y,
                 });
             }
+            // `:21321` — host/server only (`Main.netMode != 1`).
+            if !is_client {
             let (w, h) = npc.size();
             // `:21325`/`:21329`/`:21333` — `(int)pos.X + width/2,
             // (int)pos.Y - 8` (NPC.NewNPC's Bottom convention, `:80770`).
@@ -1082,6 +1096,7 @@ pub fn ai_style_8_step(
                     });
                 }
                 _ => {}
+            }
             }
             }
         }
@@ -2744,5 +2759,72 @@ mod tests {
             let _ = mirror.next_max(20);
             assert_eq!(rng, mirror, "exactly one Next(20) draw");
         }
+    }
+
+    /// C0306 / `NPC.cs:21169,21208,21255,21265,21321` — a netMode==1 client
+    /// skips the teleport search and every spawn/RNG block while the
+    /// unconditional Item8 puffs still play; the host keeps the old path.
+    #[test]
+    fn a5_c0306_ai_style_8_client_skips_teleport_and_spawns() {
+        let w = ground_air();
+        let p = player_at(100.0 * 16.0, 110.0 * 16.0);
+        // Teleport attempt: ai[0] 649 -> 650, but the client skips the block.
+        let mut client = Npc::new(NpcKind::GoblinSorcerer, 100.0 * 16.0, 110.0 * 16.0, 1, 0.0);
+        client.buffs.net_mode = 1;
+        client.ai[0] = 649.0;
+        let mut rng = UnifiedRandom::new(7);
+        let _ = step_solo(&mut client, &w, &p, &mut rng);
+        assert_eq!(client.ai[0], 650.0, "client never enters the >=650 teleport wrap");
+        assert_eq!(client.ai[2], 0.0);
+        let mut host = Npc::new(NpcKind::GoblinSorcerer, 100.0 * 16.0, 110.0 * 16.0, 1, 0.0);
+        host.ai[0] = 649.0;
+        let mut rng = UnifiedRandom::new(7);
+        let _ = step_solo(&mut host, &w, &p, &mut rng);
+        assert_eq!(host.ai[0], 1.0, "host wraps the teleport counter");
+
+        // Standard shoot tick (ai[1] 26 -> 25 = num89): sound on both sides,
+        // the Chaos Ball spawn only on the host.
+        let mut client = Npc::new(NpcKind::GoblinSorcerer, 100.0 * 16.0, 110.0 * 16.0, 2, 0.0);
+        client.buffs.net_mode = 1;
+        client.ai[0] = 50.0;
+        client.ai[1] = 26.0;
+        let mut rng = UnifiedRandom::new(9);
+        let shot = step_solo(&mut client, &w, &p, &mut rng);
+        assert!(shot.is_none(), "client queues no Chaos Ball");
+        assert!(client
+            .wants_sound
+            .iter()
+            .any(|s| matches!(s.cue, crate::npc::NpcSoundCue::Item8)));
+        let mut host = Npc::new(NpcKind::GoblinSorcerer, 100.0 * 16.0, 110.0 * 16.0, 2, 0.0);
+        host.ai[0] = 50.0;
+        host.ai[1] = 26.0;
+        let mut rng = UnifiedRandom::new(9);
+        let shot = step_solo(&mut host, &w, &p, &mut rng);
+        assert!(
+            matches!(shot, Some(CasterShot { kind: NpcKind::ChaosBall, .. })),
+            "host spawns the ball"
+        );
+
+        // Fire Imp (ai[1] 11 -> 10): sound on both sides, sphere host-only.
+        let mut imp = Npc::new(NpcKind::FireImp, 100.0 * 16.0, 110.0 * 16.0, 1, 0.0);
+        imp.buffs.net_mode = 1;
+        imp.ai[0] = 50.0;
+        imp.ai[1] = 11.0;
+        let mut rng = UnifiedRandom::new(11);
+        let shot = step_solo(&mut imp, &w, &p, &mut rng);
+        assert!(shot.is_none(), "client Fire Imp queues no sphere");
+        assert!(imp
+            .wants_sound
+            .iter()
+            .any(|s| matches!(s.cue, crate::npc::NpcSoundCue::Item8)));
+        let mut imp_host = Npc::new(NpcKind::FireImp, 100.0 * 16.0, 110.0 * 16.0, 1, 0.0);
+        imp_host.ai[0] = 50.0;
+        imp_host.ai[1] = 11.0;
+        let mut rng = UnifiedRandom::new(11);
+        let shot = step_solo(&mut imp_host, &w, &p, &mut rng);
+        assert!(
+            matches!(shot, Some(CasterShot { kind: NpcKind::BurningSphere, .. })),
+            "host Fire Imp spawns the sphere"
+        );
     }
 }

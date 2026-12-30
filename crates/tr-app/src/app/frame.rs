@@ -104,6 +104,115 @@ fn listener_is_server(host_role: bool, has_local_player: bool) -> bool {
     host_role && !has_local_player
 }
 
+// --- Global-substitution sync (C0175/C0176) ---------------------------------
+
+/// The 24 `NPC.GetFirstNPCNameOrNull` producer net ids from
+/// `crate::lang::refresh_global_substitutions`, sorted for `binary_search`.
+const SUBSTITUTION_NPC_IDS: [i32; 24] = [
+    17, 18, 19, 20, 22, 38, 54, 107, 108, 124, 160, 178, 207, 208, 209, 227, 228, 229, 353, 368,
+    369, 441, 550, 588,
+];
+
+/// A cheap content digest of every input `lang::refresh_global_substitutions`
+/// reads (C0175/C0176): the 65 global `{Name}` producers in C# are lazy
+/// `Func<object>`s (`Lang.cs:86-98,100-167`), so the port rebuilds the table
+/// only when one of their values actually changes.
+fn substitutions_digest(app: &App) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    // `first_npc_name` for each producer type: the first live NPC of that kind
+    // (`app.npcs` order), hashed once per kind.
+    let mut seen: u32 = 0;
+    for n in &app.npcs {
+        if n.hp <= 0 {
+            continue;
+        }
+        let id = n.kind.net_id();
+        let Ok(pos) = SUBSTITUTION_NPC_IDS.binary_search(&id) else {
+            continue;
+        };
+        if seen & (1 << pos) != 0 {
+            continue;
+        }
+        seen |= 1 << pos;
+        id.hash(&mut h);
+        n.given_name.hash(&mut h);
+    }
+    // World / event flags (`Lang.cs:124-135`) and `WorldGen.crimson`.
+    app.world.name.hash(&mut h);
+    app.world.day_time.hash(&mut h);
+    app.world.blood_moon.hash(&mut h);
+    app.world.eclipse.hash(&mut h);
+    app.world.downed_moon_lord.hash(&mut h);
+    app.world.downed_golem.hash(&mut h);
+    app.world.downed_fishron.hash(&mut h);
+    app.world.downed_frost.hash(&mut h);
+    app.world.downed_martians.hash(&mut h);
+    app.world.downed_halloween_king.hash(&mut h);
+    app.world.downed_christmas_ice_queen.hash(&mut h);
+    app.world.hard_mode.hash(&mut h);
+    app.world.crimson.hash(&mut h);
+    // `Homeless` (`Lang.cs:136`).
+    let homeless = app
+        .talk_npc
+        .and_then(|i| app.npcs.get(i))
+        .map(|n| n.homeless)
+        .unwrap_or(false);
+    homeless.hash(&mut h);
+    // The keybinds the producers read: `InventoryKey` plus the `trigger_keys`
+    // actions (`Lang.cs:137,146-165`).
+    use crate::input_map::Action;
+    for action in [
+        Action::Inventory,
+        Action::Jump,
+        Action::Hook,
+        Action::Torch,
+        Action::Smart,
+        Action::Mount,
+        Action::QuickHeal,
+        Action::QuickMana,
+        Action::QuickBuff,
+    ] {
+        app.settings.keybinds[action.index()].hash(&mut h);
+    }
+    app.player_name.hash(&mut h);
+    app.rain.is_raining().hash(&mut h);
+    app.scene_metrics.zone_graveyard.hash(&mut h);
+    match &app.player {
+        Some(p) => {
+            true.hash(&mut h);
+            p.angler_quests_finished.hash(&mut h);
+            p.deaths_pve.hash(&mut h);
+        }
+        None => false.hash(&mut h),
+    }
+    app.settings.reversed_armor_bonuses.hash(&mut h);
+    app.settings.quick_trash.hash(&mut h);
+    app.settings.disable_left_shift_trash.hash(&mut h);
+    app.settings.favorite_key.hash(&mut h);
+    crate::lang::active_culture().name().hash(&mut h);
+    h.finish()
+}
+
+/// Serializes the digest check + materialization (the language manager and
+/// `LOCALIZED_INPUTS` are process-global).
+static GLOBAL_SUBSTITUTIONS_SYNC: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+
+/// Materializes the global substitutions only when [`substitutions_digest`]
+/// changed since the last pass (AUDIT-4 c6102 keeps the post-update timing;
+/// C0175/C0176 drop the frame-head duplicate and the steady-state rebuild).
+fn sync_global_substitutions(app: &App) {
+    let digest = substitutions_digest(app);
+    let mut last = GLOBAL_SUBSTITUTIONS_SYNC
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if *last == Some(digest) {
+        return;
+    }
+    crate::lang::refresh_global_substitutions(app);
+    *last = Some(digest);
+}
+
 impl App {
     /// Records one world-branch phase for the order-pinning test below
     /// (`S1-B-1`). A no-op outside `cfg(test)` — the phase names exist to make
@@ -215,7 +324,7 @@ impl App {
     }
 
     /// The per-frame head — `Main.Draw`'s top region, named by S1-B-8: the
-    /// live language substitutions, the accepted fixed step, the per-frame
+    /// accepted fixed step, the per-frame
     /// counters the rest of the frame reads (the zoom keys, the adaptive fps
     /// counter, the step-key snapshot pair, the animation clock) and the
     /// always-run UI/animation ticks. Runs once per
@@ -281,9 +390,10 @@ impl App {
         {
             self.block_interaction_with_projectiles -= 1;
         }
-        // `Lang.InitGlobalSubstitutions` (S1-L-12b): refresh live `{Name}` values
-        // before any UI/text resolves them this frame (`Lang.cs:100-167`).
-        crate::lang::refresh_global_substitutions(self);
+        // `Lang.InitGlobalSubstitutions` (`Lang.cs:100-167`) is materialized by
+        // the post-update substitution sync after this frame's update, before
+        // the draw half (`frame()` below; AUDIT-4 c6102 / C0175/C0176 — once
+        // per frame and only when one of its inputs changed).
 
         // `TR_SHOT` pins the animation clock: the sky's twinkle/drift phases read
         // `anim_time`, and wall-clock jitter between runs would make two shots of
@@ -1398,7 +1508,7 @@ impl App {
             // `SuppressDraw`) is suppressed.
             None => {
                 self.cursor_item_icon_reversed = false;
-                crate::lang::refresh_global_substitutions(self);
+                sync_global_substitutions(self);
                 if !self.capture.is_capturing() {
                     self.gfx_quality.count_frame(wall_step);
                 }
@@ -1602,10 +1712,12 @@ impl App {
         // producers invoked on every `LocalizedText.Value`/`ConditionsMet`
         // read (`Lang.GetGlobalSubstitution`, `Lang.cs:86-98`,
         // `LocalizedText.cs:21,41`), so the draw after this frame's update sees
-        // the post-update flags/counters. Re-materialize the state-derived rows
+        // the post-update flags/counters. Materialize the state-derived rows
         // once here, after the update and before the draw half, instead of
         // leaving the draw on the frame-head snapshot (one frame stale).
-        crate::lang::refresh_global_substitutions(self);
+        // C0175/C0176: the frame-head duplicate is gone and the digest cache
+        // skips the rebuild while all producer inputs are unchanged.
+        sync_global_substitutions(self);
         // c1472 — `Main.DoDraw`'s map block (`Main.cs:63522-63529` countdown /
         // `gameMenu` re-arm, `:63566` `MapUpdateQueue.Update`, the map export):
         // it runs on every drawn frame — focus-paused, capturing and
@@ -4732,6 +4844,123 @@ mod tests {
         assert!(
             !trace.contains(&"animate_item_icons"),
             "a focus-paused frame never reaches DoUpdate_AnimateItemIcons: {trace:?}"
+        );
+    }
+    /// C0175/C0176 — the frame orchestrator materializes the 65 global
+    /// substitutions once per frame (post-update, before the draw half) through
+    /// the digest cache; the frame head no longer repeats the pass.
+    #[test]
+    fn a5_c0175_global_substitutions_refresh_once_after_update() {
+        let src = include_str!("frame.rs").replace("\r\n", "\n");
+        // Built at run time so this test's own source does not count as a call.
+        let materialize = ["refresh_global_substitutions", "("].concat();
+        assert_eq!(
+            src.matches(&materialize).count(),
+            1,
+            "only the digest cache calls the materializer"
+        );
+        let head = src.find("fn frame_head(").expect("frame_head");
+        let head_end = src[head..]
+            .find("fn autosave_elapsed_ms")
+            .expect("autosave_elapsed_ms")
+            + head;
+        assert!(
+            !src[head..head_end].contains("sync_global_substitutions"),
+            "the frame head no longer runs the substitution pass"
+        );
+        let at = src.find("pub(crate) fn frame(&mut self)").expect("frame");
+        let body = method_src(&src, at);
+        assert_eq!(
+            body.matches("sync_global_substitutions(self);").count(),
+            2,
+            "the banked-return arm and the post-update site each sync once"
+        );
+        let update = body
+            .find("self.update_world_frame(dt, screen);")
+            .expect("update");
+        let post = body[update..]
+            .find("sync_global_substitutions(self);")
+            .expect("post-update sync")
+            + update;
+        let map = body.find("self.map_phase(dt);").expect("map");
+        assert!(
+            update < post && post < map,
+            "post-update sync sits between update_world_frame and map_phase"
+        );
+        let cache = src
+            .find("fn sync_global_substitutions(app: &App)")
+            .expect("sync fn");
+        let cache_end = src[cache..].find("impl App {").expect("impl App") + cache;
+        let cache_body = &src[cache..cache_end];
+        assert!(
+            cache_body.contains("if *last == Some(digest)"),
+            "cache skips unchanged digests"
+        );
+        assert!(cache_body.contains(&materialize));
+        assert!(cache_body.contains("crate::lang::"));
+    }
+
+    /// C0176 — the digest tracks every producer input (world/player flags,
+    /// keybinds, settings, the first live NPC per producer type, culture) and
+    /// ignores unrelated state, so the table is rebuilt only on real changes.
+    #[test]
+    fn a5_c0176_substitution_digest_tracks_producer_inputs() {
+        let mut app = in_world_app();
+        let base = super::substitutions_digest(&app);
+        assert_eq!(
+            base,
+            super::substitutions_digest(&app),
+            "stable without changes"
+        );
+        app.anim_time += 1.0;
+        app.camera.x += 32.0;
+        assert_eq!(
+            base,
+            super::substitutions_digest(&app),
+            "unrelated state is ignored"
+        );
+
+        app.world.name = "DigestWorld".into();
+        let d = super::substitutions_digest(&app);
+        assert_ne!(base, d, "world name");
+        app.world.day_time = !app.world.day_time;
+        let d2 = super::substitutions_digest(&app);
+        assert_ne!(d, d2, "day flag");
+        app.player_name = "DigestPlayer".into();
+        let d3 = super::substitutions_digest(&app);
+        assert_ne!(d2, d3, "player name");
+        app.settings.favorite_key = "DigestKey".into();
+        let d4 = super::substitutions_digest(&app);
+        assert_ne!(d3, d4, "favorite key");
+        let action = crate::input_map::Action::Inventory;
+        let old_bind = app.settings.keybinds[action.index()].clone();
+        app.settings.keybinds[action.index()] = "DigestBind".into();
+        let d5 = super::substitutions_digest(&app);
+        assert_ne!(d4, d5, "inventory keybind");
+        app.settings.keybinds[action.index()] = old_bind;
+        assert_eq!(
+            d4,
+            super::substitutions_digest(&app),
+            "restored keybind restores the digest"
+        );
+
+        // First live NPC of a producer type (`first_npc_name`): adding a Guide
+        // changes the digest, renaming it changes it again, killing it reverts.
+        let idx = app.npcs.len();
+        let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 100.0, 200.0, 1, 0.0);
+        guide.hp = 100;
+        guide.given_name = String::new();
+        app.npcs.push(guide);
+        let with_guide = super::substitutions_digest(&app);
+        assert_ne!(d4, with_guide, "NPC presence");
+        app.npcs[idx].given_name = "DigestGuide".into();
+        let named = super::substitutions_digest(&app);
+        assert_ne!(with_guide, named, "NPC given name");
+        app.npcs[idx].hp = 0;
+        assert_eq!(
+            d4,
+            super::substitutions_digest(&app),
+            "dead NPC is ignored"
         );
     }
 }

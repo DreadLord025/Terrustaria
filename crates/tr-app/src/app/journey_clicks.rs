@@ -29,6 +29,52 @@ fn on_created_duplication(kind: u16) -> u16 {
     }
 }
 
+/// `UIElement` target codes for the Journey powers UI's UIState buttons
+/// (`UserInterface.HandleClick`'s `InputPointerCache.LastDown`,
+/// `UserInterface.cs:238,247-256`): the sacrifice confirm
+/// (`UICreativeInfiniteItemsDisplay.cs:283`), the search cancel / magnifier /
+/// box (`UIWrappedSearchBar.cs:107,136-137,150`) and the 11 filter tabs
+/// (`UICreativeItemsInfiniteFilteringOptions.cs:59`). Their
+/// `OnLeftClick`/`OnRightClick` handlers fire on the RELEASE, only when the
+/// release pointer is still inside the element the press landed on
+/// (`lastDown.ContainsPoint`). AUDIT-5 C0191.
+const JOURNEY_EL_CONFIRM: u16 = 0;
+const JOURNEY_EL_SEARCH_CANCEL: u16 = 1;
+const JOURNEY_EL_SEARCH_BUTTON: u16 = 2;
+const JOURNEY_EL_SEARCH_BOX: u16 = 3;
+const JOURNEY_EL_FILTER_BASE: u16 = 10;
+const JOURNEY_FILTER_TABS: u16 = 11;
+
+std::thread_local! {
+    /// `UserInterface.LeftMouse.LastDown` / `RightMouse.LastDown`
+    /// (`UserInterface.cs:220-221,236-256`) for the Journey powers UI. The
+    /// crafting panel's pointer caches (`ui::crafting`) are a different
+    /// UIState with its own handlers, so they cannot share these codes.
+    static JOURNEY_LAST_DOWN_LEFT: std::cell::Cell<Option<u16>> =
+        const { std::cell::Cell::new(None) };
+    static JOURNEY_LAST_DOWN_RIGHT: std::cell::Cell<Option<u16>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `UserInterface.ClearPointers` (`UserInterface.cs:107-111`) for the Journey
+/// UIState: both per-button press captures drop (`EscapeElements` /
+/// `ResetLasts` on `CreativeUI.ToggleMenu`, `:200`).
+fn journey_clear_pointers() {
+    JOURNEY_LAST_DOWN_LEFT.with(|c| c.set(None));
+    JOURNEY_LAST_DOWN_RIGHT.with(|c| c.set(None));
+}
+
+/// The recorded LEFT-press element, consumed — the C# clears `cache.LastDown`
+/// on the release (`UserInterface.cs:256`).
+fn journey_take_last_down_left() -> Option<u16> {
+    JOURNEY_LAST_DOWN_LEFT.with(|c| c.take())
+}
+
+/// The recorded RIGHT-press element, consumed (`RightMouse.LastDown`).
+fn journey_take_last_down_right() -> Option<u16> {
+    JOURNEY_LAST_DOWN_RIGHT.with(|c| c.take())
+}
+
 /// `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`): the physical Shift keys
 /// (`App::keys` tracks the pressed codes, `app/clicks.rs:46-52`; the
 /// `ShiftForcedOn` gamepad/test static is out).
@@ -141,6 +187,10 @@ impl App {
     /// sacrifice slot's item (`GetOrDropItem`, `:211-216`).
     pub(crate) fn journey_toggle_menu(&mut self) {
         self.journey.enabled = !self.journey.enabled;
+        // `_powersUI.EscapeElements()` (`CreativeUI.cs:201` → `ResetLasts` →
+        // `ClearPointers`, `UserInterface.cs:107-111,126-134`): the press
+        // captures drop on both toggle arms.
+        journey_clear_pointers();
         // `_powersUI.EscapeElements()` (`CreativeUI.cs:201` →
         // `UserInterface.cs:136-139`): `ResetLasts` only calls `MouseOut` on the
         // last hovered element, so only the event-driven hover latches clear
@@ -196,6 +246,7 @@ impl App {
     /// (and stops the animation); it never deactivates the powers UI, so the
     /// search bar's `IsWritingText` survives the close.
     pub(crate) fn journey_close_menu(&mut self) {
+        journey_clear_pointers();
         if self.journey.enabled {
             self.journey.enabled = false;
             j::stop_animation(&mut self.journey);
@@ -356,11 +407,69 @@ impl App {
             self.ingame_options.close();
             close_cue(&mut self.audio);
         }
-        // `Main.inFancyUI` (`:28-31`) → `IngameFancyUI.Close(quiet)`: the
-        // port's fancy overlay is the bestiary.
+        // `Main.inFancyUI` (`:28-31`) → `IngameFancyUI.Close(quiet)`: closes
+        // whichever `InGameUI` state is active (`IngameFancyUI.cs:162-188`) —
+        // the bestiary, achievements, the debug commands/loadouts lists or
+        // the emote wheel. Each closed state plays one sound 11 when `!quiet`
+        // (AUDIT-5 C0193). `Main.playerInventory = true`'s non-emote arm is
+        // folded into the `was_closed` reopen below, so the sounds match the
+        // C# (close 11 + inventory close 11 when it was open, else 10).
         if self.bestiary_open {
             self.bestiary_ui.search.on_deactivate(); // A08-0165: `Deactivate` → `OnDeactivate`
             self.bestiary_open = false;
+            close_cue(&mut self.audio);
+        }
+        if self.achievements_open {
+            // `UIAchievementsMenu` drops with `SetState(null)`
+            // (`close_achievements_panel`'s reset, `loop.rs`).
+            self.achievements_open = false;
+            self.achievements_categories = [true; 4];
+            self.achievements_scroll = 0.0;
+            self.achievements_scroll_drag = None;
+            self.achievements_click_left = None;
+            self.achievements_back_sounded = false;
+            self.achievements_back_faded = false;
+            self.achievements_handle_hover = false;
+            close_cue(&mut self.audio);
+        }
+        if self.debug_commands_open {
+            // `UIDebugCommandsList.OnDeactivate` + fresh state on reopen
+            // (`close_debug_commands`'s reset, `clicks.rs`).
+            self.debug_commands_open = false;
+            self.debug_commands_search.clear();
+            self.debug_commands_scroll = 0.0;
+            self.debug_commands_scroll_drag = None;
+            self.debug_commands_back_sounded = false;
+            self.debug_commands_back_faded = false;
+            self.debug_commands_handle_hover = false;
+            self.debug_commands_search_button_hover = false;
+            self.debug_commands_cancel_hover = false;
+            self.debug_commands_click_left = None;
+            self.debug_commands_right_down = false;
+            close_cue(&mut self.audio);
+        }
+        if self.debug_loadouts_open {
+            // `UIDebugLoadoutsList.OnDeactivate` (`close_debug_loadouts`'s
+            // reset, `clicks.rs`; `_lastSearch` stays static).
+            self.debug_loadouts_open = false;
+            self.debug_loadouts.clear();
+            self.debug_loadouts_search.clear();
+            self.debug_loadouts_scroll = 0.0;
+            self.debug_loadouts_scroll_drag = None;
+            self.debug_loadouts_back_sounded = false;
+            self.debug_loadouts_back_faded = false;
+            self.debug_loadouts_handle_hover = false;
+            self.debug_loadouts_search_button_hover = false;
+            self.debug_loadouts_cancel_hover = false;
+            self.debug_loadouts_click_left = None;
+            self.debug_loadouts_right_down = false;
+            close_cue(&mut self.audio);
+        }
+        if self.emotes.menu_open {
+            // `UIEmotesMenu` drops with `SetState(null)` (`emotes.close`);
+            // the panel's left-click capture clears too.
+            self.emotes.close();
+            self.emotes_click_left = None;
             close_cue(&mut self.audio);
         }
         // `Main.LocalPlayer.talkNPC >= 0` (`:33-42`).
@@ -961,6 +1070,7 @@ impl App {
         // clicks while blocked (`UserInterface.cs:206-222`). The toggle button
         // is draw-hit-tested, so it keeps the `journey_available()` gate.
         if !self.inventory_open {
+            journey_clear_pointers();
             return false;
         }
         let left = self.ui_left_press;
@@ -989,9 +1099,11 @@ impl App {
         // wheel reaches any element below. The toggle above sits outside
         // `_powersUI` and carries its own check (`CreativeUI.cs:153`).
         if self.ignoring_mouse_interface() {
+            journey_clear_pointers();
             return false;
         }
         if !self.journey.enabled || !self.inventory_open {
+            journey_clear_pointers();
             return false;
         }
         // The main strip's category buttons (`MainCategoryButtonClick`,
@@ -1002,6 +1114,7 @@ impl App {
                     continue;
                 }
                 self.ui_left_press = false;
+                journey_clear_pointers();
                 self.audio.play_menu("Menu_Tick"); // `GroupOptionButton.LeftMouseDown` (`:255`)
                 match i {
                     5 => {
@@ -1038,8 +1151,25 @@ impl App {
     /// The research page: the sacrifice slot (context 30) and the confirm
     /// button (`sacrificeButton_OnClick`, `UICreativeInfiniteItemsDisplay.cs:436-439`).
     fn journey_research_clicks(&mut self, l: &j::Layout, left: bool, right: bool) -> bool {
-        if left && crate::ui::in_rect(self.hud_pointer(), l.confirm) {
-            self.ui_left_press = false;
+        // `uIPanel2.OnLeftClick += sacrificeButton_OnClick`
+        // (`UICreativeInfiniteItemsDisplay.cs:283`): a UIState click fires on
+        // the RELEASE, and only while the pointer is still inside the element
+        // the press landed on (`UserInterface.cs:234-259`, `UIElement.cs:
+        // 444-449`). Latch the confirm on the press edge; dispatch on the
+        // release edge (AUDIT-5 C0191).
+        if left {
+            let on_confirm = crate::ui::in_rect(self.hud_pointer(), l.confirm);
+            JOURNEY_LAST_DOWN_LEFT.with(|c| c.set(on_confirm.then_some(JOURNEY_EL_CONFIRM)));
+            if on_confirm {
+                self.ui_left_press = false;
+                return true;
+            }
+        }
+        if self.ui_left_release
+            && !self.ui_left_press
+            && journey_take_last_down_left() == Some(JOURNEY_EL_CONFIRM)
+            && crate::ui::in_rect(self.hud_pointer(), l.confirm)
+        {
             // `SacrificeWhatYouCan` (`:441-458`): the confirm plays no cue
             // of its own — the thunk/chime ride the animation.
             let (excess, report) = j::sacrifice_confirm_report(
@@ -1180,58 +1310,121 @@ impl App {
     /// The duplication page: the filter strip, the scrollbar and the grid
     /// cells (contexts 29/34).
     fn journey_duplication_clicks(&mut self, l: &j::Layout, left: bool, right: bool) -> bool {
-        // The search bar (`UIWrappedSearchBar`, `UIWrappedSearchBar.cs:
-        // 95-151`): the magnifier / box click toggles the input, the cancel
-        // button clears (sound 11 with contents, 12 without, `:153-164`),
-        // the box's right click clears + starts writing (`:230-237`).
-        if left && crate::ui::in_rect(self.hud_pointer(), j::search_cancel_rect(l)) {
-            self.ui_left_press = false;
-            if !self.journey.search.trim().is_empty() {
-                self.journey.search.clear();
-                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)` (`:158`)
+        let pointer = self.hud_pointer();
+        // `UIWrappedSearchBar` / `UICreativeItemsInfiniteFilteringOptions`
+        // listeners are `OnLeftClick`/`OnRightClick` UIState events: the C#
+        // records the pressed element and dispatches on the RELEASE only while
+        // the pointer is still inside it (`UserInterface.cs:234-259`,
+        // `UIElement.cs:444-449`). Latch the press target here (AUDIT-5 C0191).
+        if left && self.ui_left_press {
+            let target = if crate::ui::in_rect(pointer, j::search_cancel_rect(l)) {
+                Some(JOURNEY_EL_SEARCH_CANCEL)
+            } else if crate::ui::in_rect(pointer, j::search_button_rect(l)) {
+                Some(JOURNEY_EL_SEARCH_BUTTON)
+            } else if crate::ui::in_rect(pointer, j::search_box_rect(l)) {
+                Some(JOURNEY_EL_SEARCH_BOX)
             } else {
-                self.audio.play_menu("Menu_Tick"); // `:162`
-            }
-            return true;
-        }
-        if left
-            && (crate::ui::in_rect(self.hud_pointer(), j::search_button_rect(l))
-                || crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)))
-        {
-            self.ui_left_press = false;
-            // `Click_SearchArea` (`:222-228`): the toggle. The cancel button
-            // is a child of the box but its own handler consumed the press
-            // above (the C#'s `evt.Target.Parent != _searchBoxPanel` gate).
-            self.journey.search_writing = !self.journey.search_writing;
-            // K7-X2: the Journey bar and the crafting bar are separate
-            // `UISearchBar` instances; focusing one releases the other.
-            if self.journey.search_writing {
-                crate::ui::crafting::set_search_focused(false);
-            }
-            return true;
-        }
-        // `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`), an
-        // `OnRightClick` UI event: one shot per press edge (`self.ui_right_press`),
-        // never re-fired while RMB is held (`place_down` stays for the slots).
-        if self.ui_right_press && crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)) {
-            // `SearchBox_OnRightClick`: clear + start writing.
-            self.ui_right_press = false;
-            self.journey.search.clear();
-            self.journey.search_writing = true;
-            crate::ui::crafting::set_search_focused(false);
-            return true;
-        }
-        // The filter tabs (`singleFilterButtonClick`,
-        // `UICreativeItemsInfiniteFilteringOptions.cs:80-100`).
-        if left {
-            if let Some(i) = j::filter_hit(l, self.hud_pointer()) {
-                self.journey.filters.click(i);
-                // `UIList.DrawSelf`'s SetView clamp: the new filter shrinks
-                // the list under a possibly large wheel scroll (K7-2).
-                self.journey_reclamp_duplication_scroll(l);
+                j::filter_hit(l, pointer).map(|i| JOURNEY_EL_FILTER_BASE + i as u16)
+            };
+            JOURNEY_LAST_DOWN_LEFT.with(|c| c.set(target));
+            if target.is_some() {
                 self.ui_left_press = false;
                 return true;
             }
+        }
+        if self.ui_right_press {
+            let target = crate::ui::in_rect(pointer, j::search_box_rect(l))
+                .then_some(JOURNEY_EL_SEARCH_BOX);
+            JOURNEY_LAST_DOWN_RIGHT.with(|c| c.set(target));
+            if target.is_some() {
+                self.ui_right_press = false;
+                return true;
+            }
+        }
+        // `UserInterface.HandleClick`'s release branch (`:247-256`):
+        // `ClickEvent` -> `OnLeftClick`/`OnRightClick` only when
+        // `lastDown.ContainsPoint` holds; the latch clears either way.
+        if self.ui_left_release && !self.ui_left_press {
+            if let Some(target) = journey_take_last_down_left() {
+                let hit = match target {
+                    JOURNEY_EL_SEARCH_CANCEL => {
+                        crate::ui::in_rect(pointer, j::search_cancel_rect(l))
+                    }
+                    JOURNEY_EL_SEARCH_BUTTON => {
+                        crate::ui::in_rect(pointer, j::search_button_rect(l))
+                    }
+                    JOURNEY_EL_SEARCH_BOX => crate::ui::in_rect(pointer, j::search_box_rect(l)),
+                    t if (JOURNEY_EL_FILTER_BASE
+                        ..JOURNEY_EL_FILTER_BASE + JOURNEY_FILTER_TABS)
+                        .contains(&t) =>
+                    {
+                        let i = (t - JOURNEY_EL_FILTER_BASE) as usize;
+                        crate::ui::in_rect(
+                            pointer,
+                            crate::ui::crafting::filter_button_rect(l.filter_strip, i),
+                        )
+                    }
+                    _ => false,
+                };
+                if hit {
+                    match target {
+                        JOURNEY_EL_SEARCH_CANCEL => {
+                            // `:153-164`: non-empty clears + sound 11, empty is
+                            // sound 12.
+                            if !self.journey.search.trim().is_empty() {
+                                self.journey.search.clear();
+                                self.audio.play_menu("Menu_Close"); // sound 11
+                            } else {
+                                self.audio.play_menu("Menu_Tick"); // sound 12
+                            }
+                            return true;
+                        }
+                        JOURNEY_EL_SEARCH_BUTTON | JOURNEY_EL_SEARCH_BOX => {
+                            // `Click_SearchArea` (`:222-228`): the toggle. The
+                            // cancel button is a child of the box but its own
+                            // handler consumed the press above (`evt.Target.
+                            // Parent != _searchBoxPanel` gate).
+                            self.journey.search_writing = !self.journey.search_writing;
+                            // K7-X2: the Journey bar and the crafting bar are
+                            // separate `UISearchBar` instances; focusing one
+                            // releases the other.
+                            if self.journey.search_writing {
+                                crate::ui::crafting::set_search_focused(false);
+                            }
+                            return true;
+                        }
+                        t if t >= JOURNEY_EL_FILTER_BASE => {
+                            let i = (t - JOURNEY_EL_FILTER_BASE) as usize;
+                            // `singleFilterButtonClick`
+                            // (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`).
+                            self.journey.filters.click(i);
+                            // `UIList.DrawSelf`'s SetView clamp: the new filter
+                            // shrinks the list under a possibly large wheel
+                            // scroll (K7-2).
+                            self.journey_reclamp_duplication_scroll(l);
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if self.ui_right_release && !self.ui_right_press {
+            if journey_take_last_down_right() == Some(JOURNEY_EL_SEARCH_BOX)
+                && crate::ui::in_rect(pointer, j::search_box_rect(l))
+            {
+                // `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`):
+                // clear + start writing.
+                self.journey.search.clear();
+                self.journey.search_writing = true;
+                crate::ui::crafting::set_search_focused(false);
+                return true;
+            }
+        }
+        // A05-C0192: no button, no work — the grid snapshot is only built
+        // below for an actual press/click, not on every idle frame.
+        if !left && !right {
+            return false;
         }
         let items = j::grid_items_world(
             &self.research,
@@ -1997,7 +2190,12 @@ mod tests {
         let l = lay(&app);
         app.mouse_pos = centre(l.confirm);
         app.ui_left_press = true;
-        assert!(app.handle_journey_clicks());
+        assert!(app.handle_journey_clicks(), "the press is captured");
+        assert_eq!(app.research.sacrificed(8), 90, "no action on mouse-down");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks(), "the release dispatches OnLeftClick");
+        app.ui_left_release = false;
         assert_eq!(app.research.sacrificed(8), 100);
         assert!(app.research.is_fully_researched(8));
         assert_eq!(app.journey.anim_left, 60);
@@ -2287,7 +2485,12 @@ mod tests {
         app.mouse_pos = centre(l.confirm);
         app.ui_left_press = true;
         let drops_before = app.items.len();
-        assert!(app.handle_journey_clicks());
+        assert!(app.handle_journey_clicks(), "press captured");
+        assert_eq!(app.research.sacrificed(8), 90, "no action on mouse-down");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks(), "release dispatches");
+        app.ui_left_release = false;
         assert_eq!(app.research.sacrificed(8), 100);
         // The 15 excess stays in the slot; nothing is dropped into the world.
         assert_eq!(app.journey.sacrifice.kind, 8);
@@ -2375,7 +2578,12 @@ mod tests {
             idx,
         ));
         app.ui_left_press = true;
-        assert!(app.handle_journey_clicks());
+        assert!(app.handle_journey_clicks(), "the press is captured");
+        assert_eq!(app.journey.scroll, old_max, "no filter action on mouse-down");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks(), "the release dispatches the tab");
+        app.ui_left_release = false;
         assert_eq!(
             app.journey.scroll,
             new_max,
@@ -2641,20 +2849,34 @@ mod tests {
         app.journey.category = j::CATEGORY_DUPLICATION;
         app.journey.search = "torch".into();
         let l = lay(&app);
-        // The box click toggles the writing flag.
+        // The box click toggles the writing flag on release.
         app.mouse_pos = centre(j::search_box_rect(&l));
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
+        assert!(!app.journey.search_writing, "no toggle on mouse-down");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_left_release = false;
         assert!(app.journey.search_writing);
-        // The cancel clears the contents (sound 11).
+        // The cancel clears the contents (sound 11) on release.
         app.mouse_pos = centre(j::search_cancel_rect(&l));
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
+        assert!(!app.journey.search.is_empty(), "no clear on mouse-down");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_left_release = false;
         assert!(app.journey.search.is_empty());
         // An empty cancel plays sound 12 (the Menu_Tick), keeps the flag.
         app.mouse_pos = centre(j::search_cancel_rect(&l));
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_left_release = false;
         assert!(app.journey.search.is_empty());
     }
 
@@ -3578,6 +3800,164 @@ mod tests {
             app.net_te_anchors.contains_key(&(app.local_id as u8)),
             "the direct arm leaves the anchor alone"
         );
+    }
+
+    /// AUDIT-5 C0191 — the Journey UIState buttons fire on `OnLeftClick` /
+    /// `OnRightClick` (release, inside `lastDown`): pressing then dragging off
+    /// cancels, and mouse-down alone never dispatches. Covers the sacrifice
+    /// confirm, the search box/magnifier/cancel, the box right-click and a
+    /// filter tab (`UserInterface.cs:234-259`, `UIElement.cs:444-449`).
+    #[test]
+    fn a5_c0191_journey_uistate_buttons_dispatch_on_release_only() {
+        // Confirm: press, drag off, release outside -> no sacrifice.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.research.register_sacrifice(8, 90);
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 25, prefix: 0 };
+        let l = lay(&app);
+        app.mouse_pos = centre(l.confirm);
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_left_press = false;
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.ui_left_release = true;
+        assert!(!app.handle_journey_clicks(), "release outside the element is not a click");
+        app.ui_left_release = false;
+        assert_eq!(app.research.sacrificed(8), 90, "drag-off cancelled the confirm");
+
+        // Search box left toggle: drag-off cancels.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        let l = lay(&app);
+        app.mouse_pos = centre(j::search_box_rect(&l));
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert!(!app.journey.search_writing, "mouse-down does not toggle");
+        app.ui_left_press = false;
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.ui_left_release = true;
+        assert!(!app.handle_journey_clicks());
+        app.ui_left_release = false;
+        assert!(!app.journey.search_writing, "drag-off cancelled the search focus");
+
+        // Search box right click: release dispatches, drag-off cancels.
+        app.journey.search = "torch".into();
+        app.journey.search_writing = false;
+        app.mouse_pos = centre(j::search_box_rect(&l));
+        app.ui_right_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.journey.search, "torch", "right click clears on release only");
+        app.ui_right_press = false;
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.ui_right_release = true;
+        assert!(!app.handle_journey_clicks());
+        app.ui_right_release = false;
+        assert!(!app.journey.search_writing, "drag-off cancelled SearchBox_OnRightClick");
+        app.mouse_pos = centre(j::search_box_rect(&l));
+        app.ui_right_press = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_right_press = false;
+        app.mouse_pos = centre(j::search_box_rect(&l));
+        app.ui_right_release = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_right_release = false;
+        assert!(app.journey.search.is_empty());
+        assert!(app.journey.search_writing);
+
+        // Filter tab: fills on release, not on press; drag-off cancels.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100);
+        let l = lay(&app);
+        let tab = centre(crate::ui::crafting::filter_button_rect(l.filter_strip, 2));
+        let before = app.journey.filters;
+        app.mouse_pos = tab;
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.journey.filters, before, "no filter change on mouse-down");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_journey_clicks());
+        app.ui_left_release = false;
+        assert_ne!(app.journey.filters, before, "release clicks the tab");
+    }
+
+    /// AUDIT-5 C0192 — the duplication click handler must not build the grid
+    /// snapshot on idle frames (no left/right button): the early return sits
+    /// before `grid_items_world`.
+    #[test]
+    fn a5_c0192_duplication_clicks_defers_grid_build_until_a_button() {
+        let src = include_str!("journey_clicks.rs");
+        let start = src.find("fn journey_duplication_clicks").expect("handler");
+        let rest = &src[start..];
+        let end = rest[1..]
+            .find("\n    fn ")
+            .map(|i| i + 1)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        let early = body.find("if !left && !right").expect("idle early return");
+        let grid = body.find("grid_items_world").expect("grid build");
+        assert!(early < grid, "idle frames return before building the grid");
+    }
+
+    /// AUDIT-5 C0193 — `IngameUIWindows.CloseAll` -> `IngameFancyUI.Close`
+    /// closes whichever fancy overlay is active (achievements, debug lists,
+    /// emote wheel); pressing C must not leave them suppressing the HUD.
+    #[test]
+    fn a5_c0193_c_key_closes_all_fancy_overlays() {
+        // Achievements overlay, inventory closed -> quiet CloseAll (no sound 11),
+        // OpenInventory (10), ToggleMenu (12).
+        let mut app = journey_app();
+        app.inventory_open = false;
+        app.achievements_open = true;
+        app.achievements_categories = [false; 4];
+        app.achievements_scroll = 99.0;
+        let before = app.audio.played_count();
+        app.toggle_creative_menu_key();
+        assert!(!app.achievements_open, "achievements closed");
+        assert_eq!(app.achievements_categories, [true; 4], "categories reset");
+        assert_eq!(app.achievements_scroll, 0.0);
+        assert!(app.inventory_open && app.journey.enabled);
+        assert_eq!(app.audio.played_count() - before, 2, "quiet close: 10 + 12");
+
+        // Debug commands overlay.
+        let mut app = journey_app();
+        app.inventory_open = false;
+        app.debug_commands_open = true;
+        app.debug_commands_search = "give".into();
+        app.toggle_creative_menu_key();
+        assert!(!app.debug_commands_open);
+        assert!(app.debug_commands_search.is_empty());
+        assert!(app.journey.enabled);
+
+        // Debug loadouts overlay.
+        let mut app = journey_app();
+        app.inventory_open = false;
+        app.debug_loadouts_open = true;
+        app.debug_loadouts_search = "load".into();
+        app.toggle_creative_menu_key();
+        assert!(!app.debug_loadouts_open);
+        assert!(app.debug_loadouts_search.is_empty());
+        assert!(app.journey.enabled);
+
+        // Emote wheel.
+        let mut app = journey_app();
+        app.inventory_open = false;
+        app.emotes.menu_open = true;
+        app.emotes_click_left = Some(crate::ui::emotes::WheelClick::Back);
+        app.toggle_creative_menu_key();
+        assert!(!app.emotes.menu_open, "emote wheel closed");
+        assert_eq!(app.emotes_click_left, None);
+        assert!(app.journey.enabled);
+
+        // Non-quiet CloseAll (inventory open but blocked by a talk NPC):
+        // the overlay close contributes its sound 11.
+        let mut app = journey_app();
+        app.talk_npc = Some(0);
+        app.achievements_open = true;
+        app.toggle_creative_menu_key();
+        assert!(!app.achievements_open);
+        assert!(app.journey.enabled);
     }
 }
 

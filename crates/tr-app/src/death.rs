@@ -527,6 +527,9 @@ fn drop_coins_on(app: &mut App, x: f32, y: f32, stream: DeathRng) -> u64 {
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
             app.inventory[i] = crate::item::EMPTY_SLOT;
+            // `TurnToAir` → `SetDefaults(0)` clears `Item.favorited`
+            // (`Item.cs:42076-42081, 41237`) — prune the slot's star.
+            app.favorite_slots.retain(|&s| s != i);
         } else {
             app.inventory[i].count = kept;
         }
@@ -544,6 +547,8 @@ fn drop_coins_on(app: &mut App, x: f32, y: f32, stream: DeathRng) -> u64 {
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
             app.equip.coins[i] = crate::item::EMPTY_SLOT;
+            let idx = crate::inv::coin_slot_index(i);
+            app.favorite_slots.retain(|&s| s != idx);
         } else {
             app.equip.coins[i].count = kept;
         }
@@ -563,6 +568,8 @@ fn drop_coins_on(app: &mut App, x: f32, y: f32, stream: DeathRng) -> u64 {
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
             app.equip.ammo[i] = crate::item::EMPTY_SLOT;
+            let idx = crate::inv::ammo_slot_index(i);
+            app.favorite_slots.retain(|&s| s != idx);
         } else {
             app.equip.ammo[i].count = kept;
         }
@@ -1279,8 +1286,98 @@ pub fn death_text_wire_for_peer(
     reason: &crate::net::PlayerDeathReason,
 ) -> crate::chat::WireText {
     let ctx = resolve_reason_names(app, reason);
-    let rng = DeathRng::Global.rngs(&mut app.rngs);
-    reason_death_text_wire(&ctx, name, rng)
+    let wire = {
+        let rng = DeathRng::Global.rngs(&mut app.rngs);
+        reason_death_text_wire(&ctx, name, rng)
+    };
+    // C0236 (AUDIT-5) — `Player.KillMe` `:39318-39325`: on a client the
+    // peer copy's cursor return (`inventory[58]` non-air → `GetItem(
+    // ReturnItemFromSlot)`) still runs after `GetDeathText`/`DropCoins`, and
+    // every accepted fill site draws the pickup-sound pitch on `Main.rand`.
+    if crate::bug_net::app_net_mode(app) == 1 {
+        replay_client_cursor_return_draws(app, name);
+    }
+    wire
+}
+
+/// C0236 (AUDIT-5) — the client-side `KillMe` cursor-return RNG tail
+/// (`Player.cs:39318-39325` → `Player.GetItem(item, GetItemSettings
+/// .ReturnItemFromSlot)`): only the large-gem drop is filtered on softcore/
+/// journey (`difficulty == 0 || == 3`), so only there can `inventory[58]`
+/// survive `DropItems(true)` on a client; mediumcore/hardcore aired every slot
+/// in the 59-cell walk (`:55042-55053`). `TryDroppingSingleItem` emits no
+/// spawn and no draw under `netMode == 1` (`:55094`), but `GetItem`'s fill
+/// still plays `SoundID.Grab`/coin chime per accepted site (`:39881`/`:39949`).
+fn replay_client_cursor_return_draws(app: &mut App, name: &str) {
+    // Copy the peer proxy state out before borrowing `app.audio`/`app.rngs`.
+    let (difficulty, cursor, slots) = {
+        let Some(peer) = app
+            .remote_players
+            .values()
+            .find(|p| p.name.as_str() == name)
+        else {
+            return;
+        };
+        let cursor = peer.inventory.get(&58).map(|it| {
+            (it.kind, it.stack, it.prefix as u16, it.favorited)
+        });
+        let slots: Vec<(i16, i16, i16, u16, bool)> = peer
+            .inventory
+            .iter()
+            .map(|(&slot, it)| (slot, it.kind, it.stack, it.prefix as u16, it.favorited))
+            .collect();
+        (peer.difficulty, cursor, slots)
+    };
+    if difficulty != 0 && difficulty != 3 {
+        return;
+    }
+    let Some((kind, stack, prefix, favorited)) = cursor else {
+        return;
+    };
+    if kind <= 0 || stack <= 0 {
+        return;
+    }
+    let kind = kind as u16;
+    if matches!(kind, 1522..=1527 | 3643) {
+        return;
+    }
+    let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+    let mut coins = [crate::item::EMPTY_SLOT; crate::inv::COINS];
+    let mut ammo = [crate::item::EMPTY_SLOT; crate::inv::AMMO];
+    for (slot, k, st, pr, _fav) in slots {
+        if k <= 0 || st <= 0 {
+            continue;
+        }
+        let s = crate::item::ItemSlot {
+            kind: k as u16,
+            name: crate::registry::name(k as u16),
+            count: st as u32,
+            prefix: pr,
+        };
+        if (0..crate::item::INV as i16).contains(&slot) {
+            inv[slot as usize] = s;
+        } else if (50..54).contains(&slot) {
+            coins[(slot - 50) as usize] = s;
+        } else if (54..58).contains(&slot) {
+            ammo[(slot - 54) as usize] = s;
+        }
+    }
+    let audio = &mut app.audio;
+    let rngs = &mut app.rngs;
+    let _ = crate::item::fill_pickup_with_sound(
+        &mut inv,
+        &mut coins,
+        &mut ammo,
+        kind,
+        prefix,
+        stack as u32,
+        favorited,
+        |_| false,
+        None,
+        |is_coin| {
+            audio.play_pickup_sound(is_coin, DeathRng::Global.rngs(rngs));
+        },
+    );
 }
 
 /// The death entry point for a caller that has already resolved the message
@@ -1590,6 +1687,24 @@ pub fn kill_me_remote_tail(
     net_client: bool,
 ) -> (f32, f32, i32, i32) {
     let stream = DeathRng::Global;
+    // C0236 (AUDIT-5) — `Player.KillMe` `:39242` → `DropItems(false)`
+    // (`Player.cs:55079-55084`): on a client the `netMode == 1` gate only
+    // suppresses the item spawn in `TryDroppingSingleItem` (`:55094`); the
+    // starter re-grant's three `Prefix(-1)` natural rolls still draw on
+    // `Main.rand` for a mediumcore/hardcore peer. They sit before the noise/
+    // velocity/confetti draws below, matching the C# `DropItems` position.
+    if net_client {
+        let difficulty = app
+            .remote_players
+            .values()
+            .find(|p| p.name.as_str() == s.name.as_str())
+            .map(|p| p.difficulty);
+        if matches!(difficulty, Some(d) if d != 0 && d != 3) {
+            for kind in [3507u16, 3509, 3506] {
+                let _ = crate::prefix::roll_prefix(kind, -1, stream.rngs(&mut app.rngs));
+            }
+        }
+    }
     // `:39248-39274` — `if (Main.tenthAnniversaryWorld)`.
     if app
         .world
@@ -2385,6 +2500,34 @@ mod tests {
         drop_coin_value_stacks(&mut app, 10_000_000_000, 100.0, 100.0, DeathRng::UpdatePlayers);
         let drops: Vec<(u16, u32)> = app.items.iter().map(|d| (d.kind, d.count)).collect();
         assert_eq!(drops, vec![(74, 9999), (74, 1)]);
+    }
+
+    /// A05 c0746 — `DropCoins` → `TryDroppingSingleItem` → `TurnToAir` clears
+    /// `Item.favorited` (`Player.cs:55019,55101`, `Item.cs:42076-42081`); a
+    /// fully dropped coin stack must prune its positional star for grid, coin
+    /// and ammo cells (a 1-coin stack keeps 0 in classic).
+    #[test]
+    fn a5_c0746_drop_coins_clears_favorite_on_emptied_slots() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.coins = 0;
+        let coin = crate::item::ItemSlot {
+            kind: 71,
+            name: crate::registry::name(71),
+            count: 1,
+            prefix: 0,
+        };
+        app.inventory[5] = coin;
+        app.equip.coins[2] = coin;
+        app.equip.ammo[1] = coin;
+        let coin_fav = crate::inv::coin_slot_index(2);
+        let ammo_fav = crate::inv::ammo_slot_index(1);
+        app.favorite_slots = vec![5, coin_fav, ammo_fav, 7];
+        let dropped = drop_coins(&mut app, 100.0, 100.0);
+        assert_eq!(dropped, 3, "all three single coins drop");
+        assert_eq!(app.inventory[5].kind, 0);
+        assert_eq!(app.equip.coins[2].kind, 0);
+        assert_eq!(app.equip.ammo[1].kind, 0);
+        assert_eq!(app.favorite_slots, vec![7], "only the unrelated star survives");
     }
 
     #[test]
@@ -3740,6 +3883,109 @@ mod revenge_tests {
             .expect("remote gravestone spawned");
         assert_eq!(stone.ai[0], 3.0);
         assert!(stone.misc_text.starts_with("peer was slain...\n"));
+    }
+
+    /// C0236 (AUDIT-5): on an observing client a remote mediumcore/hardcore
+    /// `118` still runs `DropItems(false)`'s starter `Prefix(-1)` rolls
+    /// (`Player.cs:55079-55084`) on the global stream before the KillMe tail;
+    /// `TryDroppingSingleItem` suppresses only the spawn (`:55094`).
+    #[test]
+    fn a5_c0236_client_remote_killme_replays_starter_prefix_rolls() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.net_dispatch_mode = Some(1); // Main.netMode == 1
+        app.remote_players.insert(
+            7,
+            crate::net::PlayerNet {
+                id: 7,
+                name: "peer".into(),
+                x: 100.0,
+                y: 100.0,
+                difficulty: 1,
+                ..Default::default()
+            },
+        );
+        app.world.seeds = tr_core::seeds::SeedFlags::from(0);
+        let tail = RemoteKillTail {
+            x: 100.0,
+            y: 100.0,
+            width: 20,
+            height: 42,
+            vx: 0.0,
+            vy: 0.0,
+            facing: 1,
+            grav_dir: 1.0,
+            stoned: false,
+            frost: false,
+            bone: false,
+            hit_dir: 0,
+            mount_type: None,
+            name: "peer".into(),
+        };
+        *app.rngs.global() = UnifiedRandom::new(777);
+        kill_me_remote_tail(&mut app, &tail, true);
+        let mut expect = UnifiedRandom::new(777);
+        for kind in [3507u16, 3509, 3506] {
+            let _ = crate::prefix::roll_prefix(kind, -1, &mut expect);
+        }
+        killme_post_drop_draws(&mut expect);
+        assert_eq!(
+            *app.rngs.global(),
+            expect,
+            "starter Prefix(-1) rolls precede velocity/dust on the client"
+        );
+        assert!(app.items.is_empty(), "the client still spawns no drops");
+    }
+
+    /// C0236 (AUDIT-5): on a softcore/journey peer's client death, a surviving
+    /// cursor stack (`inventory[58]` non-gem) still runs `GetItem(
+    /// ReturnItemFromSlot)` after `GetDeathText` (`Player.cs:39318-39325`) and
+    /// draws the pickup-sound pitch on the global stream per accepted fill.
+    #[test]
+    fn a5_c0236_client_remote_killme_replays_cursor_return_rng() {
+        use crate::net::NetItem;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.net_dispatch_mode = Some(1); // Main.netMode == 1
+        let mut inv = std::collections::HashMap::new();
+        inv.insert(
+            58i16,
+            NetItem {
+                kind: 2,
+                stack: 1,
+                prefix: 0,
+                favorited: false,
+                blocked: false,
+            },
+        );
+        app.remote_players.insert(
+            7,
+            crate::net::PlayerNet {
+                id: 7,
+                name: "peer".into(),
+                x: 100.0,
+                y: 100.0,
+                difficulty: 0,
+                inventory: inv,
+                ..Default::default()
+            },
+        );
+        app.world.seeds = tr_core::seeds::SeedFlags::from(0);
+        *app.rngs.global() = UnifiedRandom::new(888);
+        let reason = crate::net::PlayerDeathReason {
+            source_custom_reason: Some("Custom".into()),
+            ..Default::default()
+        };
+        let _ = death_text_wire_for_peer(&mut app, "peer", &reason);
+        let mut expect = UnifiedRandom::new(888);
+        // Custom literal draws no variant; the peer's empty carry gives one
+        // empty-slot fill → one Grab pitch draw (`Player.cs:39949` -> `:725`).
+        let _ = crate::sound::legacy_family_pitch(crate::sound::Family::Grab, &mut |lo, hi| {
+            expect.next_range(lo, hi)
+        });
+        assert_eq!(
+            *app.rngs.global(),
+            expect,
+            "cursor return pickup chime drew on the global stream"
+        );
     }
 }
 

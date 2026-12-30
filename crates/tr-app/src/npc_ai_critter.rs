@@ -46,37 +46,26 @@ use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World, TILE_PX};
 
-/// The `NPCID.Sets.TownCritter` kinds whose `AI_007_TownEntities` danger
-/// scan reads the sibling pool — the gate `world_sim/npcs.rs`'s slot
-/// pre-pass filters on before stamping [`Npc::critter_danger`].
-///
-/// The scan is the same C# loop for every TownCritter (`NPC.cs:54092-54142`,
-/// `!flag9 && Main.netMode != 1` — flag9 is false for all of them), so the
-/// gate covers BOTH live aiStyle-7 routes: the `ai_007_town_family` kinds
-/// (the Squirrel 299, the Mouse 300, the GoldMouse 447, the BunnySlimed
-/// 303, the BunnyXmas 337 …) and the focused
-/// `npc_ai_town_critter::town_critter_step` kinds (the Frog 361, the Ducks
-/// 362/364, the scorpions 366/367, the gold pair 443/445). Both run
-/// [`danger_flee`] off the same stamp.
+/// The `NPCID.Sets.TownCritter` kinds whose danger scan reads the sibling
+/// pool — only the seven kinds served by `npc_ai_town_critter::town_critter_step`
+/// (matching `is_ported_critter`: Frog 361, Duck 362, DuckWhite 364,
+/// ScorpionBlack 366, Scorpion 367, GoldBunny 443, GoldFrog 445). The
+/// `ai_007_town_family` critters (Squirrel 299, Mouse 300, GoldMouse 447,
+/// BunnySlimed 303, BunnyXmas 337) run their own live danger scan in
+/// `npc_ai_town` and never read the pre-stamped `critter_danger`, so they
+/// are not gated here.
 pub(crate) fn is_critter_kind(kind: NpcKind) -> bool {
     matches!(
         kind,
-        // The `ai_007_town_family` critters (Squirrel/Mouse/BunnySlimed/
-        // BunnyXmas + the gold pair 443/445/447).
-        NpcKind::Squirrel
-            | NpcKind::Mouse
-            | NpcKind::GoldMouse
-            | NpcKind::GoldBunny
-            | NpcKind::BunnySlimed
-            | NpcKind::BunnyXmas
-            | NpcKind::GoldFrog
-            // a04-s145-2 — the aiStyle-7 town critters (`npc_ai_town_critter`
-            // owns their machine).
-            | NpcKind::Frog
+        // The aiStyle-7 town critters (`npc_ai_town_critter` owns their
+        // machine; `NPCID.Sets.TownCritter` 361/362/364/366/367/443/445).
+        NpcKind::Frog
             | NpcKind::Duck
             | NpcKind::DuckWhite
             | NpcKind::ScorpionBlack
             | NpcKind::Scorpion
+            | NpcKind::GoldBunny
+            | NpcKind::GoldFrog
     )
 }
 
@@ -89,9 +78,11 @@ pub(crate) fn is_critter_kind(kind: NpcKind) -> bool {
 /// is -1 for every ported critter → the factory default 200; `flag5`
 /// (a player talks to the NPC) is always false for critters, so the
 /// `num11 = 250` attack-type boost never applies. `CritterThatCanTurnOn
-/// Players` is the Squirrel (299) among the port's kinds; type 690 is
-/// unported. The `stinky` NPC term folds false (no ported stinky NPC);
-/// the stinky-player fallback (`:54143-54168`) is included.
+/// Players` covers the Squirrel 299 and the enraged squirrel/gem set
+/// (`critter_turns_on_players`, `NPCID.cs:4781`), and type 690 (Statue Mimic)
+/// is excluded explicitly (`NPC.cs:54096`, C0307). The `stinky` NPC term folds
+/// false (no ported stinky NPC); the stinky-player fallback (`:54143-54168`)
+/// is included.
 pub(crate) fn danger_scan(pool: &[Npc], me: usize, world: &World, player: &Player) -> i8 {
     const DANGER: f32 = 200.0;
     let c = &pool[me];
@@ -103,9 +94,11 @@ pub(crate) fn danger_scan(pool: &[Npc], me: usize, world: &World, player: &Playe
         if j == me || o.hp <= 0 {
             continue;
         }
-        // `:54096` - `CritterThatCanTurnOnPlayers[type]` (the Squirrel)
-        // and type 690 never count as threats.
-        if o.kind == NpcKind::Squirrel {
+        // `:54096` - `CritterThatCanTurnOnPlayers[type]` (Squirrel 299,
+        // SquirrelRed/Gold and the gem critters 639-645) and type 690
+        // (Statue Mimic) never count as threats (C0307).
+        let id = o.kind.cs_id();
+        if id == 690 || crate::npc_ai_town::critter_turns_on_players(id as i32) {
             continue;
         }
         // `(friendly || damage <= 0) && !stinky`; the port has no stinky
@@ -121,7 +114,9 @@ pub(crate) fn danger_scan(pool: &[Npc], me: usize, world: &World, player: &Playe
         if dist >= DANGER {
             continue;
         }
-        if !o.kind.no_tile_collide()
+        // `!noTileCollide && !Collision.CanHit(...)` — the LIVE flag (a
+        // phase-flipping enemy's `noTileCollide`), not the static kind row.
+        if !o.live_no_tile_collide
             && !crate::projectile::can_hit(world, cx, cy, 0.0, 0.0, ox, oy, 0.0, 0.0)
         {
             continue;
@@ -322,9 +317,19 @@ mod tests {
         ] {
             assert!(is_critter_kind(k), "the aiStyle-7 critter must be stamped");
         }
-        // The wander set still rides the gate (no regression).
-        assert!(is_critter_kind(NpcKind::Squirrel));
+        // The paint families run their own scan and never read the stamp;
+        // C0813: restrict the gate to the seven `is_ported_critter` kinds.
+        assert!(is_critter_kind(NpcKind::GoldBunny));
         assert!(is_critter_kind(NpcKind::GoldFrog));
+        for k in [
+            NpcKind::Squirrel,
+            NpcKind::Mouse,
+            NpcKind::GoldMouse,
+            NpcKind::BunnySlimed,
+            NpcKind::BunnyXmas,
+        ] {
+            assert!(!is_critter_kind(k), "{k:?} must not pay for a discarded scan");
+        }
         assert!(!is_critter_kind(NpcKind::Guide), "a town NPC never scans");
 
         let w = ground();
@@ -408,5 +413,80 @@ mod tests {
         assert_eq!(walk.facing, -1, "the walker re-faces AWAY");
         assert_eq!(walk.sprite_dir, -1);
         assert_eq!(rng, witness, "the re-face draws nothing");
+    }
+
+    /// C0307 / `NPC.cs:54096` — the danger scan skips every
+    /// `CritterThatCanTurnOnPlayers` kind (SquirrelRed/Gold 538/539, the gem
+    /// critters 639-645), type 690 (Statue Mimic) and tests the LIVE
+    /// `noTileCollide` flag rather than the static kind row.
+    #[test]
+    fn a5_c0307_danger_scan_skips_turn_critters_690_and_uses_live_ntc() {
+        let w = ground();
+        let player = Player::spawn(&w);
+        let mut frog = Npc::new(NpcKind::Frog, 100.0 * TILE_PX, 30.0 * TILE_PX, 1, 0.0);
+        frog.hp = frog.max_hp;
+        let (cx, cy) = frog.center();
+        let hostile = |kind: NpcKind| {
+            let mut o = Npc::new(kind, cx + 50.0, cy, 1, 0.0);
+            o.hp = o.max_hp;
+            if o.damage_override.is_none() && o.kind.contact_damage() == 0 {
+                o.damage_override = Some(20);
+            }
+            o
+        };
+        for kind in [
+            NpcKind::SquirrelRed,
+            NpcKind::SquirrelGold,
+            NpcKind::StatueMimic,
+        ] {
+            let pool = [frog.clone(), hostile(kind)];
+            assert_eq!(
+                danger_scan(&pool, 0, &w, &player),
+                0,
+                "{kind:?} must not be a threat (:54096)"
+            );
+        }
+        // A zombie with the LIVE noTileCollide flag set counts behind a wall.
+        // The wall column sits between the frog (tile 100) and the zombie
+        // (tile 104), not on the frog's own column.
+        let mut wall = ground();
+        for y in 20..36 {
+            let i = wall.index(102, y);
+            wall.tiles[i] = Tile { kind: 1, ..Default::default() };
+            wall.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut z = hostile(NpcKind::Zombie);
+        let pool = [frog.clone(), z.clone()];
+        assert_eq!(danger_scan(&pool, 0, &wall, &player), 0, "wall blocks no-ntc=false");
+        z.live_no_tile_collide = true;
+        let pool = [frog, z];
+        assert_eq!(danger_scan(&pool, 0, &wall, &player), 1, "live flag opens the wall");
+    }
+
+    /// C0813 — the pre-pass gate is exactly the seven `is_ported_critter`
+    /// kinds (the town-family critters do their own scan).
+    #[test]
+    fn a5_c0813_critter_gate_matches_the_ported_subset() {
+        let ported = [
+            NpcKind::Frog,
+            NpcKind::Duck,
+            NpcKind::DuckWhite,
+            NpcKind::ScorpionBlack,
+            NpcKind::Scorpion,
+            NpcKind::GoldBunny,
+            NpcKind::GoldFrog,
+        ];
+        for k in ported {
+            assert!(is_critter_kind(k), "{k:?}");
+        }
+        for k in [
+            NpcKind::Squirrel,
+            NpcKind::Mouse,
+            NpcKind::GoldMouse,
+            NpcKind::BunnySlimed,
+            NpcKind::BunnyXmas,
+        ] {
+            assert!(!is_critter_kind(k), "{k:?}");
+        }
     }
 }

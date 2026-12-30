@@ -224,6 +224,50 @@ pub(crate) fn add_buried_chest(
     hell_items: &[u16],
     rng: &mut Rng,
 ) -> Option<BuriedChestPlace> {
+    add_buried_chest_with_generating_dungeon(
+        world,
+        i,
+        j,
+        main_item,
+        not_near_other_chests,
+        chest_style,
+        try_slope,
+        chest_tile_type,
+        world_surface,
+        rock_layer,
+        flags,
+        hive_high,
+        hive_low,
+        gv_hell,
+        hell_items,
+        rng,
+        false,
+    )
+}
+
+/// [`add_buried_chest`] with the C# `GenVars.CurrentDungeonGenVars.
+/// GeneratingDungeon` gate (`WorldGen.cs:36508`): inside the dungeon pass the
+/// jungle arm leaves the caller's style/type alone.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_buried_chest_with_generating_dungeon(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    main_item: u16,
+    not_near_other_chests: bool,
+    chest_style: i32,
+    try_slope: bool,
+    chest_tile_type: u16,
+    world_surface: f64,
+    rock_layer: f64,
+    flags: ChestSeedFlags,
+    hive_high: i32,
+    hive_low: i32,
+    gv_hell: &mut usize,
+    hell_items: &[u16],
+    rng: &mut Rng,
+    generating_dungeon: bool,
+) -> Option<BuriedChestPlace> {
     let preset_main = main_item;
     let mut chest_tile_type = if chest_tile_type == 0 { 21 } else { chest_tile_type };
     // `:36300-36304` — the anniversary rarity denominator (`num = 15`; the
@@ -470,9 +514,11 @@ pub(crate) fn add_buried_chest(
             || num10 == 213
             || num10 == 753
         {
-            // GeneratingDungeon is false outside the dungeon pass.
-            num9 = 10;
-            chest_tile_type = 21;
+            // `:36508-36512` — only the non-dungeon passes rewrite kind/style.
+            if !generating_dungeon {
+                num9 = 10;
+                chest_tile_type = 21;
+            }
             if flag18 {
                 if (chest_style == 29) & flag19 {
                     num9 = 29;
@@ -1260,5 +1306,43 @@ mod tests {
         let p = place_at(50, 1, 7, false).expect("chest places");
         assert!(p.flag2, "classic world has no dual skip");
         assert_eq!((p.kind, p.style), (21, 11));
+    }
+
+    /// C1111 / `WorldGen.cs:36508`: the jungle arm rewrites 21:10 only when
+    /// `GeneratingDungeon` is false; during the dungeon pass the caller's
+    /// style/type survive (main item 211 here, style 0).
+    #[test]
+    fn a5_c1111_dungeon_pass_keeps_jungle_arm_style() {
+        let place = |generating_dungeon: bool| {
+            let mut world = pocket_world();
+            let mut hell = 0usize;
+            add_buried_chest_with_generating_dungeon(
+                &mut world, 50, 60, 211, false, -1, false, 21,
+                100.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
+                generating_dungeon,
+            )
+            .expect("chest places")
+        };
+        let outside = place(false);
+        assert_eq!(
+            (outside.kind, outside.style),
+            (21, 10),
+            "outside the dungeon pass the jungle arm rewrites 21:10"
+        );
+        let inside = place(true);
+        assert_eq!(
+            (inside.kind, inside.style),
+            (21, 0),
+            "GeneratingDungeon leaves the caller's style/type alone"
+        );
+        // The legacy entry point keeps the outside-dungeon behaviour.
+        let mut world = pocket_world();
+        let mut hell = 0usize;
+        let legacy = add_buried_chest(
+            &mut world, 50, 60, 211, false, -1, false, 21,
+            100.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
+        )
+        .expect("chest places");
+        assert_eq!((legacy.kind, legacy.style), (21, 10));
     }
 }

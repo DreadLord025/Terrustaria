@@ -114,6 +114,35 @@ pub(crate) fn scan_scene_full(
     visual_area: Option<(i32, i32, i32, i32)>,
     npcs: &[Npc],
 ) -> SceneMetrics {
+    let mut metrics = SceneMetrics::new();
+    scan_scene_full_into(
+        &mut metrics,
+        world,
+        center,
+        raining,
+        sandstorm_happening,
+        player_shimmering,
+        visual_area,
+        npcs,
+    );
+    metrics
+}
+
+/// C1049: [`scan_scene_full`] into a caller-owned `metrics` — resets every
+/// field in place, keeping the large `Vec` allocations, like
+/// `SceneMetrics.Scan`'s `Reset()` on the persistent `Main.SceneMetrics`
+/// (`SceneMetrics.cs:331`).
+fn scan_scene_full_into(
+    metrics: &mut SceneMetrics,
+    world: &World,
+    center: [f32; 2],
+    raining: bool,
+    sandstorm_happening: bool,
+    player_shimmering: bool,
+    visual_area: Option<(i32, i32, i32, i32)>,
+    npcs: &[Npc],
+) {
+    reset_metrics_in_place(metrics);
     // `this.TileCenter = Center.ToTileCoordinates().ClampedInWorld()`
     // (`SceneMetrics.cs:334`); `ToTileCoordinates` is `(int)v >> 4`
     // (`Utils.cs:1891-1894`). `ClampedInWorld` clamps both coordinates to
@@ -124,7 +153,6 @@ pub(crate) fn scan_scene_full(
     let ty = (center[1] as i32) >> 4;
     let tile_center = (tx.clamp(0, world.width - 1), ty.clamp(0, world.width - 1));
 
-    let mut metrics = SceneMetrics::new();
     metrics.center = center;
     metrics.tile_center = tile_center;
     // `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537`):
@@ -143,7 +171,7 @@ pub(crate) fn scan_scene_full(
     metrics.infected_seed = world
         .micro_seeds
         .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
-    scan_tiles(world, &mut metrics);
+    scan_tiles(world, metrics);
     // `SceneMetrics.cs:336-339`: the visual-area pass runs only when the
     // settings carry the rect (`Main.cs:64247-64251` always does).
     if let Some(area) = visual_area {
@@ -151,7 +179,7 @@ pub(crate) fn scan_scene_full(
     }
     // `SceneMetrics.cs:340-343`: `ScanNPCPositions` when the settings ask
     // (`Main.cs:64253` sets `ScanNPCPositions = true`).
-    scan_npc_positions(&mut metrics, npcs);
+    scan_npc_positions(metrics, npcs);
     // `CalculateZones`'s `BehindBackwall` probe (`SceneMetrics.cs:671-672`):
     // `Framing.GetTileSafely(TileCenter).wall > 0`.
     metrics.behind_backwall = world
@@ -210,7 +238,106 @@ pub(crate) fn scan_scene_full(
     // `SceneState.UpdateRGBPeriheralProbe` ladder (`SceneState.cs:432-503`).
     metrics.invasion_type = world.invasion_type;
     metrics.dd2_event_ongoing = world.dd2_event_ongoing;
-    metrics
+}
+
+/// `SceneMetrics.Reset` (`SceneMetrics.cs`): zero every field in place; the
+/// three big `Vec`s keep their allocations (`fill` / `clear`) instead of
+/// reallocating every scan (C1049).
+fn reset_metrics_in_place(m: &mut SceneMetrics) {
+    m.center = [0.0; 2];
+    m.tile_center = (0, 0);
+    m.behind_backwall = false;
+    m.tile_counts.fill(0);
+    m.ocean_sand_tile_count = 0;
+    m.sand_tile_count = 0;
+    m.holy_tile_count = 0;
+    m.snow_tile_count = 0;
+    m.graveyard_tile_count = 0;
+    m.desert_sand_tile_count = 0;
+    m.jungle_tile_count = 0;
+    m.evil_tile_count = 0;
+    m.blood_tile_count = 0;
+    m.honey_block_count = 0;
+    m.party_monolith_count = 0;
+    m.surface_atmospherics = false;
+    m.zone_rain = false;
+    m.deerclops_near = false;
+    m.skyblock_low_tiles = false;
+    m.remix_world = false;
+    m.infected_seed = false;
+    m.zone_snow = false;
+    m.zone_desert = false;
+    m.zone_sandstorm = false;
+    m.zone_corrupt = false;
+    m.zone_crimson = false;
+    m.zone_hallow = false;
+    m.zone_jungle = false;
+    m.zone_beach = false;
+    m.zone_glowshroom = false;
+    m.shimmer_tile_count = 0;
+    m.mushroom_tile_count = 0;
+    m.underground_for_shimmering = false;
+    m.zone_shimmer = false;
+    m.player_shimmering = false;
+    m.shimmer_monolith_shader = false;
+    m.has_campfire = false;
+    m.water_candle_count = 0;
+    m.peace_candle_count = 0;
+    m.shadow_candle_count = 0;
+    m.has_cat_bast = false;
+    m.has_heart_lantern = false;
+    m.has_star_in_bottle = false;
+    m.has_sunflower = false;
+    m.has_garden_gnome = false;
+    m.npc_banner_buff.fill(false);
+    m.has_banner = false;
+    m.meteor_tile_count = 0;
+    m.dungeon_tile_count = 0;
+    m.zone_meteor = false;
+    m.zone_graveyard = false;
+    m.zone_dungeon = false;
+    m.zone_sky_height = false;
+    m.zone_overworld_height = false;
+    m.invasion_type = 0;
+    m.dd2_event_ongoing = false;
+    m.deerclops_hostile = false;
+    m.below_surface = false;
+    m.zone_dirt_layer_height = false;
+    m.zone_rock_layer_height = false;
+    m.zone_underworld_height = false;
+    m.zone_lihzhard_temple = false;
+    m.zone_granite = false;
+    m.zone_marble = false;
+    m.zone_hive = false;
+    m.zone_gem_cave = false;
+    m.zone_underground_desert = false;
+    m.zone_water_candle = false;
+    m.zone_peace_candle = false;
+    m.zone_shadow_candle = false;
+    m.in_torch_god_minigame = false;
+    m.active_music_box = -1;
+    m.music_box_silence = false;
+    m.inside_unbreakable_walls = false;
+    m.headcovered = false;
+    m.curse_progress_needed = 0;
+    m.curse_progress_safely = 0;
+    m.screen_darkness_npcs.clear();
+    m.world_tiles = (0, 0);
+    m.has_clock = false;
+    m.active_fountain_color = -1;
+    m.active_monolith_type = -1;
+    m.blood_moon_monolith = false;
+    m.echo_monolith = false;
+    m.shimmer_monolith_state = 0;
+    m.crt_monolith = false;
+    m.retro_monolith = false;
+    m.noir_monolith = false;
+    m.radio_thing_monolith = false;
+    m.town_npc_count = 0;
+    m.closest_npc_position.fill([0.0; 2]);
+    m.best_ore_type = -1;
+    m.best_ore_position = (0, 0);
+    m.best_ore_dist_sq = i32::MAX;
 }
 
 /// `SceneMetrics.ScanTiles` (`SceneMetrics.cs:354-451`): count every active
@@ -228,8 +355,15 @@ fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
     let top = top.clamp(0, world.height);
     let right = right.clamp(0, world.width);
     let bottom = bottom.clamp(0, world.height);
-    for x in left..right {
-        for y in top..bottom {
+    // C0611 — the C# `Main.tile` is a `[maxTilesX, maxTilesY]` array (x-major),
+    // so `SceneMetrics.cs:358-360`'s x-outer/y-inner walk is contiguous there.
+    // The port stores tiles row-major (`World::index = y * width + x`), so the
+    // same window must be walked y-outer/x-inner to read memory sequentially.
+    // Every per-tile term is order-independent except the `UpdateOreFinder`
+    // equal-distance tie, which `update_ore_finder_row_major` re-applies in
+    // the C#'s x-major order.
+    for y in top..bottom {
+        for x in left..right {
             let Some(tile) = world.tile(x, y) else {
                 // `SceneMetrics.cs:362-366`: absent tiles are skipped.
                 continue;
@@ -315,9 +449,42 @@ fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
             }
             // `SceneMetrics.cs:448`: `UpdateOreFinder(new Point(i, j), tile)`
             // closes the per-tile body of `ScanTiles`.
-            metrics.update_ore_finder((x, y), tile);
+            update_ore_finder_row_major(metrics, x, y, tile);
         }
     }
+}
+
+/// `SceneMetrics.UpdateOreFinder` (`SceneMetrics.cs:874-893`) keeps the first
+/// of two equal-priority, equal-distance ores (`num != num2 || num3 <
+/// _bestOreDistSq` is strict). The C# scan visits x-outer/y-inner, so that
+/// tie winner is the smaller x (then smaller y); the row-major walk in
+/// [`scan_tiles`] sees y-outer first, so the x-major tie order is restored
+/// explicitly before delegating to [`SceneMetrics::update_ore_finder`].
+fn update_ore_finder_row_major(
+    metrics: &mut SceneMetrics,
+    x: i32,
+    y: i32,
+    tile: &tr_core::Tile,
+) {
+    let priority = tr_core::tiledata::ORE_FINDER_PRIORITY[tile.kind as usize] as i32;
+    if priority > 0 && tr_core::scene::is_valid_for_ore_finder(tile) {
+        let best = if metrics.best_ore_type < 0 {
+            -1
+        } else {
+            tr_core::tiledata::ORE_FINDER_PRIORITY[metrics.best_ore_type as usize] as i32
+        };
+        let dx = x - metrics.tile_center.0;
+        let dy = y - metrics.tile_center.1;
+        if priority == best
+            && dx * dx + dy * dy == metrics.best_ore_dist_sq
+            && (x, y) < metrics.best_ore_position
+        {
+            metrics.best_ore_type = tile.kind as i32;
+            metrics.best_ore_position = (x, y);
+            return;
+        }
+    }
+    metrics.update_ore_finder((x, y), tile);
 }
 
 /// `SceneMetrics.ScanNPCPositions` (`SceneMetrics.cs:734-752`): the nearest
@@ -385,8 +552,45 @@ fn dist_sq(a: [f32; 2], b: [f32; 2]) -> f32 {
 /// While `TR_SANDSTORM` is set the driver should skip `Sandstorm::update_time`
 /// entirely (the pin holds `severity == intended_severity`, but the periodic
 /// intention roll would still fight it); `forced_severity` marks that.
+///
+/// C1051: the three pins are process-start settings (like the cached `env`
+/// accessors), so the parse runs once into a `OnceLock`; the cached values are
+/// still re-applied every frame so state cleared by `SceneState::reset` is
+/// restored.
 pub(crate) fn apply_scene_forces_from_env(state: &mut SceneState, sandstorm: &mut Sandstorm) {
-    apply_scene_forces(state, sandstorm, crate::env::lookup());
+    static PINS: std::sync::OnceLock<Vec<(String, f32)>> = std::sync::OnceLock::new();
+    let pins = PINS.get_or_init(|| parse_scene_force_pins(crate::env::lookup()));
+    apply_scene_force_pins(state, sandstorm, pins);
+}
+
+/// Parses the three `TR_*` force pins through an injected lookup.
+fn parse_scene_force_pins(mut lookup: impl FnMut(&str) -> Option<String>) -> Vec<(String, f32)> {
+    let mut pins = Vec::new();
+    for var in ["TR_SANDSTORM", "TR_GRAVEYARD", "TR_BLOODMOON"] {
+        let Some(raw_value) = lookup(var) else {
+            continue;
+        };
+        let entry = format!("{var}={raw_value}");
+        let Some((name, value)) = tr_core::scene::parse_env_force(&entry) else {
+            continue;
+        };
+        pins.push((name.to_string(), value));
+    }
+    pins
+}
+
+/// Applies already-parsed pins to the live state.
+fn apply_scene_force_pins(
+    state: &mut SceneState,
+    sandstorm: &mut Sandstorm,
+    pins: &[(String, f32)],
+) {
+    for (name, value) in pins {
+        if name.as_str() == "SANDSTORM" {
+            sandstorm.force_severity(*value);
+        }
+        state.force(name.as_str(), *value);
+    }
 }
 
 /// The injectable body of [`apply_scene_forces_from_env`]: `lookup` stands in
@@ -396,19 +600,8 @@ fn apply_scene_forces(
     sandstorm: &mut Sandstorm,
     lookup: impl Fn(&str) -> Option<String>,
 ) {
-    for var in ["TR_SANDSTORM", "TR_GRAVEYARD", "TR_BLOODMOON"] {
-        let Some(raw_value) = lookup(var) else {
-            continue;
-        };
-        let entry = format!("{var}={raw_value}");
-        let Some((name, value)) = tr_core::scene::parse_env_force(&entry) else {
-            continue;
-        };
-        if name == "SANDSTORM" {
-            sandstorm.force_severity(value);
-        }
-        state.force(name, value);
-    }
+    let pins = parse_scene_force_pins(lookup);
+    apply_scene_force_pins(state, sandstorm, &pins);
 }
 
 /// `Main.Camera.ScaledPosition` / `ScaledSize` (`Graphics/Camera.cs:12-14`)
@@ -463,10 +656,13 @@ pub(crate) fn get_area_to_light(
 }
 
 /// `Main.gameMenu`: a legacy menu or a front-end screen, EXCEPT the in-world
-/// virtual keyboard (`ChestRename` / `SignEdit`). `IngameFancyUI.OpenVirtualKeyboard`
+/// virtual keyboards (`ChestRename` / `SignEdit` / `DebugCommandSearch` /
+/// `DebugLoadoutSearch`). `IngameFancyUI.OpenVirtualKeyboard`
 /// (`IngameFancyUI.cs:86-160`) only sets `Main.editSign` / `Main.editChest` /
 /// `Main.inFancyUI` — it is a `Main.InGameUI` overlay and never sets
 /// `Main.gameMenu`, so it must not take the menu-only branches (`Main.cs:63642`).
+/// The debug search bars share this predicate with `weather_game_menu`
+/// (`weather.rs:25-38`) and `app/frame.rs:355-366`.
 fn game_menu(menu_present: bool, front: Option<&crate::app::flow::FrontScreen>) -> bool {
     menu_present
         || (front.is_some()
@@ -477,6 +673,8 @@ fn game_menu(menu_present: bool, front: Option<&crate::app::flow::FrontScreen>) 
                         s.tail,
                         crate::app::flow::KeyboardTail::ChestRename
                             | crate::app::flow::KeyboardTail::SignEdit
+                            | crate::app::flow::KeyboardTail::DebugCommandSearch
+                            | crate::app::flow::KeyboardTail::DebugLoadoutSearch
                     )
             ))
 }
@@ -708,7 +906,14 @@ fn update_scene_inner(app: &mut App, dt: f32, screen: Vec2, advance_filters: boo
     let mut metrics = if capturing {
         app.scene_metrics.clone()
     } else {
-        scan_scene_full(
+        // C1049: reuse the thread's parked `SceneMetrics` buffers (reset and
+        // refill in place, like `Main.SceneMetrics`'s `Reset()`) instead of
+        // allocating the three large `Vec`s every scan.
+        let mut metrics = SCENE_METRICS_SCRATCH
+            .with(|cell| cell.borrow_mut().take())
+            .unwrap_or_else(SceneMetrics::new);
+        scan_scene_full_into(
+            &mut metrics,
             world,
             center,
             rain.is_raining(),
@@ -716,7 +921,8 @@ fn update_scene_inner(app: &mut App, dt: f32, screen: Vec2, advance_filters: boo
             player.as_ref().is_some_and(|p| p.shimmering),
             Some(visual_area),
             npcs,
-        )
+        );
+        metrics
     };
     // `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:754-781`) plus the
     // `ScreenObstruction`/`ScreenDarkness` inputs. Vanilla reads them off
@@ -862,13 +1068,14 @@ fn update_scene_inner(app: &mut App, dt: f32, screen: Vec2, advance_filters: boo
         // `NPC.IsDeerclopsHostile` (`NPC.cs:44487-44509`) for the Deerclops
         // row of `SceneState.UpdateRGBPeriheralProbe` (`SceneState.cs:492`):
         // the tracked boss (`NPC.deerclopsBoss`, the last spawned member) is
-        // hostile unless its leaving states 6..8 left the 960 px inflated
-        // screen rect.
+        // hostile unless it is dead/inactive (`:44494` `!nPC.active` — the
+        // port's standing-active proxy is `hp > 0`) or its leaving states 6..8
+        // left the 960 px inflated screen rect.
         let screen_tl = crate::ui::bars::main_screen_position(*camera, screen);
         metrics.deerclops_hostile = npcs
             .iter()
             .rev()
-            .find(|n| n.kind == NpcKind::Deerclops)
+            .find(|n| n.hp > 0 && n.kind == NpcKind::Deerclops)
             .is_some_and(|boss| {
                 let state = boss.ai[0] as i32;
                 if !(6..=8).contains(&state) {
@@ -1232,8 +1439,21 @@ fn update_scene_inner(app: &mut App, dt: f32, screen: Vec2, advance_filters: boo
         }
     }
     // `Main.SceneMetrics` persists per frame (`Main.cs:1789`); the ambience
-    // gates read its zone flags from the stored copy.
-    app.scene_metrics = metrics;
+    // gates read its zone flags from the stored copy. C1049: the retired
+    // previous object (its `Vec` allocations intact) becomes next frame's
+    // reset-in-place scratch buffer.
+    let previous = std::mem::replace(&mut app.scene_metrics, metrics);
+    if !capturing {
+        SCENE_METRICS_SCRATCH.with(|cell| *cell.borrow_mut() = Some(previous));
+    }
+}
+
+/// C1049: the recyclable `SceneMetrics` for [`update_scene_inner`], one per
+/// thread (the scan runs on the main/update thread). It holds the previous
+/// frame's object after the final swap so the next scan reuses its `Vec`s.
+thread_local! {
+    static SCENE_METRICS_SCRATCH: std::cell::RefCell<Option<SceneMetrics>> =
+        std::cell::RefCell::new(None);
 }
 
 #[cfg(test)]
@@ -2075,6 +2295,25 @@ mod tests {
         assert_eq!(metrics.best_ore_type, 227);
     }
 
+    /// C0611 — the row-major scan must keep the C# x-outer/y-inner tie order
+    /// for equal-priority, equal-distance ores: the smaller x wins. Here
+    /// (301, 49) is visited first row-major, but C#'s x-outer loop reaches
+    /// (299, 51) first (both distance² = 2 from the tile centre (300, 50)).
+    #[test]
+    fn a5_c0611_scan_tiles_keeps_csharp_ore_tie_order() {
+        let mut world = fixture_world();
+        let center = [300.0 * 16.0, 50.0 * 16.0];
+        set_tile(&mut world, 301, 49, 7);
+        set_tile(&mut world, 299, 51, 7);
+        let metrics = scan_scene_full(&world, center, false, false, false, None, &[]);
+        assert_eq!(metrics.best_ore_type, 7);
+        assert_eq!(
+            metrics.best_ore_position,
+            (299, 51),
+            "the x-major earlier ore wins the equal-distance tie (SceneMetrics.cs:358/886)"
+        );
+    }
+
     /// `Graphics/Camera.cs:12-14` + `SpriteViewMatrix.cs:149-151` +
     /// `Main.cs:63704`: the scaled view rect is built from the render zoom
     /// `ForcedMinimumZoom * zoom` (not the bare zoom) with the `1/128`
@@ -2215,5 +2454,198 @@ mod tests {
             flips.iter().map(|f| (f.player, f.inside)).collect::<Vec<_>>(),
             vec![(3, true)]
         );
+    }
+
+    fn keyboard_front(tail: crate::app::flow::KeyboardTail) -> crate::app::flow::FrontScreen {
+        use crate::app::flow::{FrontScreen, KeyboardSession};
+        let request = crate::ui::keyboard::Request {
+            label: crate::ui::keyboard::enter_character_name(),
+            initial: String::new(),
+            allow_empty: false,
+            max_length: 20,
+            context: crate::ui::keyboard::Context::Text,
+        };
+        let state = crate::ui::keyboard::KeyboardState::new(&request);
+        FrontScreen::Keyboard(Box::new(KeyboardSession {
+            request,
+            state,
+            back: None,
+            tail,
+            rename_index: None,
+            text_tint: [1.0; 4],
+        }))
+    }
+
+    /// C1050: the debug command/loadout search bars are `Main.InGameUI`
+    /// overlays (in-world, not `Main.gameMenu`), matching `weather_game_menu`
+    /// and `app/frame.rs`'s predicate; a real front-end keyboard stays menu.
+    #[test]
+    fn a5_c1050_debug_keyboards_are_in_world_for_game_menu() {
+        use crate::app::flow::KeyboardTail;
+        for tail in [
+            KeyboardTail::ChestRename,
+            KeyboardTail::SignEdit,
+            KeyboardTail::DebugCommandSearch,
+            KeyboardTail::DebugLoadoutSearch,
+        ] {
+            let front = keyboard_front(tail);
+            assert!(!game_menu(false, Some(&front)), "{tail:?} is in-world");
+            assert!(game_menu(true, Some(&front)), "menu_present still wins");
+        }
+        for tail in [KeyboardTail::Rename, KeyboardTail::WorldRename] {
+            let front = keyboard_front(tail);
+            assert!(game_menu(false, Some(&front)), "{tail:?} is a menu screen");
+        }
+        assert!(!game_menu(false, None));
+        assert!(game_menu(
+            false,
+            Some(&crate::app::flow::FrontScreen::CharSelect)
+        ));
+    }
+
+    /// C1049: scanning into a caller-owned `SceneMetrics` keeps the three big
+    /// `Vec` allocations and resets every field in place (a dirty reused
+    /// object must equal a fresh scan of the clean world).
+    #[test]
+    fn a5_c1049_scan_reuses_metrics_buffers_and_resets_all_fields() {
+        let mut world = fixture_world();
+        fill(&mut world, 260, 30, 280, 50, 85); // 400 tombstones
+        fill(&mut world, 300, 30, 304, 50, 27); // 80 sunflowers
+        set_tile(&mut world, 301, 50, 53); // sand
+        set_tile(&mut world, 302, 50, 147); // snow
+        set_tile(&mut world, 303, 50, 104); // clock (visual area)
+        let center = [300.0 * 16.0, 50.0 * 16.0];
+
+        let mut reused = SceneMetrics::new();
+        let tile_ptr = reused.tile_counts.as_ptr();
+        let banner_ptr = reused.npc_banner_buff.as_ptr();
+        let npc_ptr = reused.closest_npc_position.as_ptr();
+        reused.inside_unbreakable_walls = true;
+        reused.deerclops_hostile = true;
+        reused.headcovered = true;
+        reused.active_music_box = 7;
+        reused.music_box_silence = true;
+        reused.echo_monolith = true;
+        reused.curse_progress_needed = 3;
+        reused.screen_darkness_npcs
+            .push(tr_core::scene::ScreenDarknessNpc::default());
+        reused.closest_npc_position[17] = [1.0, 1.0];
+        reused.tile_counts[53] = 999;
+        reused.npc_banner_buff[0] = true;
+        reused.best_ore_type = 7;
+        reused.best_ore_dist_sq = 5;
+
+        scan_scene_full_into(
+            &mut reused,
+            &world,
+            center,
+            true,
+            true,
+            true,
+            Some((290, 40, 320, 60)),
+            &[],
+        );
+        assert_eq!(reused.tile_counts.as_ptr(), tile_ptr, "tile_counts reused");
+        assert_eq!(reused.npc_banner_buff.as_ptr(), banner_ptr);
+        assert_eq!(reused.closest_npc_position.as_ptr(), npc_ptr);
+        assert!(reused.graveyard_tile_count > 0);
+        assert!(reused.has_clock);
+        assert!(reused.player_shimmering);
+        assert!(!reused.inside_unbreakable_walls);
+        assert!(!reused.deerclops_hostile);
+        assert!(!reused.headcovered);
+        assert_eq!(reused.active_music_box, -1);
+        assert!(!reused.music_box_silence);
+        assert!(!reused.echo_monolith);
+        assert_eq!(reused.curse_progress_needed, 0);
+        assert!(reused.screen_darkness_npcs.is_empty());
+        assert_eq!(reused.closest_npc_position[17], [0.0, 0.0]);
+        assert_eq!(reused.tile_counts[53], 1, "stale 999 cleared");
+        assert!(!reused.npc_banner_buff[0]);
+        assert_eq!(reused.best_ore_type, -1);
+        assert_eq!(reused.best_ore_dist_sq, i32::MAX);
+
+        let clean = fixture_world();
+        scan_scene_full_into(&mut reused, &clean, center, false, false, false, None, &[]);
+        let fresh = scan_scene_full(&clean, center, false, false, false, None, &[]);
+        assert_eq!(reused, fresh, "reused metrics must match a fresh scan");
+        assert_eq!(reused.tile_counts.as_ptr(), tile_ptr, "kept after rescan");
+
+        // update_scene's frame path still produces the same metrics.
+        let mut app = graveyard_app();
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        assert!(app.scene_metrics.graveyard_tile_count > 0);
+        let again = app.scene_metrics.clone();
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        assert_eq!(app.scene_metrics.graveyard_tile_count, again.graveyard_tile_count);
+    }
+
+    /// C1051: the TR_ scene-force pins parse once (cached) and the cached
+    /// values re-apply after a state reset without another env lookup.
+    #[test]
+    fn a5_c1051_scene_force_pins_parsed_once_and_reapplied() {
+        let mut lookups = 0;
+        let pins = parse_scene_force_pins(|var| {
+            lookups += 1;
+            match var {
+                "TR_SANDSTORM" => Some("0.75".to_string()),
+                "TR_GRAVEYARD" => Some("0.4".to_string()),
+                "TR_BLOODMOON" => Some(String::new()),
+                _ => None,
+            }
+        });
+        assert_eq!(lookups, 3, "one lookup per pin");
+        assert_eq!(pins.len(), 3);
+        let mut state = SceneState::new();
+        let mut storm = Sandstorm::new();
+        apply_scene_force_pins(&mut state, &mut storm, &pins);
+        assert_eq!(state.forced_severity, Some(0.75));
+        assert_eq!(state.forced_graveyard, Some(0.4));
+        assert!(state.blood_moon);
+        assert!(storm.happening);
+        assert_eq!(storm.severity, 0.75);
+        state.reset();
+        let mut storm = Sandstorm::new();
+        apply_scene_force_pins(&mut state, &mut storm, &pins);
+        assert_eq!(lookups, 3, "re-apply uses the cached parse");
+        assert_eq!(state.forced_severity, Some(0.75));
+        assert_eq!(state.forced_graveyard, Some(0.4));
+        assert!(state.blood_moon);
+    }
+
+    /// C1053 / C1054: `NPC.IsDeerclopsHostile` (`NPC.cs:44494`) rejects a
+    /// dead/inactive tracked Deerclops (`!nPC.active` ↔ `hp <= 0` here) before
+    /// reading its `ai[0]`/rect, so a corpse waiting for retain does not keep
+    /// `deerclops_hostile` true.
+    fn deerclops_hostile_for(hp: i32, ai0: f32) -> bool {
+        let mut app = graveyard_app();
+        let mut boss = Npc::new(
+            NpcKind::Deerclops,
+            300.0 * 16.0,
+            50.0 * 16.0,
+            1,
+            0.0,
+        );
+        boss.hp = hp;
+        boss.ai[0] = ai0;
+        app.npcs = vec![boss];
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        app.scene_metrics.deerclops_hostile
+    }
+
+    #[test]
+    fn a5_c1053_deerclops_hostile_requires_live_boss() {
+        assert!(!deerclops_hostile_for(0, 0.0), "dead boss is inactive");
+        assert!(!deerclops_hostile_for(-5, 0.0));
+        assert!(deerclops_hostile_for(100, 0.0), "live boss is hostile");
+    }
+
+    #[test]
+    fn a5_c1054_deerclops_hostile_ignores_zero_hp_row() {
+        // A corpse in leaving state 6 (or any state) is not active: C# returns
+        // false at `:44494` before the state/rect checks.
+        assert!(!deerclops_hostile_for(0, 6.0));
+        assert!(!deerclops_hostile_for(0, 7.0));
+        assert!(!deerclops_hostile_for(0, 8.0));
     }
 }

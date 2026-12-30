@@ -519,8 +519,9 @@ fn world_entry(
         // otherwise, with the `<WorldId>.map` fallback when the GUID file is
         // absent (`WorldFileData.cs:105-117`, `tr_core::map::vanilla_map_paths`).
         // Those ids ride the post-tile v18 identity block (`save.rs:1390-1396`),
-        // so [`vanilla_map_exists`] parses the container on demand; the port's
-        // own `<player folder>/<world stem>.map` carrier (written beside the
+        // so [`vanilla_map_exists`] resolves them through [`read_world_identity`]
+        // (cached per path + file stamp, A05-C0536); the port's own
+        // `<player folder>/<world stem>.map` carrier (written beside the
         // vanilla name by `saveglue::save_map`) stays the cheap fallback.
         // Without a selected player the legacy shared `<world>.map` is the
         // only carrier.
@@ -559,12 +560,46 @@ fn world_entry(
     }
 }
 
+/// A05-C0536 — the `.trwld` identity triple `(WorldId, GeneratorVersion,
+/// UniqueId)` behind `vanilla_map_paths`. The block rides the post-tile v18
+/// region (`save.rs:1390-1396`), so reaching it means parsing the container;
+/// cache it per path keyed by `(len, mtime)` so opening Select World reuses
+/// the identity instead of reading and parsing every world on each open.
+type WorldIdentity = (i32, u64, [u8; 16]);
+
+fn read_world_identity(path: &Path) -> Option<WorldIdentity> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Cache = HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Option<WorldIdentity>)>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let meta = std::fs::metadata(path).ok()?;
+    let len = meta.len();
+    let modified = meta.modified().ok();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some((cached_len, cached_modified, value)) = map.get(path) {
+            if *cached_len == len && *cached_modified == modified {
+                return *value;
+            }
+        }
+    }
+    let identity = std::fs::read(path)
+        .ok()
+        .and_then(|raw| tr_core::save::parse(&raw).ok())
+        .map(|(world, _)| (world.world_id, world.generator_version, world.unique_id));
+    if let Ok(mut map) = cache.lock() {
+        map.insert(path.to_path_buf(), (len, modified, identity));
+    }
+    identity
+}
+
 /// `WorldMap.TryGetMapPath` (`WorldMap.cs:234-243`) resolved against the
 /// world's saved identity: `<player folder>/<MapFileName>.map`, falling back to
 /// `<WorldId>.map` for `UseGuidAsMapName` worlds (`WorldFileData.cs:105-117`,
 /// [`tr_core::map::vanilla_map_paths`]). The identity rides the post-tile v18
-/// block (`save.rs:1390-1396`), so the container is parsed only when the
-/// player's folder actually holds a `.map` file.
+/// block (`save.rs:1390-1396`), resolved through [`read_world_identity`]; the
+/// container is touched only while the player's folder actually holds a `.map`
+/// file and the cached identity is stale (A05-C0536).
 fn vanilla_map_exists(path: &Path, player: &Path) -> bool {
     let folder = player.with_extension("");
     let Ok(entries) = std::fs::read_dir(&folder) else {
@@ -578,20 +613,12 @@ fn vanilla_map_exists(path: &Path, player: &Path) -> bool {
     if !has_map {
         return false;
     }
-    let Ok(raw) = std::fs::read(path) else {
+    let Some((world_id, generator_version, unique_id)) = read_world_identity(path) else {
         return false;
     };
-    let Ok((world, _)) = tr_core::save::parse(&raw) else {
-        return false;
-    };
-    tr_core::map::vanilla_map_paths(
-        player,
-        world.world_id,
-        world.generator_version,
-        &world.unique_id,
-    )
-    .iter()
-    .any(|candidate| candidate.exists())
+    tr_core::map::vanilla_map_paths(player, world_id, generator_version, &unique_id)
+        .iter()
+        .any(|candidate| candidate.exists())
 }
 
 /// The `.trwld` fixed-prefix fields beside [`tr_core::binio::TrwldHeader`]
@@ -2957,6 +2984,44 @@ mod tests {
         let worlds = list_worlds(&dir, 0, None);
         assert_eq!(worlds.len(), 1, "only the real .trwld file");
         assert_eq!(worlds[0].path.as_deref(), Some(dir.join("real.trwld").as_path()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A05-C0536 — the identity triple behind `vanilla_map_exists` is cached
+    /// per world path and invalidated when the file's `(len, mtime)` changes,
+    /// so opening Select World does not re-read/parse every `.trwld` on every
+    /// open while the player folder holds any `.map`.
+    #[test]
+    fn a5_c0536_world_identity_is_cached_and_invalidated() {
+        let dir = temp_dir("tr-savelist-identity-cache");
+        let path = dir.join("w.trwld");
+        let mut first = World::new("W".into(), 64, 48);
+        first.world_id = 12;
+        first.generator_version = 777;
+        first.unique_id = [7u8; 16];
+        tr_core::save::save(&path, &first, &tr_core::save::WorldSide::default()).unwrap();
+        assert_eq!(read_world_identity(&path), Some((12, 777, [7u8; 16])));
+        // Second read serves the cached identity (same stamp).
+        assert_eq!(read_world_identity(&path), Some((12, 777, [7u8; 16])));
+        // Rewrite with a longer name (the file length part of the cache key
+        // changes): the stale identity must not survive.
+        let mut second = World::new("Wider Name".into(), 64, 48);
+        second.world_id = 34;
+        second.generator_version = 0;
+        second.unique_id = [9u8; 16];
+        tr_core::save::save(&path, &second, &tr_core::save::WorldSide::default()).unwrap();
+        assert_eq!(read_world_identity(&path), Some((34, 0, [9u8; 16])));
+        // Missing/corrupt files resolve to None instead of panicking.
+        assert_eq!(read_world_identity(&dir.join("absent.trwld")), None);
+        std::fs::write(dir.join("bad.trwld"), b"not a world").unwrap();
+        assert_eq!(read_world_identity(&dir.join("bad.trwld")), None);
+        // Source pin: the map lookup goes through the cached identity.
+        let src = include_str!("save_list.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let f = &prod[prod.find("fn vanilla_map_exists(").unwrap()..];
+        let f = &f[..f.find("\n}").unwrap()];
+        assert!(f.contains("read_world_identity(path)"));
+        assert!(!f.contains("save::parse"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

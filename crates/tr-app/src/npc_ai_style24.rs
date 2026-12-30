@@ -316,7 +316,22 @@ pub fn ai_style_24(
 ) -> Style24Outcome {
     let mut ty = ty;
     let mut out = Style24Outcome::default();
-    let cands: Vec<TargetCandidate> = ctx.players.iter().map(|p| p.candidate).collect();
+    // C0315 — stack buffer for the port's single session player (plus a few
+    // extra slots) so the per-tick candidate list costs no heap allocation;
+    // only an unusually large player slice falls back to a Vec.
+    const STACK_PLAYERS: usize = 8;
+    let mut stack_cands = [crate::npc_target::NO_TARGET; STACK_PLAYERS];
+    let n_players = ctx.players.len().min(STACK_PLAYERS);
+    for (i, p) in ctx.players.iter().take(STACK_PLAYERS).enumerate() {
+        stack_cands[i] = p.candidate;
+    }
+    let overflow_cands: Vec<TargetCandidate>;
+    let cands: &[TargetCandidate] = if ctx.players.len() <= STACK_PLAYERS {
+        &stack_cands[..n_players]
+    } else {
+        overflow_cands = ctx.players.iter().map(|p| p.candidate).collect();
+        &overflow_cands
+    };
     // The C# re-reads `base.Center`/`base.width`/`base.height` at every
     // use; the only mid-arm mutation is the mimic Transform, which
     // refreshes these below.
@@ -326,7 +341,7 @@ pub fn ai_style_24(
     // :25485-25494 — the poop gate.
     if ctx.net_mode != 1 && npc.ai[0] == 1.0 && bird_that_can_poop(ty) && npc.local_ai[3] == 0.0 {
         // :25487 — Player.FindClosest(base.position, base.width, base.height).
-        let j = find_closest_player(&cands, npc.x, npc.y, w as i32, h as i32);
+        let j = find_closest_player(cands, npc.x, npc.y, w as i32, h as i32);
         if let Some(p) = ctx.players.get(j) {
             let pc = &p.candidate;
             // :25488-25489 — the column alignment: Center.X inside the
@@ -359,7 +374,7 @@ pub fn ai_style_24(
         // :25498-25505 — the mimic reveal: night, within 80 px of the
         // closest player, with line of sight.
         if ty == 689 && ctx.net_mode != 1 && !ctx.day_time {
-            let j = find_closest_player(&cands, npc.x, npc.y, w as i32, h as i32);
+            let j = find_closest_player(cands, npc.x, npc.y, w as i32, h as i32);
             if let Some(p) = ctx.players.get(j) {
                 let pc = &p.candidate;
                 let pcx = pc.x + pc.width as f32 / 2.0;
@@ -371,7 +386,7 @@ pub fn ai_style_24(
                 {
                     // :25503 — Transform(317); the arm keeps running with
                     // the NEW type (the C# `this.type` is now 317).
-                    transform_core(npc, world, &cands, ctx.ticker);
+                    transform_core(npc, world, cands, ctx.ticker);
                     out.transform = Some(317);
                     // :82076 `SetDefaults(317)` → :8575 — the transform
                     // unconditionally clears `noGravity` and the 317 row
@@ -390,7 +405,7 @@ pub fn ai_style_24(
         if npc.local_ai[0] == 0.0 {
             // :25506-25512 — the one-shot init (also runs right after the
             // transform: SetDefaults zeroed localAI[0]).
-            select_target(npc, world, &cands, ctx.ticker);
+            select_target(npc, world, cands, ctx.ticker);
             npc.ai[0] = 1.0;
             npc.local_ai[0] = 1.0;
             npc.net_update = true;
@@ -434,7 +449,7 @@ pub fn ai_style_24(
             // :25543-25546 — rain or day flushes the owl off its perch.
             npc.ai[0] = 1.0;
         }
-        select_target(npc, world, &cands, ctx.ticker); // :25547
+        select_target(npc, world, cands, ctx.ticker); // :25547
         if ctx.net_mode != 1 {
             // :25550 — the release/startle gate. The C# compares
             // `(double)velocity.Y > 0.3`: the float 0.3f widens to
@@ -585,7 +600,7 @@ pub fn ai_style_24(
         if npc.vy < -4.0 {
             npc.vy = -4.0;
         }
-        select_target(npc, world, &cands, ctx.ticker); // :25705
+        select_target(npc, world, cands, ctx.ticker); // :25705
     }
 
     out
@@ -1443,5 +1458,29 @@ mod tests {
         n2.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
         assert!((n2.vy - 0.075).abs() < 1e-6, "depth-scaled gravity vy {}", n2.vy);
         assert!((n2.y - 1000.075).abs() < 1e-4, "the tail moved y {}", n2.y);
+    }
+
+    /// C0315 — the stack-buffered candidate list (and the >8-player Vec
+    /// fallback) feed the same `TargetClosest` selection.
+    #[test]
+    fn a5_c0315_style24_candidate_stack_and_overflow_paths() {
+        let w = air();
+        let one = [player(1000.0, 1000.0, 0.0, false)];
+        let mut n1 = bird(74, 1000.0, 1000.0);
+        n1.ai[0] = 0.0;
+        let mut rng = UnifiedRandom::new(0);
+        ai_style_24(&mut n1, 74, &w, &ctx(&one, &[]), &mut rng);
+        assert_eq!(n1.target, 0, "single-player stack path targets slot 0");
+
+        // Nine players overflow the stack buffer: the pick is still the
+        // nearest active player (slot 5).
+        let mut many: Vec<Style24Player> = (0..9)
+            .map(|i| player(1200.0 + i as f32 * 100.0, 1000.0, 0.0, false))
+            .collect();
+        many[5] = player(1000.0, 1000.0, 0.0, false);
+        let mut n9 = bird(74, 1000.0, 1000.0);
+        n9.ai[0] = 0.0;
+        ai_style_24(&mut n9, 74, &w, &ctx(&many, &[]), &mut rng);
+        assert_eq!(n9.target, 5, "overflow path keeps the nearest-slot pick");
     }
 }

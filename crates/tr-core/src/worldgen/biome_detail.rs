@@ -26,7 +26,7 @@ use crate::tile::{
     FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE, FLAG_LIQUID_HONEY,
     FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER, Tile,
 };
-use crate::tiledata::{SET_BOULDERS, TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::{SET_BOULDERS, TILE_SOLID_TOP};
 use crate::world::World;
 
 pub(crate) const TILE_VINES: u16 = 52;
@@ -747,18 +747,27 @@ fn too_many_jungle_plants_nearby(world: &World, i: i32, j: i32, max_count: i32) 
 /// `JunglePlantsPart2` "Jungle Plants" (`WorldGen.cs:20327-20354`):
 /// `maxTilesX · 100` attempts — the x in `[40, maxTilesX/2 − 40)`, shifted by
 /// `+ maxTilesX / 2` when the dungeon is on the left (`dungeonSide <= Left`,
-/// `:20334-20338`; the port's `world.dungeon_x <= world.width / 2`), the y walk
-/// down from `Next(maxTilesY − 300)` to the first active tile; on jungle grass
-/// the detritus 233 places with `Next(8)` styling, retrying `Next(12)` at
-/// styleY 1 when the first attempt left no 233 (the C# reads `.type != 233`
-/// regardless of active — a pre-existing 233 at the anchor suppresses the
-/// retry, quirk ported). Runs on `pass_rng("Jungle Plants")`.
-pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
+/// `:20334-20338`), the y walk down from `Next(maxTilesY − 300)` to the first
+/// active tile; on jungle grass the detritus 233 places with `Next(8)`
+/// styling, retrying `Next(12)` at styleY 1 when the first attempt left no
+/// 233 (the C# reads `.type != 233` regardless of active — a pre-existing
+/// 233 at the anchor suppresses the retry, quirk ported). Runs on
+/// `pass_rng("Jungle Plants")`.
+///
+/// `dungeon_side_left` is the Reset-drawn
+/// `GenVars.CurrentDungeonGenVars.dungeonSide == DungeonSide.Left`
+/// (`WorldGen.cs:11371`, `DungeonSide.cs:5-9`); a dungeonless (skyblock)
+/// world keeps that drawn side instead of deriving it from `dungeon_x`.
+pub(crate) fn pass_jungle_plants_part2_with_side(
+    world: &mut World,
+    rng: &mut Rng,
+    dungeon_side_left: bool,
+) {
     for _ in 0..(world.width * 100) {
         // `:20334-20338` — one `Next(40, maxTilesX / 2 - 40)` draw, then the
         // `+ maxTilesX / 2` shift when the dungeon side is Left.
         let mut x = rng.range(40, world.width / 2 - 40);
-        if world.dungeon_x <= world.width / 2 {
+        if dungeon_side_left {
             x += world.width / 2;
         }
         let mut j = rng.range(0, world.height - 300);
@@ -797,6 +806,15 @@ pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
             }
         }
     }
+}
+
+/// Compatibility wrapper for the existing `pipeline.rs:8812` caller: the
+/// production fix is to thread `gv.dungeon_side_left` into
+/// [`pass_jungle_plants_part2_with_side`] (CROSS_FILE: `pipeline.rs`). Until
+/// then keep the legacy column-derived side unchanged.
+pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
+    let side_left = world.dungeon_x <= world.width / 2;
+    pass_jungle_plants_part2_with_side(world, rng, side_left);
 }
 
 /// `WorldGen.PlaceJunglePlant` (`WorldGen.cs:47779-47944`), the two shapes
@@ -1557,15 +1575,13 @@ fn gem_anchor_dir(world: &World, x: i32, y: i32) -> Option<u8> {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return None;
     }
-    // The pass-time solidity window (`WorldGen.cs:17835-17837`, `:18924-18933`):
-    // during `ExposedGemsInIceBiome` `Main.tileSolid[162]`/`[229]`/`[232]`/`[484]`
-    // are `false` (restored only at `:21039`/`:21064-21065`, after the pass), so
-    // those kinds fail both `ValidAnchorForMultiDirectionalTile` and the final
+    // The pass-time solidity window (`WorldGen.cs:16869-16872`, `:17835-17837`,
+    // `:18924-18933`): during the gem passes `Main.tileSolid` is read live, so
+    // 162/229/232/484 and the For-the-Worthy obsidian 56 (cleared at
+    // LifeCrystals `:16869`, restored at MicroBiomes `:21072`) fail the final
     // `Main.tileSolid[num] && !Main.tileSolidTop[num]` gate (`:60942-60960`).
     let solid_anchor = |k: Option<u16>| {
-        k.is_some_and(|k| {
-            !matches!(k, 162 | 229 | 232 | 484) && TILE_SOLID.has(k) && !TILE_SOLID_TOP.has(k)
-        })
+        k.is_some_and(|k| world.tile_solid_live(k) && !TILE_SOLID_TOP.has(k))
     };
     if solid_anchor(valid_gem_anchor(world, x, y + 1, 1)) {
         return Some(0);
@@ -2560,6 +2576,8 @@ mod tests {
     #[test]
     fn gem_anchor_ignores_the_pass_time_non_solid_162() {
         let mut w = World::new("t".into(), 64, 64);
+        // The real pass-time window: 162 was cleared at CaveWalls `:17835`.
+        w.tile_solid_162 = false;
         // Free gem cell (30, 30) with breakable ice 162 directly below.
         set_kind(&mut w, 30, 31, 162, true);
         assert!(
@@ -2569,6 +2587,31 @@ mod tests {
         // The same geometry with plain ice 161 anchors below (direction 0).
         set_kind(&mut w, 30, 31, 161, true);
         assert_eq!(gem_anchor_dir(&w, 30, 30), Some(0));
+    }
+
+    /// C1109: `CheckAndAdjustMultiDirectionalTile` reads the LIVE
+    /// `Main.tileSolid` (`:60942-60960`), so For-the-Worthy's obsidian 56
+    /// (cleared at LifeCrystals `:16869`, restored at MicroBiomes `:21072`)
+    /// is not a gem anchor while its live slot is false.
+    #[test]
+    fn a5_c1109_gem_anchor_reads_live_tile_solid_slot() {
+        let mut w = World::new("t".into(), 64, 64);
+        set_kind(&mut w, 30, 31, 56, true);
+        assert_eq!(gem_anchor_dir(&w, 30, 30), Some(0), "56 solid when live");
+        w.tile_solid_56 = false;
+        assert!(
+            gem_anchor_dir(&w, 30, 30).is_none(),
+            "FTW obsidian 56 reads non-solid in the gem window"
+        );
+        // Restored slot anchors again (MicroBiomes `:21072`).
+        w.tile_solid_56 = true;
+        assert_eq!(gem_anchor_dir(&w, 30, 30), Some(0));
+        let src = include_str!("biome_detail.rs").replace("\r\n", "\n");
+        let start = src.find("fn gem_anchor_dir(").expect("gem_anchor_dir");
+        let end = src[start..].find("/// The gem arm").expect("gem_anchor_dir end");
+        let body = &src[start..start + end];
+        assert!(body.contains("world.tile_solid_live(k)"));
+        assert!(!body.contains("matches!(k, 162 | 229 | 232 | 484)"));
     }
 
     /// DW-5.2: the detritus sweep — the per-attempt draw ledger
@@ -2674,6 +2717,39 @@ mod tests {
                 "every placement sits in the half opposite the dungeon (side_left={side_left})"
             );
         }
+    }
+
+    /// C1110 (AUDIT-5): `JunglePlantsPart2` shifts the scatter band by
+    /// `maxTilesX / 2` only when the Reset-drawn dungeon side is Left
+    /// (`WorldGen.cs:20334-20338,11371`). A dungeonless world (`dungeon_x ==
+    /// -1`) with a Right draw must not shift; the drawn Left draw still does.
+    #[test]
+    fn a5_c1110_jungle_plants_use_drawn_dungeon_side() {
+        let mut right_draw = World::new("t".into(), 200, 420);
+        right_draw.dungeon_x = -1;
+        grass_row(&mut right_draw, 44, 51, 100);
+        let mut rng = Rng(0xBEEF);
+        pass_jungle_plants_part2_with_side(&mut right_draw, &mut rng, false);
+        let count_detritus = |w: &World| {
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == TILE_PLANT_DETRITUS)
+                .count()
+        };
+        assert!(
+            count_detritus(&right_draw) > 0,
+            "right-drawn dungeonless world scans the unshifted left half"
+        );
+
+        let mut left_draw = World::new("t".into(), 200, 420);
+        left_draw.dungeon_x = -1;
+        grass_row(&mut left_draw, 144, 151, 100);
+        let mut rng = Rng(0xBEEF);
+        pass_jungle_plants_part2_with_side(&mut left_draw, &mut rng, true);
+        assert!(
+            count_detritus(&left_draw) > 0,
+            "left-drawn dungeonless world scans the shifted right half"
+        );
     }
 
     // The replay helpers — read-only mirrors the test drives the world with.

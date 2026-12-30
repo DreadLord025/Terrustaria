@@ -237,6 +237,9 @@ pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
 /// `frameY` write runs and `net_update` stays untouched (no false `27` sync).
 /// `tileCollide = false` + `extraUpdates = 2` (the row) — the free integrate
 /// runs per sub-step.
+///
+/// Compatibility wrapper: the live dispatch still calls this 6-arg form;
+/// [`ai_torch_god_helper_owned`] is the `owner == Main.myPlayer` form.
 pub(crate) fn ai_torch_god_helper(
     p: &mut Projectile,
     world: &mut World,
@@ -244,6 +247,20 @@ pub(crate) fn ai_torch_god_helper(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
     disco: [u8; 3],
+) {
+    ai_torch_god_helper_owned(p, world, rng, dust, dust_ctx, disco, 0);
+}
+
+/// C0406 — `owner == Main.myPlayer` (`:40590`) compares `p.owner` against
+/// the local slot (`local_owner`), not the literal 0.
+pub(crate) fn ai_torch_god_helper_owned(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    disco: [u8; 3],
+    local_owner: u8,
 ) {
     // `:40583-40585` — the target torch tile → world coordinates (the
     // tile's centre, `Point.ToWorldCoordinates()` = `(x*16+8, y*16+8)`).
@@ -261,7 +278,7 @@ pub(crate) fn ai_torch_god_helper(
         // `netUpdate` is NOT touched and the slot is killed right after, so
         // the old `p.net_update = true` here was a false Sync producer; the
         // tile-square sync is net-only and the pool has no tile queue (c1898).
-        if p.owner == 0 && world.in_bounds(tx, ty) {
+        if p.owner == local_owner && world.in_bounds(tx, ty) {
             if let Some(t) = world.tile_mut(tx, ty) {
                 if t.active() && t.kind == 4 {
                     t.frame_y = (p.ai[0] * 22.0) as i16;
@@ -316,15 +333,45 @@ pub(crate) fn ai_torch_god_helper(
         let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         p.wants_sound = Some((2, 8, c.x, c.y, 0.0, 1.0));
     }
-    // `:40602-40620` — the 4-dust trail: `TorchID.Dust[ai[0]]`
-    // picks the dust type, each `Dust.NewDust(..., 4, 4, num3, ...)` spends its
-    // six internals + the per-type tweak before the `Next(3)` noGravity pick
-    // (`:40607`, c17770/c17772). The `num3 == 66` disco arm writes only the
-    // skipped dust colour.
+    // `:40602-40620` — the 4-dust trail: `TorchID.Dust[ai[0]]` picks the
+    // dust type; each `Dust.NewDust(position + velocity / 4 * num5, 4, 4,
+    // num3, 0, 0, 100)` (C0405) passes the pool's guards/cull/pressure,
+    // spends its six internals + per-type tweak, then the unconditional
+    // `Next(3)` noGravity pick and the post-writes (velocity *= 0.3,
+    // scale *= 1.1, noLightEmittance/fullBright, the type-66 disco colour).
     let dust_type = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
-    for _ in 0..4 {
-        new_dust_direct_draws(rng, dust_type, 4, 4);
-        let _ = rng.next_range(0, 3); // the noGravity pick (`:40607`)
+    let num4 = 4.0f32;
+    let vel = p.vel;
+    let base = p.pos;
+    for num5 in 0..4 {
+        let idx = dust.new_dust(
+            &mut crate::projectile_trail_dust::DustDraw(&mut *rng),
+            dust_ctx,
+            world,
+            base + vel / num4 * num5 as f32,
+            4,
+            4,
+            dust_type,
+            0.0,
+            0.0,
+            100,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let no_gravity = rng.next_range(0, 3) != 0; // `:40607`
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            if no_gravity {
+                d.no_gravity = true;
+            }
+            d.velocity *= 0.3;
+            d.scale *= 1.1;
+            d.no_light_emittance = true;
+            d.full_bright = true;
+            if dust_type == 66 {
+                d.color = tr_core::particles::Color::new(disco[0], disco[1], disco[2], 255);
+                d.no_gravity = true;
+            }
+        }
     }
 }
 
@@ -357,12 +404,29 @@ pub(crate) fn ai_snapping_stone(_p: &mut Projectile) {
 /// trail's per-tick `Next(num11)` gate + taken-branch
 /// `NextVector2Circular(4,2)` pair (`:37030-37048`). The dust bodies are the
 /// skip; the explicit gates stay.
+///
+/// Compatibility wrapper for the 5-arg dispatch call (uses `local_owner = 0`);
+/// [`ai_glacier_fang_shot_pre_owned`] is the `owner == Main.myPlayer` form.
 pub(crate) fn ai_glacier_fang_shot_pre(
+    p: &mut Projectile,
+    who_am_i: usize,
+    owner: Option<(f32, f32)>,
+    player: Option<&mut crate::player::Player>,
+    rng: &mut dyn DropRng,
+) -> (Option<i32>, bool, bool, bool) {
+    ai_glacier_fang_shot_pre_owned(p, who_am_i, owner, player, rng, 0)
+}
+
+/// C0406 — `owner == Main.myPlayer` compares against `local_owner` at the
+/// aim refresh (`:37535`), the full-charge channel drop (`:37566`) and the
+/// release damage scale (`:37584`).
+pub(crate) fn ai_glacier_fang_shot_pre_owned(
     p: &mut Projectile,
     who_am_i: usize,
     owner: Option<(f32, f32)>,
     mut player: Option<&mut crate::player::Player>,
     rng: &mut dyn DropRng,
+    local_owner: u8,
 ) -> (Option<i32>, bool, bool, bool) {
     // `:37594` — the release-state `Damage()`: C# calls it inside the
     // `ai[1] != 1` transition, ahead of `Update`'s per-sub-step `Damage()`
@@ -412,7 +476,7 @@ pub(crate) fn ai_glacier_fang_shot_pre(
         // tick): the cursor direction at the charge-scaled speed.
         let no_items = player.as_deref().is_some_and(|pl| pl.no_items);
         let cced = player.as_deref().is_some_and(|pl| pl.cced());
-        if p.owner == 0 && channel && !no_items && !cced && (p.ai[0] as i32) % 3 == 0 {
+        if p.owner == local_owner && channel && !no_items && !cced && (p.ai[0] as i32) % 3 == 0 {
             let num4 = remap(p.ai[0], 0.0, 60.0, 4.0, 15.0);
             let target = player
                 .as_deref()
@@ -493,7 +557,7 @@ pub(crate) fn ai_glacier_fang_shot_pre(
         };
         p.ai[0] += rate;
         // `:36951-36954` — full charge drops the channel (owner only).
-        if p.ai[0] >= 60.0 && p.owner == 0 {
+        if p.ai[0] >= 60.0 && p.owner == local_owner {
             if let Some(pl) = player.as_deref_mut() {
                 pl.channel = false;
             }
@@ -524,7 +588,7 @@ pub(crate) fn ai_glacier_fang_shot_pre(
             // scale + `Damage()` (`:37594`). The pool arm runs the extra
             // damage once (the release latch), in addition to `Update`'s
             // per-sub-step `Damage()` at `:17089`.
-            if p.owner == 0 {
+            if p.owner == local_owner {
                 let num6 = remap(num5, 0.0, 1.0, 1.0, 3.0) as i32;
                 p.damage = (p.damage as f32 * remap(num5, 0.0, 1.0, 1.0, 4.0)) as i32;
                 p.knock_back *= remap(num5, 0.0, 1.0, 1.0, 4.0);
@@ -688,6 +752,23 @@ fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     unit * Vec2::new(hw, hh) * rng.next_float()
 }
 
+/// C0407 — `ParticleOrchestrator.Spawn_StormLightningWindup`
+/// (`ParticleOrchestrator.cs:975-1024`) draw-only replay: phase `NextFloat`
+/// (`:977`), `num2 = Next(1, 3)` (`:978`), then `num2` iterations of
+/// `Next(7, 11)` (`:990`), `NextFloatDirection` (`:991`), `NextFloat` (`:992`),
+/// `NextVector2Circular(6, 6)` (two floats, `:993`) and `Next(3)` (`:1006`).
+fn storm_lightning_windup_draws(rng: &mut dyn DropRng) {
+    let _phase = rng.next_float(); // `:977`
+    let num2 = rng.next_range(1, 3); // `:978`
+    for _ in 0..num2 {
+        let _num6 = rng.next_range(7, 11); // `:990`
+        let _f = rng.next_float_direction(); // `:991`
+        let _num7 = rng.next_float(); // `:992`
+        let _vector = next_vector2_circular(rng, 6.0, 6.0); // `:993`
+        let _flip = rng.next_max(3); // `:1006`
+    }
+}
+
 /// `Projectile.GetLightningColor(type)` (`Projectile.cs:40531-40548`) — the
 /// storm-lightning family's colour: 1117 blue (60,120,255), 1122 red
 /// (255,60,60), 1091 green (80,220,80) ONLY under both lightning micro-seeds
@@ -752,6 +833,9 @@ fn unpack_target_index(ai_value: f32) -> (i32, i32) {
 /// `Kill()` bolt-path damage (`:71924-72008`) rides the pool's death hook
 /// ([`storm_lightning_kill`]) — the `LightningGenerator`/`MultiPointHitbox`
 /// are ported for real (W4-d21 folds 3+4, `lightning_generator.rs`).
+///
+/// Compatibility wrapper for the 6-arg dispatch call (uses `local_owner = 0`);
+/// [`ai_storm_lightning_owned`] is the `owner == Main.myPlayer` form.
 pub(crate) fn ai_storm_lightning(
     p: &mut Projectile,
     world: &World,
@@ -759,6 +843,20 @@ pub(crate) fn ai_storm_lightning(
     player: Option<&crate::player::Player>,
     mouse_world: Option<Vec2>,
     rng: &mut dyn DropRng,
+) -> StormLightningKill {
+    ai_storm_lightning_owned(p, world, npcs, player, mouse_world, rng, 0)
+}
+
+/// C0406 — the 1117 no-target cursor steer (`owner == Main.myPlayer`,
+/// `:40409-40422`) compares against `local_owner`, not the literal 0.
+pub(crate) fn ai_storm_lightning_owned(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    player: Option<&crate::player::Player>,
+    mouse_world: Option<Vec2>,
+    rng: &mut dyn DropRng,
+    local_owner: u8,
 ) -> StormLightningKill {
     // `:40310-40320` — the per-kind constants.
     // `Main.Difficulty < Legendary` (`:40313-40314`): 14 / 5 below
@@ -895,7 +993,7 @@ pub(crate) fn ai_storm_lightning(
     // the non-channel Lightning Strike). The centre dust pair (NewDustPerfect(Center, 306) + CloneDust)
     // runs for every owner: six NewDust internals each (`Dust.cs:57,160-197,276`).
     if p.kind == 1117 && npc_index == -1 && player_index == -1 {
-        if p.owner == 0 {
+        if p.owner == local_owner {
             if let Some(mouse) = mouse_world {
                 let mut v = mouse - center;
                 if v.length() > 16.0 {
@@ -957,17 +1055,23 @@ pub(crate) fn ai_storm_lightning_tail(p: &mut Projectile, rng: &mut dyn DropRng)
     let num7 = p.ai[1] / num;
     let num8 = remap(num7, 0.0, 0.5, 0.0, 1.0);
     // `:40452-40465` — the 15% windup tick: the NPCHit34 cue
-    // (queued via `wants_sound`, c17769) + 5 windup particles (the particle
-    // body is the skip; no explicit rand draws). The C# volumeScale is
+    // (queued via `wants_sound`, c17769) + 5× `RequestParticleSpawn(
+    // StormlightningWindup)` (`:40458-40463`), each running
+    // `Spawn_StormLightningWindup` synchronously on `Main.rand` (C0407).
+    // The C# volumeScale is
     // `Lerp(0.4, 1, outsideWeatherEffectIntensity)` for the non-1117 kinds (1
     // for 1117); the pool AI has no SceneState, so the clear-weather value 1.0
     // rides the queue (`Center` is read after the kill re-centre).
     if p.ai[1] == (num * 0.15) as i32 as f32 {
         p.wants_sound = Some((3, 34, center.x, center.y, 0.0, 1.0));
+        for _ in 0..5 {
+            storm_lightning_windup_draws(rng);
+        }
     }
-    // `:40466-40474` — the per-tick windup particle gate: ONE NextFloat.
+    // `:40466-40474` — the per-tick windup particle gate: ONE NextFloat, then
+    // the taken branch's Spawn_StormLightningWindup draws (C0407).
     if rng.next_float() <= num7 * 0.2 {
-        // the particle body is the skip.
+        storm_lightning_windup_draws(rng);
     }
     // `:40475-40489` — the 3-dust windup loop: each rolls
     // Next(4); the taken branch spawns a type-306 `Dust.NewDustDirect(position,
@@ -1138,19 +1242,34 @@ fn block_type(t: &tr_core::tile::Tile) -> u8 {
 /// census port (`projectile_ai_rc_drone` already consumes the 2×6 internals;
 /// its sound intent stays a cross-file follow-up).
 ///
-/// The single-player port folds `Main.myPlayer == owner` to `owner == 0`;
+/// The owner-input gate compares `p.owner` against `local_owner`
+/// (`Main.myPlayer == owner`); the 4-arg wrapper passes 0.
 /// `gravDir == -1` is unreachable (upright-only). The input bits read the
 /// live player's control flags (the `LocalInputCache` stand-in).
+/// Compatibility wrapper for the 4-arg census call (uses `local_owner = 0`);
+/// [`ai_remote_control_car_owned`] is the `owner == Main.myPlayer` form.
 pub(crate) fn ai_remote_control_car(
     p: &mut Projectile,
     world: &World,
     player: Option<&crate::player::Player>,
     rng: &mut dyn DropRng,
 ) {
+    ai_remote_control_car_owned(p, world, player, rng, 0);
+}
+
+/// C0406 — the input-pack gate (`owner == Main.myPlayer`, `:38731`) compares
+/// against `local_owner`, not the literal 0.
+pub(crate) fn ai_remote_control_car_owned(
+    p: &mut Projectile,
+    world: &World,
+    player: Option<&crate::player::Player>,
+    rng: &mut dyn DropRng,
+    local_owner: u8,
+) {
     // `:38725-38730` — the dead-owner kill flag.
     let mut kill = player.is_some_and(|pl| pl.dead);
     // `:38731-38772` — the owner-gated input pack.
-    if p.owner == 0 {
+    if p.owner == local_owner {
         // `:38733-38737` — the space-height kill.
         if p.pos.y - p.h <= 640.0 {
             p.kill_time_left = p.time_left;
@@ -1719,13 +1838,16 @@ fn walk_down_slope(
 /// bodies spend their six `NewDust` internals then the explicit `Next(3)`
 /// (`:39362-39376`, c1902).
 ///
-/// The single-player port folds `Main.myPlayer == owner` to `owner == 0`.
+/// The owner gates compare `p.owner` against `local_owner`
+/// (`Main.myPlayer == owner`); the 6-arg wrapper passes 0.
 /// `who_am_i` is the slot index (the C#'s `base.whoAmI` — the petting
 /// target match `player.petting.proj == base.whoAmI`, `:39162`). The dig's
 /// `PickTile` calls ride the [`DigtoiseDig`] intent out to the App drain
 /// (the pool cannot borrow the hit-tile book). `update_count` is the pool's
 /// `Main.GameUpdateCount` stand-in for the 60-tick net cadence (`:39142`,
 /// A04-0150).
+/// Compatibility wrapper for the 6-arg dispatch call (uses `local_owner = 0`);
+/// [`ai_digtoise_owned`] is the `owner == Main.myPlayer` form.
 pub(crate) fn ai_digtoise(
     p: &mut Projectile,
     who_am_i: usize,
@@ -1733,6 +1855,21 @@ pub(crate) fn ai_digtoise(
     player: Option<&crate::player::Player>,
     rng: &mut dyn DropRng,
     update_count: u64,
+) -> Vec<(i32, i32)> {
+    ai_digtoise_owned(p, who_am_i, world, player, rng, update_count, 0)
+}
+
+/// C0406 — the dead/mismatched-staff kill (`:39204-39207`), the walk-timeout
+/// kill (`:39220-39223`) and the mining gate (`:39398-39401`) compare
+/// `p.owner` against `local_owner`, not the literal 0.
+pub(crate) fn ai_digtoise_owned(
+    p: &mut Projectile,
+    who_am_i: usize,
+    world: &World,
+    player: Option<&crate::player::Player>,
+    rng: &mut dyn DropRng,
+    update_count: u64,
+    local_owner: u8,
 ) -> Vec<(i32, i32)> {
     let mut digs = Vec::new();
     // `:39119` — the out-of-world kill (20-tile fluff).
@@ -1844,9 +1981,8 @@ pub(crate) fn ai_digtoise(
         }
         // `:39204-39207` — `(!player.active || !flag7) && owner == myPlayer`.
         // The port reaches here with the owner slot present, so `!active` is
-        // false (the `None`/dead slot already returned); `owner == 0` is the
-        // single-player `myPlayer` fold.
-        if !flag7 && p.owner == 0 {
+        // false (the `None`/dead slot already returned).
+        if !flag7 && p.owner == local_owner {
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
@@ -1867,7 +2003,7 @@ pub(crate) fn ai_digtoise(
             p.net_update = true;
         }
         // `:39220-39223` — walk → kill at 600 (owner only).
-        if flag5 && p.ai[1] >= 600.0 && p.owner == 0 {
+        if flag5 && p.ai[1] >= 600.0 && p.owner == local_owner {
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
@@ -2033,7 +2169,7 @@ pub(crate) fn ai_digtoise(
     if p.kind == 1123 {
         p.ai[1] = num4 + 20.0;
     }
-    if p.owner != 0 {
+    if p.owner != local_owner {
         return digs;
     }
     // `:39402-39412` — the pick power + the damage-base (the 1123 reads the
@@ -2298,8 +2434,10 @@ fn spawn_lightning_liquid_electrification_draws(p: &mut Projectile, world: &Worl
                 return false;
             }
             // `:80299-80306` — the Next(4) gate; on 0 the C# requests the
-            // particle (no port) and calls `Lighting.AddLight(x, y, 1, 1, 1)`.
+            // StormlightningWindup particle (draw-only replay, C0407) and
+            // calls `Lighting.AddLight(x, y, 1, 1, 1)`.
             if rng.next_range(0, 4) == 0 {
+                storm_lightning_windup_draws(rng);
                 p.wants_ai_lights.push((x, y, [1.0, 1.0, 1.0]));
             }
             true
@@ -2567,7 +2705,7 @@ mod tests {
         // sends `NetMessage.SendTileSquare` instead; c1898).
         assert!(!p.net_update, "C# AI_202 never sets netUpdate");
         let active = dust.slots().iter().filter(|d| d.active).count();
-        assert_eq!(active, 40, "A04-0148: the 1084 Kill burst bodies at the kill point");
+        assert_eq!(active, 44, "A04-0148: 40 kill burst + C0405: 4 trail bodies");
     }
 
     /// A04-0148 / `Projectile.cs:40595` → `:72115-72136` — on the arrival
@@ -2761,23 +2899,28 @@ mod tests {
         assert_eq!(&rng.calls[..6], &dust0, ":40423 NewDustPerfect(306)");
         assert_eq!(&rng.calls[6..12], &dust0, ":40437 CloneDust");
         assert_eq!(rng.calls[12], ("float", 0, 0), ":40466 particle gate");
-        // Windup puff 1 (calls 13..=30): gate 2 + NewDustDirect 6 +
+        // C0407 — the taken windup gate runs Spawn_StormLightningWindup:
+        // call 13 = phase NextFloat (:977), call 14 = Next(1, 3) (:978).
+        // ScriptRng returns 0 for Next(1, 3), so the loop body runs 0 times.
+        assert_eq!(rng.calls[13], ("float", 0, 0), ":977 windup phase");
+        assert_eq!(rng.calls[14], ("range", 1, 3), ":978 windup count");
+        // Windup puff 1 (calls 15..=32): gate 2 + NewDustDirect 6 +
         // RotatedByRandom pair 2 + NextFloatDirection 1 + Next(3) 1 + CloneDust 6.
-        assert_eq!(rng.calls[13], ("range", 0, 4));
-        assert_eq!(rng.calls[14], ("float", 0, 0));
-        assert_eq!(&rng.calls[15..21], &dust16, ":40479 NewDustDirect(306)");
-        assert_eq!(rng.calls[24], ("range", 0, 3), ":40483 noGravity");
-        assert_eq!(&rng.calls[25..31], &dust0, ":40485 CloneDust");
-        // Release puff 1 (calls 67..=81): gate 2 + NewDustPerfect 6 +
+        assert_eq!(rng.calls[15], ("range", 0, 4));
+        assert_eq!(rng.calls[16], ("float", 0, 0));
+        assert_eq!(&rng.calls[17..23], &dust16, ":40479 NewDustDirect(306)");
+        assert_eq!(rng.calls[26], ("range", 0, 3), ":40483 noGravity");
+        assert_eq!(&rng.calls[27..33], &dust0, ":40485 CloneDust");
+        // Release puff 1 (calls 71..=85): gate 2 + NewDustPerfect 6 +
         // Next(3) 1 + CloneDust 6.
-        assert_eq!(&rng.calls[69..75], &dust0, ":40495 NewDustPerfect(306)");
-        assert_eq!(rng.calls[75], ("range", 0, 3), ":40499 noGravity");
-        assert_eq!(&rng.calls[76..82], &dust0, ":40501 CloneDust");
-        // Spark puff 1 (calls 97..=109): gate 2 + NewDustPerfect(226) 6 +
+        assert_eq!(&rng.calls[71..77], &dust0, ":40495 NewDustPerfect(306)");
+        assert_eq!(rng.calls[77], ("range", 0, 3), ":40499 noGravity");
+        assert_eq!(&rng.calls[78..84], &dust0, ":40501 CloneDust");
+        // Spark puff 1 (calls 101..=113): gate 2 + NewDustPerfect(226) 6 +
         // HackFrame(278) Next(3) 1 + 2 NextFloat + NextVector2Circular 2.
-        assert_eq!(&rng.calls[99..105], &dust0, ":40510 NewDustPerfect(226)");
-        assert_eq!(rng.calls[105], ("range", 0, 3), ":40511 HackFrame(278)");
-        assert_eq!(rng.calls.len(), 123, ":40423-40523 taken-branch draw total");
+        assert_eq!(&rng.calls[101..107], &dust0, ":40510 NewDustPerfect(226)");
+        assert_eq!(rng.calls[107], ("range", 0, 3), ":40511 HackFrame(278)");
+        assert_eq!(rng.calls.len(), 125, ":40423-40523 taken-branch draw total (+2 windup C0407)");
     }
 
     /// AI_205: the input-bit pack + the ground drive.
@@ -3321,9 +3464,11 @@ mod tests {
 
     /// Folds 3+4 — the liquid centre: localAI[0] = 3 (`:71981-71982`)
     /// and the electrification walks consume their Next(4) draws on the
-    /// stream (one per liquid cell plotted, `:80299`). The witness
-    /// mirrors the 39 radial walks over the same single-liquid-cell
-    /// world and replays one Next(4) per plotted liquid cell.
+    /// stream (one per liquid cell plotted, `:80299`), plus the conditional
+    /// windup particle draws when the gate hits 0 (C0407). The witness
+    /// mirrors the 39 radial walks over the same single-liquid-cell world
+    /// and replays one Next(4) per plotted liquid cell and the taken-branch
+    /// windup draws.
     #[test]
     fn w4_d21_the_liquid_kill_sets_state_three_and_draws_per_cell() {
         let mut w = air();
@@ -3354,7 +3499,9 @@ mod tests {
                 let wet = w.in_bounds(x, y) && w.tile(x, y).is_some_and(|t| t.liquid != 0);
                 if wet {
                     draws += 1;
-                    let _ = witness.next_range(0, 4);
+                    if witness.next_range(0, 4) == 0 {
+                        storm_lightning_windup_draws(&mut witness);
+                    }
                 }
                 wet
             });
@@ -3581,6 +3728,344 @@ mod tests {
             let e = next_vector2_circular_edge(&mut rng_e, 1.0, 1.0);
             assert_eq!(e.x.to_bits(), unit.x.to_bits(), "seed {seed} edge x");
             assert_eq!(e.y.to_bits(), unit.y.to_bits(), "seed {seed} edge y");
+        }
+    }
+
+    /// C0405 — `Projectile.cs:40602-40620`: the Torch God helper's 4-dust
+    /// trail spawns REAL bodies at `position + velocity / 4 * num5` through
+    /// `Dust.NewDust` (six internals + type tweak, then `Next(3)`, velocity
+    /// *= 0.3, scale *= 1.1, noLightEmittance/fullBright; type 66 gets the
+    /// disco colour + noGravity). Off-screen the cull skips the NewDust
+    /// internals but the `Next(3)` still draws (C# writes dust[6000]).
+    #[test]
+    fn a5_c0405_torch_helper_trail_spawns_real_dust_and_respects_cull() {
+        let mut w = air();
+        let mut p = slot(TORCH_GOD_HELPER);
+        p.ai[0] = 14.0; // TorchID.Dust[14] = 66 (disco arm)
+        p.ai[1] = 20.0;
+        p.ai[2] = 20.0;
+        p.pos = Vec2::new(64.0, 64.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        let mut rng = FastRandom::new(7);
+        let ctx = spawn_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_torch_god_helper(&mut p, &mut w, &mut rng, &mut dust, &ctx, [10, 20, 30]);
+        let act: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(act.len(), 4, "4 trail bodies through the live pool");
+        for (i, d) in act.iter().enumerate() {
+            assert_eq!(d.dust_type, 66);
+            assert_eq!(
+                d.position,
+                Vec2::new(68.0 + 2.0 * i as f32, 68.0),
+                "position + velocity / 4 * num5 + box offset 4, slot {i}"
+            );
+            assert!(d.no_gravity, "type 66 disco forces noGravity (:40618)");
+            assert!(d.no_light_emittance && d.full_bright, ":40614-40615");
+            assert_eq!(d.color, tr_core::particles::Color::new(10, 20, 30, 255));
+            assert!((d.scale - 1.1 * 1.0).abs() < 0.25, "scale *= 1.1 (:40613)");
+        }
+        // Stream mirror: 4 × (six type-66 NewDust internals + Next(3)).
+        let mut exp = FastRandom::new(7);
+        for _ in 0..4 {
+            exp.next_range(0, 1); // position X (max(4,5) - 4)
+            exp.next_range(0, 1); // position Y
+            exp.next_range(-20, 21); // velocity X
+            exp.next_range(-20, 21); // velocity Y
+            exp.next_range(0, 3); // frame Y
+            exp.next_range(-20, 21); // scale
+            exp.next_range(0, 3); // noGravity pick (:40607)
+        }
+        assert_eq!(rng.seed, exp.seed, "on-screen trail spends internals + Next(3)");
+
+        // Off-screen cull: screen at (2000, 2000)..(5200, 5200), the helper at
+        // (64, 64) is outside the 400-px margin → no internals, only the 4
+        // unconditional Next(3) draws (C# writes the sentinel dust[6000]).
+        let mut off_ctx = spawn_ctx(&w);
+        off_ctx.screen_position = Vec2::new(2000.0, 2000.0);
+        let mut p2 = slot(TORCH_GOD_HELPER);
+        p2.ai[0] = 3.0; // TorchID.Dust[3] = 61 (tweak type)
+        p2.pos = Vec2::new(64.0, 64.0);
+        let mut rng2 = FastRandom::new(7);
+        let mut dust2 = tr_core::particles::DustPool::new();
+        ai_torch_god_helper(&mut p2, &mut w, &mut rng2, &mut dust2, &off_ctx, [0, 0, 0]);
+        assert_eq!(dust2.slots().iter().filter(|d| d.active).count(), 0, "culled trail spawns nothing");
+        let mut exp2 = FastRandom::new(7);
+        for _ in 0..4 {
+            exp2.next_range(0, 3);
+        }
+        assert_eq!(rng2.seed, exp2.seed, "culled trail draws only Next(3)");
+    }
+
+    /// C0406 — `AI_202` reframe gate (`:40590`): `owner == Main.myPlayer`
+    /// compares `p.owner` against `local_owner`, not the literal 0.
+    #[test]
+    fn a5_c0406_torch_god_reframe_uses_local_owner() {
+        for (local, expect) in [(2u8, true), (0u8, false)] {
+            let mut w = air();
+            let i = w.index(20, 20);
+            w.tiles[i].kind = 4;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            let mut p = slot(TORCH_GOD_HELPER);
+            p.owner = 2;
+            p.ai[0] = 3.0;
+            p.ai[1] = 20.0;
+            p.ai[2] = 20.0;
+            p.pos = Vec2::new(326.0, 326.0);
+            let mut rng = FastRandom::new(7);
+            let ctx = spawn_ctx(&w);
+            let mut dust = tr_core::particles::DustPool::new();
+            ai_torch_god_helper_owned(&mut p, &mut w, &mut rng, &mut dust, &ctx, [0, 0, 0], local);
+            assert_eq!(
+                w.tiles[i].frame_y,
+                if expect { 66 } else { 0 },
+                "owner 2 reframe under local_owner {local}"
+            );
+        }
+    }
+
+    /// C0406 — `AI_208` Glacier Fang: the aim refresh (`:37535`), the
+    /// full-charge channel drop (`:37566`) and the release scale (`:37584`)
+    /// compare `p.owner` against `local_owner`.
+    #[test]
+    fn a5_c0406_glacier_fang_owner_gates_use_local_owner() {
+        let w = air();
+        for (local, expect_release) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(GLACIER_FANG_SHOT);
+            p.owner = 2;
+            p.ai[0] = 60.0;
+            p.ai[1] = 0.0;
+            p.damage = 10;
+            p.knock_back = 2.0;
+            let mut pl = crate::player::Player::spawn(&w);
+            pl.channel = false;
+            let mut rng = FastRandom::new(7);
+            let (_, release_damage, just_released, release_branch) = ai_glacier_fang_shot_pre_owned(
+                &mut p,
+                0,
+                Some((160.0, 160.0)),
+                Some(&mut pl),
+                &mut rng,
+                local,
+            );
+            assert_eq!(release_damage, expect_release, "local_owner {local}");
+            assert!(just_released && release_branch);
+            assert_eq!(p.damage, if expect_release { 40 } else { 10 }, ":37590");
+        }
+        for (local, expect_aim) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(GLACIER_FANG_SHOT);
+            p.owner = 2;
+            p.ai[0] = 0.0;
+            p.ai[1] = 0.0;
+            p.pos = Vec2::new(160.0, 160.0);
+            let mut pl = crate::player::Player::spawn(&w);
+            pl.channel = true;
+            let (cx, cy) = pl.center();
+            pl.channel_target = Vec2::new(cx + 60.0, cy);
+            let mut rng = FastRandom::new(7);
+            let _ = ai_glacier_fang_shot_pre_owned(
+                &mut p,
+                0,
+                Some((cx, cy)),
+                Some(&mut pl),
+                &mut rng,
+                local,
+            );
+            if expect_aim {
+                assert!(
+                    (p.vel.length() - 4.0).abs() < 1e-4,
+                    "local {local}: owner 2 aims at charge speed 4 (got {:?})",
+                    p.vel
+                );
+            } else {
+                assert_eq!(p.vel, Vec2::ZERO, "local {local}: foreign owner does not aim");
+            }
+        }
+        for (local, expect_drop) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(GLACIER_FANG_SHOT);
+            p.owner = 2;
+            p.ai[0] = 59.0; // +1 → 60 this tick
+            p.ai[1] = 0.0;
+            p.pos = Vec2::new(160.0, 160.0);
+            let mut pl = crate::player::Player::spawn(&w);
+            pl.channel = true;
+            let (cx, cy) = pl.center();
+            let mut rng = FastRandom::new(7);
+            let _ = ai_glacier_fang_shot_pre_owned(
+                &mut p,
+                0,
+                Some((cx, cy)),
+                Some(&mut pl),
+                &mut rng,
+                local,
+            );
+            assert_eq!(p.ai[0], 60.0);
+            assert_eq!(!pl.channel, expect_drop, "local {local}: full-charge channel drop :37566");
+        }
+    }
+
+    /// C0406 — `AI_203` 1117 cursor steer (`:40409-40422`) compares
+    /// `p.owner` against `local_owner`.
+    #[test]
+    fn a5_c0406_storm_lightning_steer_uses_local_owner() {
+        for (local, expect_steer) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(LIGHTNING_STRIKE_SHOT);
+            p.owner = 2;
+            p.ai[0] = -1.0;
+            p.ai[1] = 0.0;
+            let mut rng = FastRandom::new(7);
+            let kill = ai_storm_lightning_owned(
+                &mut p,
+                &air(),
+                &[],
+                None,
+                Some(Vec2::new(268.0, 168.0)),
+                &mut rng,
+                local,
+            );
+            assert!(matches!(kill, StormLightningKill::None));
+            if expect_steer {
+                assert!(
+                    (p.vel.x - 16.0).abs() < 1e-4 && p.vel.y.abs() < 1e-4,
+                    "local {local}: owner 2 steers {:?}",
+                    p.vel
+                );
+                assert!(p.net_update);
+            } else {
+                assert_eq!(p.vel, Vec2::ZERO, "local {local}: foreign owner does not steer");
+            }
+        }
+    }
+
+    /// C0406 — `AI_204` Digtoise: the staff kill (`:39204-39207`), the walk
+    /// timeout kill (`:39220-39223`) and the mining gate (`:39398-39401`)
+    /// compare `p.owner` against `local_owner`.
+    #[test]
+    fn a5_c0406_digtoise_owner_gates_use_local_owner() {
+        let w = air();
+        for (local, expect_dead) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(DIGTOISE);
+            p.owner = 2;
+            p.pos = Vec2::new(320.0, 320.0);
+            p.ai[0] = 4.0; // walk
+            p.ai[1] = 599.0;
+            let mut pl = crate::player::Player::spawn(&w);
+            pl.held_item_kind = 5667;
+            let mut rng = FastRandom::new(7);
+            ai_digtoise_owned(&mut p, 0, &w, Some(&pl), &mut rng, 0, local);
+            assert_eq!(!p.active, expect_dead, "local {local}: walk timeout :39220");
+        }
+        for (local, expect_dead) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(DIGTOISE);
+            p.owner = 2;
+            p.pos = Vec2::new(320.0, 320.0);
+            p.ai[0] = 0.0; // idle
+            let mut pl = crate::player::Player::spawn(&w);
+            pl.held_item_kind = 0; // mismatched staff
+            let mut rng = FastRandom::new(7);
+            ai_digtoise_owned(&mut p, 0, &w, Some(&pl), &mut rng, 0, local);
+            assert_eq!(!p.active, expect_dead, "local {local}: staff kill :39204");
+        }
+        // Mining gate: owner 2 digs only under local_owner == 2; owner 0
+        // digs under local_owner == 0.
+        for (owner, local, expect_digs) in [(2u8, 2u8, true), (2u8, 0u8, false), (0u8, 0u8, true)] {
+            let mut wm = air();
+            for (tx, ty) in [(23, 19), (23, 20), (23, 21), (22, 22)] {
+                let i = wm.index(tx, ty);
+                wm.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+                wm.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            let mut p = slot(DIGTOISE);
+            p.owner = owner;
+            p.pos = Vec2::new(320.0, 320.0);
+            p.ai[0] = 2.0; // dig right
+            p.ai[1] = 69.0; // +1 → 70, past the windup + 30 gate
+            let mut pl = crate::player::Player::spawn(&wm);
+            pl.held_item_kind = 5667;
+            let mut rng = FastRandom::new(7);
+            let digs = ai_digtoise_owned(&mut p, 0, &wm, Some(&pl), &mut rng, 0, local);
+            assert_eq!(
+                !digs.is_empty(),
+                expect_digs,
+                "owner {owner} local_owner {local}: mining gate :39398 digs={digs:?}"
+            );
+        }
+    }
+
+    /// C0406 — `AI_205` RC car input pack (`:38731`): the 4-arg census
+    /// wrapper defaults local_owner=0; the owned form compares p.owner.
+    #[test]
+    fn a5_c0406_rc_car_input_gate_uses_local_owner() {
+        let w = air();
+        for (local, expect_input) in [(2u8, true), (0u8, false)] {
+            let mut p = slot(REMOTE_CONTROL_CAR);
+            p.owner = 2;
+            p.pos = Vec2::new(160.0, 800.0);
+            let mut pl = crate::player::Player::spawn(&w);
+            pl.held_item_kind = 5738;
+            pl.control_right = true;
+            let mut rng = FastRandom::new(7);
+            ai_remote_control_car_owned(&mut p, &w, Some(&pl), &mut rng, local);
+            assert_eq!(
+                p.ai[0],
+                if expect_input { 2.0 } else { 0.0 },
+                "owner 2 input under local_owner {local}"
+            );
+        }
+    }
+
+    /// C0407 — `Spawn_StormLightningWindup` (`ParticleOrchestrator.cs:975-1024`)
+    /// draw-only replay: NextFloat + Next(1,3), then per iteration Next(7,11),
+    /// NextFloatDirection, NextFloat, NextVector2Circular(6,6) and Next(3).
+    /// The mirror calls `next_float_direction` exactly like the helper does.
+    #[test]
+    fn a5_c0407_windup_particle_draws_match_orchestrator() {
+        for seed in 0..64u64 {
+            let mut rng = FastRandom::new(seed);
+            storm_lightning_windup_draws(&mut rng);
+            let mut exp = FastRandom::new(seed);
+            let _phase = exp.next_float();
+            let num2 = exp.next_range(1, 3);
+            for _ in 0..num2 {
+                let _num6 = exp.next_range(7, 11);
+                let _ = exp.next_float_direction();
+                let _ = exp.next_float();
+                let _ = exp.next_float();
+                let _ = exp.next_float();
+                let _ = exp.next_range(0, 3);
+            }
+            assert_eq!(rng.seed, exp.seed, "seed {seed}: windup draw count/order");
+        }
+        // 15% tick (`ai[1] == num * 0.15` = 36 for the 240-tick Storm
+        // Lightning): five windup requests before the per-tick gate.
+        struct ScriptRng {
+            calls: Vec<(&'static str, i32, i32)>,
+        }
+        impl DropRng for ScriptRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.calls.push(("range", min, max));
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                self.calls.push(("float", 0, 0));
+                1.0 // gate `1.0 <= num7 * 0.2` fails, dust gates fail
+            }
+        }
+        let mut p = slot(STORM_LIGHTNING); // num = 240 -> 15% tick at ai[1] = 36
+        p.ai[1] = 36.0;
+        let mut rng = ScriptRng { calls: Vec::new() };
+        ai_storm_lightning_tail(&mut p, &mut rng);
+        // Each windup: NextFloat phase + Next(1,3) count (ScriptRng range -> 0).
+        for k in 0..5 {
+            assert_eq!(rng.calls[2 * k], ("float", 0, 0), "windup {k} phase :977");
+            assert_eq!(rng.calls[2 * k + 1], ("range", 1, 3), "windup {k} count :978");
+        }
+        assert_eq!(rng.calls[10], ("float", 0, 0), "per-tick gate :40466");
+        // 3 windup-dust gates + 2 release-dust gates + 2 spark-dust gates.
+        let rest = &rng.calls[11..];
+        assert_eq!(rest.len(), 14, "each gate pair: Next(4) then the NextFloat threshold");
+        for pair in rest.chunks(2) {
+            assert_eq!(pair[0], ("range", 0, 4));
+            assert_eq!(pair[1], ("float", 0, 0));
         }
     }
 }

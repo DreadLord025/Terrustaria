@@ -183,18 +183,17 @@ impl App {
         }
     }
 
-    /// W4-g66 gap-fill — the appearance producer: the session draft's
-    /// colours land on the live player at world entry
-    /// (`Main.ActivePlayerFileData.Player` carries the loaded/created
-    /// character; the port's `CharPlay` is routing-only, spec §9.4, so the
-    /// draft is the active player — the `active_player_difficulty`
-    /// precedent). `eyeColor`/`underShirtColor` feed the wings-33/38
-    /// `WingFrame` arms (`Player.cs:30324`/`:30425`) — the two fields the
-    /// live struct models; the draft's other five colours stay card-side
-    /// (the draw palette constants, `render/player_layers.rs`). No draft =
-    /// the `new Player()` initializers already on the struct. The
-    /// `.plr`-backed load rides the f44 save lane
-    /// (`PlayerFile.eye_color` etc.).
+    /// W4-g66 gap-fill — the appearance producer: the session draft's look
+    /// lands on the live player at world entry (`Main.ActivePlayerFileData.
+    /// Player` carries the loaded/created character; the port's `CharPlay` is
+    /// routing-only, spec §9.4, so the draft is the active player — the
+    /// `active_player_difficulty` precedent). C0224: every draft colour
+    /// (`hairColor`/`skinColor`/`eyeColor`/`shirtColor`/`underShirtColor`/
+    /// `pantsColor`/`shoeColor`, `Player.cs:55517-55534`), plus `hair` and
+    /// `skinVariant` (`:55478`/`:55494`), is copied — the live `Player` models
+    /// all of them and `save_player_plr` serialises the live fields. No draft =
+    /// the `new Player()` initializers already on the struct. The `.plr`-backed
+    /// load rides the f44 save lane (`PlayerFile.eye_color` etc.).
     pub(crate) fn apply_session_appearance(&mut self) {
         // A played `.plr` is the look's source: `App::new` hydrated its
         // `hair`/`hairColor`/`skinVariant`/`eyeColor`/`underShirtColor` from
@@ -207,10 +206,21 @@ impl App {
         let Some(d) = self.session_draft.as_ref() else {
             return;
         };
-        let (eye, under) = (d.eye_color, d.undershirt_color);
+        let (hair, skin_variant) = (d.hair, d.skin_variant as u8);
+        let (hair_color, skin_color) = (rgb(d.hair_color), rgb(d.skin_color));
+        let (eye, shirt) = (d.eye_color, rgb(d.shirt_color));
+        let (under, pants) = (d.undershirt_color, rgb(d.pants_color));
+        let shoe = rgb(d.shoe_color);
         if let Some(p) = self.player.as_mut() {
+            p.hair = hair;
+            p.skin_variant = skin_variant;
+            p.hair_color = hair_color;
+            p.skin_color = skin_color;
             p.eye_color = eye;
+            p.shirt_color = shirt;
             p.under_shirt_color = under;
+            p.pants_color = pants;
+            p.shoe_color = shoe;
         }
     }
 
@@ -272,11 +282,13 @@ impl App {
             None => return,
         };
         if let Some(path) = path {
-            // A01-0059: the rename load draws a rejected-prefix re-roll on the
-            // shared `Main.rand` (`rngs.global()`), like the listing's load.
-            if let Err(e) =
-                crate::player_file::rename_player_file_with_rng(&path, new_name, self.rngs.global())
-            {
+            // C0714: C# `PlayerFileData.Rename` (`IO/PlayerFileData.cs:210-217`)
+            // sets `Player.name` and calls `SavePlayer` — no load and no RNG
+            // draw. A rejected saved prefix in this file still re-validates on
+            // the rename parse, so that parse runs on its own deterministic
+            // `UnifiedRandom(0)` (`rename_player_file`) and never perturbs
+            // `rngs.global()`.
+            if let Err(e) = crate::player_file::rename_player_file(&path, new_name) {
                 log::warn!("character rename failed: {e}");
                 self.front_hint = Some(format!("renaming failed: {e}"));
                 return;
@@ -893,5 +905,71 @@ mod tests {
         assert!(req < match_pos, "the notification sits in the result block");
         assert!(block.contains("!matches!(&result, JobResult::Failed(_)) && !self.window_focused"));
         assert!(block.contains("WorldGen.cs:22717-22720"));
+    }
+
+    /// C0224: `apply_session_appearance` copies the whole draft look — all
+    /// seven colours plus `hair` and `skinVariant` (`Player.cs:55478`,
+    /// `:55494`, `:55517-55534`) — onto the live player for a file-less
+    /// session character.
+    #[test]
+    fn a5_c0224_session_appearance_copies_all_colours_hair_and_variant() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let mut draft = ui::char_creation::NewPlayerDraft::new();
+        draft.hair = 47;
+        draft.skin_variant = 5;
+        draft.hair_color = [1, 2, 3, 4];
+        draft.skin_color = [5, 6, 7, 8];
+        draft.eye_color = [9, 10, 11, 12];
+        draft.shirt_color = [13, 14, 15, 16];
+        draft.undershirt_color = [17, 18, 19, 20];
+        draft.pants_color = [21, 22, 23, 24];
+        draft.shoe_color = [25, 26, 27, 28];
+        app.session_draft = Some(draft);
+        app.apply_session_appearance();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.hair, 47);
+        assert_eq!(p.skin_variant, 5);
+        assert_eq!(p.hair_color, [1, 2, 3]);
+        assert_eq!(p.skin_color, [5, 6, 7]);
+        assert_eq!(p.eye_color, [9, 10, 11, 12]);
+        assert_eq!(p.shirt_color, [13, 14, 15]);
+        assert_eq!(p.under_shirt_color, [17, 18, 19, 20]);
+        assert_eq!(p.pants_color, [21, 22, 23]);
+        assert_eq!(p.shoe_color, [25, 26, 27]);
+    }
+
+    /// C0714: renaming a disk-backed character does not consume `rngs.global()`
+    /// even when the saved file carries a rejected prefix that re-rolls on the
+    /// port's rename load (C# `PlayerFileData.Rename` is no load, no RNG).
+    #[test]
+    fn a5_c0714_rename_player_does_not_perturb_global_rng() {
+        let dir = crate::test_world_helpers::test_scratch("a5-c0714-rename-rng");
+        let path = dir.join("Rng.plr");
+        let mut file = crate::player_file::PlayerFileWrite::default();
+        file.name = "Rng".into();
+        // PrefixID.Legendary (81) on Lava Waders (908) is rejected and
+        // re-rolls on the load-time RNG (`player_file.rs` a01_0059 test).
+        file.armor[3] = (908, 81, false);
+        crate::player_file::write_player_file(&path, &file).expect("the .plr writes");
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut entry = app.session_entry();
+        entry.name = "Rng".into();
+        entry.path = Some(path.clone());
+        app.players = vec![entry];
+        let untouched = {
+            let mut probe = app.rngs.global().clone();
+            probe.next()
+        };
+        app.rename_player_entry(Some(0), "Renamed");
+        assert_eq!(
+            app.rngs.global().next(),
+            untouched,
+            "rename must not advance rngs.global() (C0714)"
+        );
+        assert_eq!(app.players[0].name, "Renamed");
+        let back = crate::player_file::read_player_file(&path).expect("the .plr reads back");
+        assert_eq!(back.name, "Renamed");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }

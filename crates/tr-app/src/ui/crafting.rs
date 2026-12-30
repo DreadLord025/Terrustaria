@@ -325,18 +325,57 @@ pub(crate) fn inventory_grid_toggle(screen: Vec2) -> [f32; 2] {
     inventory_grid_toggle_for(screen, false)
 }
 
-/// [`inventory_grid_toggle`] with the `Main.InGuideCraftMenu` base (`300`
-/// instead of `450`, `Main.cs:42820`): the guide menu shifts the closed
-/// CraftToggle up 150 px.
-pub(crate) fn inventory_grid_toggle_for(screen: Vec2, guide_mode: bool) -> [f32; 2] {
+/// C0526/C0111 — `Main.cs:42815-42818`: while the modern panel is hidden
+/// (`!InGuideCraftMenu`) and `!ChestOrShopUIVisible`, `PlayerInput.UsingGamepad
+/// || PlayerInput.SteamDeckIsUsed` subtracts 132 from `num53` before the
+/// closed toggles' `(94, 450 + num53)` anchor. `UsingGamepad` is always false
+/// in the port; `SteamDeckIsUsed` is [`crate::ui::ingame_options::steam_deck_used`].
+pub(crate) fn inventory_toggle_shift(
+    guide_mode: bool,
+    chest_or_shop_ui_visible: bool,
+    gamepad_or_steam_deck: bool,
+) -> i32 {
+    if !guide_mode && !chest_or_shop_ui_visible && gamepad_or_steam_deck {
+        -132
+    } else {
+        0
+    }
+}
+
+/// [`inventory_grid_toggle_for`] with the `Main.cs:42815` gate's two inputs
+/// explicit: `chest_or_shop_ui_visible` (`Main.ChestOrShopUIVisible`,
+/// `Main.cs:3151-3164`) and `gamepad_or_steam_deck`
+/// (`PlayerInput.UsingGamepad || PlayerInput.SteamDeckIsUsed`).
+pub(crate) fn inventory_grid_toggle_for_state(
+    screen: Vec2,
+    guide_mode: bool,
+    chest_or_shop_ui_visible: bool,
+    gamepad_or_steam_deck: bool,
+) -> [f32; 2] {
     let h = screen.y as i32;
     let num50 = if h < 700 {
         (h - 508) / 2
     } else {
         (h - 600) / 2
     };
+    let num53 = num50
+        + inventory_toggle_shift(guide_mode, chest_or_shop_ui_visible, gamepad_or_steam_deck);
     let base = if guide_mode { 300 } else { 450 };
-    [94.0, (base + num50) as f32]
+    [94.0, (base + num53) as f32]
+}
+
+/// [`inventory_grid_toggle`] with the `Main.InGuideCraftMenu` base (`300`
+/// instead of `450`, `Main.cs:42820`): the guide menu shifts the closed
+/// CraftToggle up 150 px. The `ChestOrShopUIVisible` input is not threaded
+/// through this legacy signature (callers in other files keep it); when the
+/// chest/shop is closed this matches C# on Steam Deck via the env gate.
+pub(crate) fn inventory_grid_toggle_for(screen: Vec2, guide_mode: bool) -> [f32; 2] {
+    inventory_grid_toggle_for_state(
+        screen,
+        guide_mode,
+        false,
+        crate::ui::ingame_options::steam_deck_used(),
+    )
 }
 
 /// `Main.cs:42822-42825`: the closed-state nearby-chests toggle is 40 px
@@ -353,10 +392,31 @@ pub(crate) fn inventory_nearby_toggle(screen: Vec2) -> [f32; 2] {
 /// [`inventory_nearby_toggle`] with the `!InGuideCraftMenu` gate
 /// (`Main.cs:42822`).
 pub(crate) fn inventory_nearby_toggle_for(screen: Vec2, guide_mode: bool) -> Option<[f32; 2]> {
+    inventory_nearby_toggle_for_state(
+        screen,
+        guide_mode,
+        false,
+        crate::ui::ingame_options::steam_deck_used(),
+    )
+}
+
+/// [`inventory_nearby_toggle_for`] with the `Main.cs:42815` gate's two inputs
+/// explicit (see [`inventory_grid_toggle_for_state`]).
+pub(crate) fn inventory_nearby_toggle_for_state(
+    screen: Vec2,
+    guide_mode: bool,
+    chest_or_shop_ui_visible: bool,
+    gamepad_or_steam_deck: bool,
+) -> Option<[f32; 2]> {
     if guide_mode {
         return None;
     }
-    let g = inventory_grid_toggle_for(screen, guide_mode);
+    let g = inventory_grid_toggle_for_state(
+        screen,
+        guide_mode,
+        chest_or_shop_ui_visible,
+        gamepad_or_steam_deck,
+    );
     Some([g[0], g[1] + 40.0])
 }
 
@@ -377,6 +437,27 @@ pub(crate) fn inventory_grid_toggle_hit_for(
     toggle_hover(mouse_pos, p[0], p[1])
 }
 
+/// [`inventory_grid_toggle_hit_for`] with the `Main.cs:42815` gate's two
+/// inputs explicit. The `_state` hit twins are the seams for callers that own
+/// `ChestOrShopUIVisible`; until those call sites migrate they are exercised
+/// by the tests below.
+#[allow(dead_code)]
+pub(crate) fn inventory_grid_toggle_hit_for_state(
+    screen: Vec2,
+    mouse_pos: Vec2,
+    guide_mode: bool,
+    chest_or_shop_ui_visible: bool,
+    gamepad_or_steam_deck: bool,
+) -> bool {
+    let p = inventory_grid_toggle_for_state(
+        screen,
+        guide_mode,
+        chest_or_shop_ui_visible,
+        gamepad_or_steam_deck,
+    );
+    toggle_hover(mouse_pos, p[0], p[1])
+}
+
 /// Left-press hit test for [`inventory_nearby_toggle`]
 /// (`CraftingUI.cs:339`'s strict ±15 px square).
 pub(crate) fn inventory_nearby_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool {
@@ -392,6 +473,27 @@ pub(crate) fn inventory_nearby_toggle_hit_for(
     guide_mode: bool,
 ) -> bool {
     let Some(p) = inventory_nearby_toggle_for(screen, guide_mode) else {
+        return false;
+    };
+    toggle_hover(mouse_pos, p[0], p[1])
+}
+
+/// [`inventory_nearby_toggle_hit_for`] with the `Main.cs:42815` gate's two
+/// inputs explicit (see [`inventory_grid_toggle_hit_for_state`]).
+#[allow(dead_code)]
+pub(crate) fn inventory_nearby_toggle_hit_for_state(
+    screen: Vec2,
+    mouse_pos: Vec2,
+    guide_mode: bool,
+    chest_or_shop_ui_visible: bool,
+    gamepad_or_steam_deck: bool,
+) -> bool {
+    let Some(p) = inventory_nearby_toggle_for_state(
+        screen,
+        guide_mode,
+        chest_or_shop_ui_visible,
+        gamepad_or_steam_deck,
+    ) else {
         return false;
     };
     toggle_hover(mouse_pos, p[0], p[1])
@@ -992,6 +1094,101 @@ fn contains_ignore_case(haystack: &str, needle_folded: &str) -> bool {
 /// `EntryFilterer.SetSearchFilter` (`:85-94`) maps a WHITESPACE-ONLY query to
 /// "no filter" but stores a real query verbatim — it never trims it, so
 /// `" iron"` must not match `iron` (`ItemFilters.cs:42`'s `IndexOf`).
+/// C0525/C0527 — `NewCraftingUI.OnSearchContentsChanged` (`:649-653`) runs
+/// `ResetRecipes` only when the query/filter changes; per-frame drawing reuses
+/// `_filteredRecipes` (`UpdateContents`, `:589-634`, only tests new recipes).
+/// Cache the filtered list keyed by the query, the shown (tab/station) list
+/// and the live tooltip inputs so an open panel with an active query does not
+/// rebuild every recipe's tooltip lines on every frame. The player/research/
+/// inventory references are keyed by identity (C# likewise refreshes only on
+/// query/filter change, not on every player stat change).
+#[derive(Clone, PartialEq, Eq)]
+struct SearchCtxKey {
+    prefix: u16,
+    held_crit: i32,
+    context: i32,
+    favorited: bool,
+    social: bool,
+    worn_armor: bool,
+    shared_from_loadout: Option<usize>,
+    expert_mode: bool,
+    downed_plant_boss: bool,
+    downed_dd2_any: bool,
+    tenth_anniversary: bool,
+    get_good_world: bool,
+    mechdusa: bool,
+    npc_shop: bool,
+    master_color: u32,
+    disco: [u8; 3],
+    has_coin_gun: bool,
+    held_kind: u16,
+    open_chest: i32,
+    shift_in_use: bool,
+    tooltip_slot: i32,
+    show_loadout_share_hint: bool,
+    diff: u8,
+    difficulty: u8,
+    name_override: Option<String>,
+    bestiary_notes: Option<String>,
+    player: usize,
+    research: usize,
+    inventory: (usize, usize),
+}
+
+fn search_ctx_key(ctx: &super::tooltip::TooltipContext<'_>) -> SearchCtxKey {
+    SearchCtxKey {
+        prefix: ctx.prefix,
+        held_crit: ctx.held_crit,
+        context: ctx.flags.context,
+        favorited: ctx.flags.favorited,
+        social: ctx.flags.social,
+        worn_armor: ctx.flags.worn_armor,
+        shared_from_loadout: ctx.flags.shared_from_loadout,
+        expert_mode: ctx.world.expert_mode,
+        downed_plant_boss: ctx.world.downed_plant_boss,
+        downed_dd2_any: ctx.world.downed_dd2_any,
+        tenth_anniversary: ctx.world.tenth_anniversary,
+        get_good_world: ctx.world.get_good_world,
+        mechdusa: ctx.world.mechdusa,
+        npc_shop: ctx.world.npc_shop,
+        master_color: ctx.world.master_color.to_bits(),
+        disco: ctx.world.disco,
+        has_coin_gun: ctx.has_coin_gun,
+        held_kind: ctx.held_kind,
+        open_chest: ctx.open_chest,
+        shift_in_use: ctx.shift_in_use,
+        tooltip_slot: ctx.tooltip_slot,
+        show_loadout_share_hint: ctx.show_loadout_share_hint,
+        diff: ctx.diff,
+        difficulty: ctx.difficulty,
+        name_override: ctx.name_override.map(str::to_string),
+        bestiary_notes: ctx.bestiary_notes.map(str::to_string),
+        player: ctx.player.map_or(0, |p| p as *const _ as usize),
+        research: ctx.research.map_or(0, |p| p as *const _ as usize),
+        inventory: ctx
+            .inventory
+            .map_or((0, 0), |s| (s.as_ptr() as usize, s.len())),
+    }
+}
+
+struct SearchShownCache {
+    query: String,
+    shown: Vec<usize>,
+    ctx: SearchCtxKey,
+    out: Vec<usize>,
+}
+
+std::thread_local! {
+    static SEARCH_SHOWN_CACHE: std::cell::RefCell<Option<SearchShownCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+std::thread_local! {
+    // Per-thread so the cache test's delta cannot race other tests' threads.
+    static SEARCH_FILTER_EVALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn search_shown_with(
     shown: &[usize],
     query: &str,
@@ -1000,15 +1197,39 @@ pub fn search_shown_with(
     if query.trim().is_empty() {
         return shown.to_vec();
     }
+    let ctx_key = search_ctx_key(ctx);
+    if let Some(hit) = SEARCH_SHOWN_CACHE.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|cache| {
+                cache.query.as_str() == query
+                    && cache.shown.as_slice() == shown
+                    && cache.ctx == ctx_key
+            })
+            .map(|cache| cache.out.clone())
+    }) {
+        return hit;
+    }
     // Fold the query once per update (C# `_search` is stored as-is and each
     // `IndexOf` folds lazily); the per-recipe fold the old path did was O(recipes).
     // `.NET OrdinalIgnoreCase` is a per-char simple fold (no expansions).
     let needle: String = query.chars().map(ordinal_ignore_case_fold).collect();
-    shown
+    #[cfg(test)]
+    SEARCH_FILTER_EVALS.with(|c| c.set(c.get() + 1));
+    let out: Vec<usize> = shown
         .iter()
         .copied()
         .filter(|&r| recipe_matches_search_ctx(r, &needle, ctx))
-        .collect()
+        .collect();
+    SEARCH_SHOWN_CACHE.with(|c| {
+        *c.borrow_mut() = Some(SearchShownCache {
+            query: query.to_string(),
+            shown: shown.to_vec(),
+            ctx: ctx_key,
+            out: out.clone(),
+        });
+    });
+    out
 }
 
 /// [`search_shown_with`] with the player-only context
@@ -1366,6 +1587,10 @@ pub fn draw(
     // alongside the draw walk so the detail block below sees the SAME frame's
     // hover.
     let mut hovered_entry: Option<super::crafting_grid::RecipeEntry> = None;
+    // C0978: build the raw `availableRecipe` index once per frame —
+    // `NewCraftingUI.cs:616` stamps `recipeEntry.availableIndex = i` on the
+    // persistent entry in `UpdateContents`, not per visible cell per draw.
+    let available_lookup = available_index_lookup(craft_raw);
     r.push_clip(l.list);
     for i in start..end {
         let recipe_idx = shown[i];
@@ -1374,7 +1599,7 @@ pub fn draw(
         // `UpdateContents` `:610`: `availableIndex = i` walks the RAW
         // `Main.availableRecipe` list — with a filter active the shown
         // position diverges from it (W4-f23 deviation fix).
-        entry.available_index = super::crafting_grid::available_position(craft_raw, recipe_idx);
+        entry.available_index = available_lookup.get(&recipe_idx).copied().unwrap_or(-1);
         entry.grid_index = i as i32; // `:606` (the shown list is `_filteredRecipes`)
         // `base.IsMouseHovering` needs the pointer inside the LIST too
         // (`UIElement.ContainsPoint` up the parent chain) — a cell lifted
@@ -1532,8 +1757,11 @@ pub fn draw(
     //    `recipeEntry.Available` drives the White-vs-DisabledSlotColor tint
     //    (`:456`, `:563`); the shown entry's availableIndex is its position in
     //    the RAW list (`UpdateContents` `:610`).
-    let detail_entry =
-        detail_recipe_entry(hovered_entry, selected_recipe_index, craft_raw);
+    let detail_entry = detail_recipe_entry_from_lookup(
+        hovered_entry,
+        selected_recipe_index,
+        &available_lookup,
+    );
     draw_detail_area(
         r,
         lookups,
@@ -1577,6 +1805,34 @@ fn draw_grid_selection_overlay(
     super::push_whole(r, lookups, &sheet, cell, inventory_back);
 }
 
+/// C0978 — the raw-list position lookup `available_position` computes, built
+/// once for a frame (`NewCraftingUI.cs:616` stamps `availableIndex = i` into
+/// the persistent `RecipeEntry`; first occurrence wins, absent ⇒ -1).
+fn available_index_lookup(available: &[usize]) -> std::collections::HashMap<usize, i32> {
+    let mut map = std::collections::HashMap::with_capacity(available.len());
+    for (i, &r) in available.iter().enumerate() {
+        map.entry(r).or_insert(i as i32);
+    }
+    map
+}
+
+/// The lookup-driven twin of [`detail_recipe_entry`]: the hovered entry
+/// already carries its `available_index`; the selected fallback resolves from
+/// the frame's prebuilt raw-list lookup instead of rescanning `available`.
+pub(crate) fn detail_recipe_entry_from_lookup(
+    hovered: Option<super::crafting_grid::RecipeEntry>,
+    selected: Option<usize>,
+    lookup: &std::collections::HashMap<usize, i32>,
+) -> Option<super::crafting_grid::RecipeEntry> {
+    hovered.or_else(|| {
+        selected.map(|idx| {
+            let mut entry = super::crafting_grid::RecipeEntry::new(idx);
+            entry.available_index = lookup.get(&idx).copied().unwrap_or(-1);
+            entry
+        })
+    })
+}
+
 /// `NewCraftingUI.cs:451`: `RecipeEntry recipeEntry = this._hoveredEntry ??
 /// this.SelectedEntry;` — the hovered grid cell wins over the selected entry,
 /// with the selected one as the fallback (K2-2). The fallback entry's
@@ -1594,13 +1850,7 @@ pub(crate) fn detail_recipe_entry(
     selected: Option<usize>,
     available: &[usize],
 ) -> Option<super::crafting_grid::RecipeEntry> {
-    hovered.or_else(|| {
-        selected.map(|idx| {
-            let mut entry = super::crafting_grid::RecipeEntry::new(idx);
-            entry.available_index = super::crafting_grid::available_position(available, idx);
-            entry
-        })
-    })
+    detail_recipe_entry_from_lookup(hovered, selected, &available_index_lookup(available))
 }
 
 /// `DrawRecipeSlot`'s material-row placement (`NewCraftingUI.cs:464-473`):
@@ -2451,11 +2701,42 @@ pub(crate) fn grid_toggle_tick_cue(
     ignore_mouse_interface: bool,
     guide_mode: bool,
 ) -> bool {
+    grid_toggle_tick_cue_state(
+        screen,
+        mouse,
+        shift,
+        panel_open,
+        ignore_mouse_interface,
+        guide_mode,
+        false,
+        crate::ui::ingame_options::steam_deck_used(),
+    )
+}
+
+/// [`grid_toggle_tick_cue`] with the closed-state `Main.cs:42815` gate's two
+/// inputs explicit (see [`inventory_grid_toggle_hit_for_state`]).
+#[allow(dead_code)]
+pub(crate) fn grid_toggle_tick_cue_state(
+    screen: Vec2,
+    mouse: Vec2,
+    shift: bool,
+    panel_open: bool,
+    ignore_mouse_interface: bool,
+    guide_mode: bool,
+    chest_or_shop_ui_visible: bool,
+    gamepad_or_steam_deck: bool,
+) -> bool {
     let hovered = !ignore_mouse_interface
         && if panel_open {
             grid_toggle_hit(screen, mouse, shift)
         } else {
-            inventory_grid_toggle_hit_for(screen, mouse, guide_mode)
+            inventory_grid_toggle_hit_for_state(
+                screen,
+                mouse,
+                guide_mode,
+                chest_or_shop_ui_visible,
+                gamepad_or_steam_deck,
+            )
         };
     GRID_TOGGLE_MOUSE_OVER.with(|f| {
         let mut flag = f.get();
@@ -3848,6 +4129,29 @@ mod tests {
         assert_eq!(material_slot_hit(detail, 0, Vec2::new(120.0, 395.0)), None);
     }
 
+    /// C0978 — the per-frame raw-list lookup matches `available_position`
+    /// (`availableIndex` in `NewCraftingUI.cs:616`): first occurrence wins,
+    /// absent recipes stay -1, and the detail fallback is identical.
+    #[test]
+    fn a5_c0978_available_lookup_matches_available_position() {
+        use super::super::crafting_grid::available_position;
+        let raw = [7usize, 3, 12, 3];
+        let lookup = available_index_lookup(&raw);
+        for idx in 0..16 {
+            assert_eq!(
+                lookup.get(&idx).copied().unwrap_or(-1),
+                available_position(&raw, idx),
+                "recipe {idx}"
+            );
+        }
+        let picked = detail_recipe_entry_from_lookup(None, Some(12), &lookup).unwrap();
+        assert_eq!(picked, detail_recipe_entry(None, Some(12), &raw).unwrap());
+        assert_eq!(picked.available_index, 2);
+        let lapsed = detail_recipe_entry_from_lookup(None, Some(99), &lookup).unwrap();
+        assert_eq!(lapsed.available_index, -1);
+        assert!(!lapsed.available());
+    }
+
     /// K2-2 — `NewCraftingUI.cs:451`: `_hoveredEntry ?? SelectedEntry`.
     /// Hovering a grid cell swaps the detail to that entry; without a hover it
     /// falls back to the selected one, whose `Available` comes from the RAW
@@ -4299,5 +4603,114 @@ mod tests {
         let classic_only = Vec2::new(73.0 + 40.0, 481.0);
         assert!(guide_item_hit(screen, &lookups, classic_only, false));
         assert!(!guide_item_hit(screen, &lookups, classic_only, true));
+    }
+
+    /// C0526/C0111 — `Main.cs:42815-42818`: the closed-state pips toggles
+    /// drop 132 px only when `!InGuideCraftMenu && !ChestOrShopUIVisible &&
+    /// (UsingGamepad || SteamDeckIsUsed)`; the near-guide/hit-test twins follow
+    /// the same shifted centre.
+    #[test]
+    fn a5_c0526_closed_toggles_shift_132_only_on_the_gamepad_gate() {
+        let screen = Vec2::new(1600.0, 900.0);
+        // 900 tall: num53 = (900 - 600) / 2 = 150; with -132 -> 18 -> 468.
+        assert_eq!(inventory_toggle_shift(false, false, true), -132);
+        assert_eq!(
+            inventory_grid_toggle_for_state(screen, false, false, true),
+            [94.0, 468.0]
+        );
+        assert_eq!(
+            inventory_nearby_toggle_for_state(screen, false, false, true),
+            Some([94.0, 508.0])
+        );
+        assert!(inventory_grid_toggle_hit_for_state(
+            screen,
+            Vec2::new(94.0, 468.0),
+            false,
+            false,
+            true
+        ));
+        assert!(!inventory_grid_toggle_hit_for_state(
+            screen,
+            Vec2::new(94.0, 600.0),
+            false,
+            false,
+            true
+        ));
+        assert!(inventory_nearby_toggle_hit_for_state(
+            screen,
+            Vec2::new(94.0, 508.0),
+            false,
+            false,
+            true
+        ));
+        // `ChestOrShopUIVisible` blocks the shift (`Main.cs:42815`).
+        assert_eq!(
+            inventory_grid_toggle_for_state(screen, false, true, true),
+            [94.0, 600.0]
+        );
+        assert_eq!(inventory_toggle_shift(false, true, true), 0);
+        // `InGuideCraftMenu` blocks the shift and the nearby toggle.
+        assert_eq!(
+            inventory_grid_toggle_for_state(screen, true, false, true),
+            [94.0, 450.0]
+        );
+        assert_eq!(
+            inventory_nearby_toggle_for_state(screen, true, false, true),
+            None
+        );
+        // No gamepad / Steam Deck: unchanged classic placement.
+        assert_eq!(
+            inventory_grid_toggle_for_state(screen, false, false, false),
+            [94.0, 600.0]
+        );
+        // Sub-700 branch: (600 - 508) / 2 = 46; 450 + 46 - 132 = 364.
+        assert_eq!(
+            inventory_grid_toggle_for_state(Vec2::new(1600.0, 600.0), false, false, true),
+            [94.0, 364.0]
+        );
+    }
+
+    /// C0525/C0527 — `NewCraftingUI.OnSearchContentsChanged`
+    /// (`:649-653`): a stable query over the same shown list retargets the
+    /// cached filter result instead of rescanning every recipe's tooltip lines
+    /// each frame. Query or live-context changes invalidate; whitespace queries
+    /// bypass the scan entirely.
+    #[test]
+    fn a5_c0525_search_shown_with_caches_by_query_and_context() {
+        let evals = || SEARCH_FILTER_EVALS.with(|c| c.get());
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let shown: Vec<usize> = (0..crate::craft::RECIPES.len())
+            .filter(|&i| crate::craft::RECIPES[i].create.0 != 0)
+            .take(40)
+            .collect();
+        assert!(!shown.is_empty());
+        let ctx = super::super::tooltip::TooltipContext {
+            name_override: Some("zz-a5-cache-row"),
+            ..Default::default()
+        };
+        let first = search_shown_with(&shown, "zz-a5-cache-row", &ctx);
+        assert_eq!(first, shown, "name override matches every shown recipe");
+        let before = evals();
+        let second = search_shown_with(&shown, "zz-a5-cache-row", &ctx);
+        assert_eq!(second, first);
+        assert_eq!(
+            evals(),
+            before,
+            "an identical query/shown/context must hit the cache"
+        );
+        // Query change -> recompute.
+        assert!(search_shown_with(&shown, "zz-a5-cache-miss", &ctx).is_empty());
+        assert_eq!(evals(), before + 1);
+        // Live context change -> recompute (the override no longer exists).
+        let other = super::super::tooltip::TooltipContext::default();
+        assert!(search_shown_with(&shown, "zz-a5-cache-row", &other).is_empty());
+        // Whitespace/empty query is a no-op for the filter.
+        assert_eq!(search_shown_with(&shown, "   ", &ctx), shown);
+        let before = evals();
+        assert_eq!(search_shown_with(&shown, "", &ctx), shown);
+        assert_eq!(evals(), before);
     }
 }

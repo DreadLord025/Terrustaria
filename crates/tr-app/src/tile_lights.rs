@@ -416,6 +416,23 @@ pub(crate) fn spread_light_open_stop(
     false
 }
 
+/// C0966/C0967 — reusable `FloodFillTile` scratch (`Utils.cs:2546-2549`:
+/// the static `_floodFillQueue1` / `_floodFillQueue2` lists and the
+/// `_floodFillBitset` are reused across calls). `seen` is a stamp grid over
+/// the flood fill's bounded neighbourhood (no clear pass needed) and `queue`
+/// is a head-indexed FIFO reused as-is.
+#[derive(Default)]
+struct FloodScratch {
+    seen: Vec<u32>,
+    stamp: u32,
+    queue: Vec<(i32, i32)>,
+}
+
+std::thread_local! {
+    static FLOOD_SCRATCH: std::cell::RefCell<FloodScratch> =
+        std::cell::RefCell::new(FloodScratch::default());
+}
+
 /// `Utils.FloodFillTile` (`Utils.cs:2540-2584`) driven with
 /// `DelegateMethods.SpreadLightOpen_StopForSolids` (`:805-820`): the 870 Fairy
 /// Glowstick's radius-4.5 light spread (`Projectile.cs:16673-16681`). Starts
@@ -429,21 +446,82 @@ pub(crate) fn flood_fill_light_open_stop(
     env: &CastLightEnv,
     out: &mut Vec<(i32, i32, [f32; 3])>,
 ) {
+    FLOOD_SCRATCH.with(|cell| {
+        flood_fill_light_open_stop_into(
+            &mut cell.borrow_mut(),
+            world,
+            px,
+            py,
+            env,
+            out,
+        );
+    });
+}
+
+/// [`flood_fill_light_open_stop`] over an explicit scratch, so the walk is
+/// testable and the steady-state reuse is observable.
+fn flood_fill_light_open_stop_into(
+    scratch: &mut FloodScratch,
+    world: &tr_core::World,
+    px: i32,
+    py: i32,
+    env: &CastLightEnv,
+    out: &mut Vec<(i32, i32, [f32; 3])>,
+) {
     // `:2542-2545` — `if (!WorldGen.InWorld(point)) return;`.
     if world.tile(px, py).is_none() {
         return;
     }
-    let mut visited = std::collections::HashSet::new();
-    let mut queue = std::collections::VecDeque::new();
-    visited.insert((px, py));
-    queue.push_back((px, py));
-    while let Some((x, y)) = queue.pop_front() {
+    // The walk only expands a cell [`spread_light_open_stop`] accepts, whose
+    // Euclidean distance from `env.origin` is <= `env.range`; a neighbour of
+    // such a cell is within `range + 1`. Union that box with the start cell
+    // and clip to the world (out-of-bounds neighbours are never queued).
+    let lo_x = ((env.origin.x - env.range).floor() as i32)
+        .saturating_sub(1)
+        .min(px)
+        .max(0);
+    let hi_x = ((env.origin.x + env.range).ceil() as i32)
+        .saturating_add(1)
+        .max(px)
+        .min(world.width - 1);
+    let lo_y = ((env.origin.y - env.range).floor() as i32)
+        .saturating_sub(1)
+        .min(py)
+        .max(0);
+    let hi_y = ((env.origin.y + env.range).ceil() as i32)
+        .saturating_add(1)
+        .max(py)
+        .min(world.height - 1);
+    let gw = (hi_x - lo_x + 1) as usize;
+    let cells = gw * (hi_y - lo_y + 1) as usize;
+    if scratch.seen.len() < cells {
+        scratch.seen.resize(cells, 0);
+    }
+    scratch.stamp = scratch.stamp.wrapping_add(1);
+    if scratch.stamp == 0 {
+        scratch.seen.fill(0);
+        scratch.stamp = 1;
+    }
+    let stamp = scratch.stamp;
+    let idx = |x: i32, y: i32| (y - lo_y) as usize * gw + (x - lo_x) as usize;
+    scratch.queue.clear();
+    scratch.queue.push((px, py));
+    scratch.seen[idx(px, py)] = stamp;
+    let mut head = 0usize;
+    while head < scratch.queue.len() {
+        let (x, y) = scratch.queue[head];
+        head += 1;
         if !spread_light_open_stop(world, x, y, env, out) {
             continue;
         }
         for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
-            if world.tile(nx, ny).is_some() && visited.insert((nx, ny)) {
-                queue.push_back((nx, ny));
+            if nx < lo_x || nx > hi_x || ny < lo_y || ny > hi_y {
+                continue;
+            }
+            let i = idx(nx, ny);
+            if world.tile(nx, ny).is_some() && scratch.seen[i] != stamp {
+                scratch.seen[i] = stamp;
+                scratch.queue.push((nx, ny));
             }
         }
     }
@@ -761,6 +839,105 @@ mod tests {
         cells.sort();
         assert_eq!(cells, vec![(5, 5), (5, 6), (6, 5)]);
         assert!(out.iter().all(|&(_, _, c)| c == [0.3, 0.6, 0.9]));
+    }
+
+    /// C0966 — the flood fill reuses its reusable stamp grid + FIFO queue
+    /// (`Utils.cs:2546-2549` static queues/bitset) with no reallocation on a
+    /// steady-state call, and matches the public walk.
+    #[test]
+    fn a5_c0966_flood_fill_scratch_is_reused_and_matches_walk() {
+        let mut w = cast_world();
+        for (x, y) in [(5, 5), (6, 5), (5, 6)] {
+            let t = w.tile_mut(x, y).unwrap();
+            t.kind = 4;
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        {
+            let t = w.tile_mut(7, 5).unwrap();
+            t.kind = 1;
+            t.flags &= !tr_core::tile::FLAG_ACTIVE;
+        }
+        let e = CastLightEnv {
+            rgb: [0.3, 0.6, 0.9],
+            origin: Vec2::new(5.0, 5.0),
+            range: 4.5,
+        };
+        let mut scratch = FloodScratch::default();
+        let mut first = Vec::new();
+        flood_fill_light_open_stop_into(&mut scratch, &w, 5, 5, &e, &mut first);
+        let mut second = Vec::new();
+        flood_fill_light_open_stop(&w, 5, 5, &e, &mut second);
+        assert_eq!(first, second);
+        let mut cells: Vec<(i32, i32)> = first.iter().map(|&(x, y, _)| (x, y)).collect();
+        cells.sort();
+        assert_eq!(cells, vec![(5, 5), (5, 6), (6, 5)]);
+        let (sptr, scap) = (scratch.seen.as_ptr(), scratch.seen.capacity());
+        let (qptr, qcap) = (scratch.queue.as_ptr(), scratch.queue.capacity());
+        let mut third = Vec::new();
+        flood_fill_light_open_stop_into(&mut scratch, &w, 5, 5, &e, &mut third);
+        assert_eq!(third, first);
+        assert_eq!(scratch.seen.as_ptr(), sptr, "stamp-grid buffer reused");
+        assert_eq!(scratch.seen.capacity(), scap);
+        assert_eq!(scratch.queue.as_ptr(), qptr, "queue buffer reused");
+        assert_eq!(scratch.queue.capacity(), qcap);
+    }
+
+    /// C0967 — a second origin on the same scratch sees a fresh visited set
+    /// (the stamp advances) and matches a brand-new scratch's walk order.
+    #[test]
+    fn a5_c0967_flood_fill_second_origin_resets_visited() {
+        let mut w = tr_core::World::new("flood".into(), 64, 64);
+        for x in 2..=13 {
+            for y in 2..=13 {
+                let t = w.tile_mut(x, y).unwrap();
+                t.kind = 4; // active non-solid: open and expanding
+                t.flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let rgb = [0.3, 0.6, 0.9];
+        let mut scratch = FloodScratch::default();
+        let mut a = Vec::new();
+        flood_fill_light_open_stop_into(
+            &mut scratch,
+            &w,
+            5,
+            5,
+            &CastLightEnv {
+                rgb,
+                origin: Vec2::new(5.0, 5.0),
+                range: 4.5,
+            },
+            &mut a,
+        );
+        let mut b = Vec::new();
+        flood_fill_light_open_stop_into(
+            &mut scratch,
+            &w,
+            8,
+            8,
+            &CastLightEnv {
+                rgb,
+                origin: Vec2::new(8.0, 8.0),
+                range: 4.5,
+            },
+            &mut b,
+        );
+        let mut fresh = FloodScratch::default();
+        let mut b_fresh = Vec::new();
+        flood_fill_light_open_stop_into(
+            &mut fresh,
+            &w,
+            8,
+            8,
+            &CastLightEnv {
+                rgb,
+                origin: Vec2::new(8.0, 8.0),
+                range: 4.5,
+            },
+            &mut b_fresh,
+        );
+        assert!(!b.is_empty());
+        assert_eq!(b, b_fresh, "the second origin must reuse the scratch cleanly");
     }
 
     // ---- W4-g18: the full hand-derived oracle replayed against the PRODUCTION

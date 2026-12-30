@@ -52,14 +52,19 @@ fn matches(filter: &str, name: &str) -> bool {
 /// The recipe rows whose result item name matches the filter (the Recipes
 /// tab shows the search field and accepts its input like the other tabs).
 fn filtered_recipes(filter: &str) -> Vec<&'static crate::craft::Recipe> {
+    // Lower-case the filter once, not once per recipe row.
+    let f = filter.to_lowercase();
     crate::craft::RECIPES
         .iter()
         .filter(|r| {
+            if f.is_empty() {
+                return true;
+            }
             let name = crate::itemdata::ITEMS
                 .get(r.create.0 as usize)
                 .map(|d| d.name)
                 .unwrap_or("");
-            matches(filter, name)
+            name.to_lowercase().contains(&f)
         })
         .collect()
 }
@@ -424,7 +429,23 @@ pub fn draw(
         [l.title[0], l.title[1] + l.title[3] - 2.0, l.title[2], 2.0],
         C,
     );
-    let total = row_count(panel, panel.tab);
+    // Build the filtered list once per frame and reuse it for the status count
+    // (`row_count` below would rebuild the whole list a second time).
+    let items = if panel.tab == Tab::Items {
+        Some(filtered_items(&panel.filter))
+    } else {
+        None
+    };
+    let recipes = if panel.tab == Tab::Recipes {
+        Some(filtered_recipes(&panel.filter))
+    } else {
+        None
+    };
+    let total = match panel.tab {
+        Tab::Items => items.as_ref().map_or(0, |v| v.len()),
+        Tab::Recipes => recipes.as_ref().map_or(0, |v| v.len()),
+        _ => row_count(panel, panel.tab),
+    };
     // `1/0` reads as "row 1 of nothing": an empty list is `0/0`, and a scroll
     // past the end clamps the numerator to the last row.
     let row_no = if total == 0 {
@@ -506,16 +527,6 @@ pub fn draw(
         txt(r, lookups, l.list[0] + 4.0, y + 1.0, 0.65, G, label);
     }
 
-    let items = if panel.tab == Tab::Items {
-        Some(filtered_items(&panel.filter))
-    } else {
-        None
-    };
-    let recipes = if panel.tab == Tab::Recipes {
-        Some(filtered_recipes(&panel.filter))
-    } else {
-        None
-    };
     let entries: Vec<&(NpcKind, &str, &str)> = match panel.tab {
         Tab::Bosses => BOSS_LIST
             .iter()
@@ -1748,6 +1759,32 @@ mod tests {
         );
         app.debug_panel.filter = "zzz".to_string();
         assert_eq!(row_count(&app.debug_panel, Tab::Recipes), 0);
+    }
+
+    /// A05 c0747 — draw() builds the filtered item/recipe list once per frame
+    /// (the status count reuses it instead of calling row_count → filtered_*
+    /// a second time), and the recipe filter lower-cases the needle once.
+    #[test]
+    fn a5_c0747_draw_builds_filtered_lists_once() {
+        let src = include_str!("debug_panel.rs");
+        let start = src.find("pub fn draw(").expect("draw present");
+        let rest = &src[start + 1..];
+        let end = rest.find("\n}\n").map(|i| start + 1 + i).expect("draw end");
+        let draw_src = &src[start..end];
+        assert_eq!(draw_src.matches("filtered_items(").count(), 1);
+        assert_eq!(draw_src.matches("filtered_recipes(").count(), 1);
+        let mut app = flow_app();
+        app.debug_panel.tab = Tab::Recipes;
+        app.debug_panel.filter = "torch".to_string();
+        assert_eq!(
+            filtered_recipes(&app.debug_panel.filter).len(),
+            row_count(&app.debug_panel, Tab::Recipes)
+        );
+        app.debug_panel.tab = Tab::Items;
+        app.debug_panel.filter = "TORCH".to_string();
+        let items = filtered_items(&app.debug_panel.filter);
+        assert!(!items.is_empty());
+        assert_eq!(items.len(), row_count(&app.debug_panel, Tab::Items));
     }
 
     #[test]

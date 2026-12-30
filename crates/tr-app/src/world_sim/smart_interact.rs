@@ -569,6 +569,50 @@ fn provide_npc_candidate(app: &App, mouse: (f32, f32)) -> Option<Candidate> {
     best.map(|(index, dist)| Candidate::Npc { dist, index })
 }
 
+/// `Recipe.TileUsedInRecipes` (`Recipe.cs:62`, the `bool[TileID.Count]`
+/// filled once by `SetupRecipes` / `UpdateInheritedTilesUsedInRecipes`,
+/// `:593-607`): the precomputed O(1) table over the 3603-recipe station
+/// table + the `TileCountsAs` inheritance. Built once on first use; the
+/// per-tick reach-box scan must never re-scan `RECIPES` per tile (C0143).
+fn used_in_recipes_table() -> &'static [bool] {
+    static TABLE: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = vec![false; td::TILE_COUNT];
+        for r in crate::craft::RECIPES {
+            for &station in r.stations {
+                if let Some(slot) = table.get_mut(station as usize) {
+                    *slot = true;
+                }
+            }
+        }
+        // `UpdateInheritedTilesUsedInRecipes` (`Recipe.cs:593-602`): the
+        // least fixed point of `TileUsedInRecipeInherited` over the
+        // `TileCountsAs` pairs (`TileCountsAs` chains are acyclic).
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &(child, parent) in crate::craft::TILE_COUNTS_AS {
+                if table.get(parent as usize).copied().unwrap_or(false) {
+                    if let Some(slot) = table.get_mut(child as usize) {
+                        if !*slot {
+                            *slot = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        table
+    })
+}
+
+/// O(1) `Recipe.TileUsedInRecipes[kind]` lookup (`TileSmartInteractCandidateProvider.cs:375`).
+/// `pub(crate)` so the crafting-side callers of the linear scan can share it.
+#[inline]
+pub(crate) fn used_in_recipes(kind: u16) -> bool {
+    used_in_recipes_table().get(kind as usize).copied().unwrap_or(false)
+}
+
 /// `FillPotentialTargetTiles` (`:359-480`): the row-major scan of the reach
 /// rect collecting every interactable target cell. `has_1293`/`has_949`
 /// are the player's `HasItem` reads (`Player.cs:56621-56631`), `snapping`
@@ -601,7 +645,7 @@ fn fill_potential_target_tiles(
                 targets.push((i, j));
                 continue;
             }
-            if crate::craft::tile_used_in_recipes(kind) {
+            if used_in_recipes(kind) {
                 targets.push((i, j));
                 continue;
             }
@@ -750,6 +794,22 @@ fn provide_tile_candidate(
     }
 }
 
+/// `Utils.Clamp(value, 10, maxTiles - 10)` (`Utils.cs:223-234`, the
+/// `Player.cs:17505-17508` edge clamps): the C# generic clamp compares against
+/// the max FIRST and the min second, so a degenerate world (`maxTiles < 20`,
+/// e.g. the 8×8 fixtures or a crafted `.trwld`) returns the max edge instead
+/// of panicking like `Ord::clamp` does when `min > max`. C0613.
+fn clamp_tile_margin(v: i32, max_tiles: i32) -> i32 {
+    let max = max_tiles - 10;
+    if v > max {
+        max
+    } else if v < 10 {
+        10
+    } else {
+        v
+    }
+}
+
 /// `Player.SmartInteractLookup` (`Player.cs:17475-17499`) +
 /// `SmartInteractLookup_PrepareCommonlyUsedInfo` (`:17501-17509`) +
 /// `SmartInteractSystem.RunQuery` (`SmartInteractSystem.cs:31-61`) with the
@@ -796,10 +856,10 @@ pub(crate) fn smart_interact_lookup(
     let hy0 = ((player.y + player.height) / 16.0).ceil() as i32 - 1;
     let (lx, ly, hx, hy) = (px - reach_x, py - reach_y, hx0 + reach_x, hy0 + reach_y);
     let (w, h) = (app.world.width, app.world.height);
-    let lx = lx.clamp(10, w - 10);
-    let hx = hx.clamp(10, w - 10);
-    let ly = ly.clamp(10, h - 10);
-    let hy = hy.clamp(10, h - 10);
+    let lx = clamp_tile_margin(lx, w);
+    let hx = clamp_tile_margin(hx, w);
+    let ly = clamp_tile_margin(ly, h);
+    let hy = clamp_tile_margin(hy, h);
     // `RunQuery`'s Clear (`SmartInteractSystem.cs:33` → the provider's
     // `ClearSelfAndPrepareForCheck`, `:63-74`).
     state.clear_self_and_prepare();
@@ -998,6 +1058,35 @@ mod w4_g86_feed_tests {
         app.mouse_item = crate::item::ItemSlot { kind: 1, name: "x", count: 1, prefix: 0 };
         smart_interact_lookup(&mut app, (656.0, 616.0), (41, 38));
         assert!(app.smart_interact.coords.is_empty(), "mouseItem not air");
+    }
+
+    /// C0613 — `Utils.Clamp(LX, 10, Main.maxTilesX - 10)` (`Utils.cs:223-234`)
+    /// tests max first, so a degenerate `<20`-tile world never panics (unlike
+    /// `Ord::clamp` with `min > max`); the smart-interact lookup must survive
+    /// the 8×8 fixture world.
+    #[test]
+    fn a5_c0613_tiny_world_clamp_matches_utils_clamp_and_does_not_panic() {
+        // Utils.Clamp order: max = -2 is tested before min = 10.
+        assert_eq!(clamp_tile_margin(0, 8), -2);
+        assert_eq!(clamp_tile_margin(20, 8), -2);
+        assert_eq!(clamp_tile_margin(-5, 8), 10);
+        // Normal worlds behave as before.
+        assert_eq!(clamp_tile_margin(5, 120), 10);
+        assert_eq!(clamp_tile_margin(15, 120), 15);
+        assert_eq!(clamp_tile_margin(200, 120), 110);
+
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("tiny".into(), 8, 8);
+        let mut player = Player::spawn(&app.world);
+        player.x = 16.0;
+        player.y = 16.0;
+        app.player = Some(player);
+        app.smart_cursor_used = true;
+        smart_interact_lookup(&mut app, (8.0, 8.0), (1, 1));
+        assert_eq!(
+            app.smart_interact.lx, -1,
+            "the out-of-margin tile target returns without panicking"
+        );
     }
 
     /// The block provider: a DisableSmartInteract tile under the tile
@@ -1484,5 +1573,39 @@ mod w4_g86_feed_tests {
         assert!(app.cursor_item_icon_enabled, "NPC win does not substitute");
         assert_eq!(app.cursor_item_icon_id, 6135);
         assert_eq!(app.no_throw, 2);
+    }
+
+    /// C0143 — `Recipe.TileUsedInRecipes` (`Recipe.cs:62`, `:593-607`): the
+    /// reach-box scan reads a precomputed O(1) table instead of linearly
+    /// scanning the 3603 `RECIPES` per active tile. The table must equal the
+    /// recipe/inheritance set for every tile kind, be built once, and the
+    /// production scan must not call the per-tile recipe scan.
+    #[test]
+    fn a5_c0143_used_in_recipes_is_o1_table() {
+        let table = used_in_recipes_table();
+        assert_eq!(table.len(), td::TILE_COUNT, "one slot per TileID.Count");
+        for kind in 0..td::TILE_COUNT as u16 {
+            assert_eq!(
+                used_in_recipes(kind),
+                crate::craft::tile_used_in_recipes(kind),
+                "used_in_recipes({kind}) diverged from craft::tile_used_in_recipes"
+            );
+        }
+        // Spot checks: the altar (26) is a recipe station; dirt (0) is not;
+        // 77 is not a station directly but inherits 17 → 215.
+        assert!(used_in_recipes(26), "altar is a recipe station");
+        assert!(!used_in_recipes(0), "dirt is not a recipe station");
+        assert!(used_in_recipes(77), "77 inherits via TileCountsAs");
+        // OnceLock: the same allocation is returned every call.
+        let a = used_in_recipes_table().as_ptr();
+        let b = used_in_recipes_table().as_ptr();
+        assert_eq!(a, b, "the table is built once and reused");
+        // Source guard: the production half never calls the linear scan.
+        let src = include_str!("smart_interact.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(
+            !prod.contains("craft::tile_used_in_recipes"),
+            "the per-tick scan must use used_in_recipes(), not the 3603-recipe linear scan"
+        );
     }
 }

@@ -261,7 +261,13 @@ pub fn remote_player_hover_text(rp: &crate::net::PlayerNet) -> (String, [f32; 4]
 /// arms ride the net id for when they do. Their centres are `nPC.Center` /
 /// `nPC.Bottom`, i.e. the HITBOX, never the frame.
 pub fn npc_hover_rect(n: &Npc) -> [f32; 4] {
-    npc_hover_box(n, n.size())
+    npc_hover_rect_at(n, Vec2::ZERO)
+}
+
+/// [`npc_hover_rect`] with the `nPC.netOffset` shift applied from a caller
+/// offset instead of cloning the NPC (`Main.cs:44137`/`:44251`).
+fn npc_hover_rect_at(n: &Npc, offset: Vec2) -> [f32; 4] {
+    npc_hover_box(n, n.size(), offset)
 }
 
 /// The lookups-carrying frame form of [`npc_hover_rect`]: the default arm
@@ -269,7 +275,16 @@ pub fn npc_hover_rect(n: &Npc) -> [f32; 4] {
 /// npcFrameCount)` (`NPC.cs:17830`) and falls back to the SetDefaults
 /// hitbox while the sheet is absent.
 pub fn npc_hover_rect_with_lookups(n: &Npc, lookups: &assets::Lookups) -> [f32; 4] {
-    npc_hover_box(n, npc_sprite_cell(n, lookups).unwrap_or_else(|| n.size()))
+    npc_hover_rect_with_lookups_at(n, lookups, Vec2::ZERO)
+}
+
+/// [`npc_hover_rect_with_lookups`] with the `netOffset` shift.
+fn npc_hover_rect_with_lookups_at(
+    n: &Npc,
+    lookups: &assets::Lookups,
+    offset: Vec2,
+) -> [f32; 4] {
+    npc_hover_box(n, npc_sprite_cell(n, lookups).unwrap_or_else(|| n.size()), offset)
 }
 
 /// The NPC sprite cell (`NPC.cs:17830`): the loaded `NPC_<net_id>` draw
@@ -287,16 +302,20 @@ fn npc_sprite_cell(n: &Npc, lookups: &assets::Lookups) -> Option<(f32, f32)> {
     Some((sheet.width as f32, (sheet.height / rows) as f32))
 }
 
-fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
+fn npc_hover_box(n: &Npc, cell: (f32, f32), offset: Vec2) -> [f32; 4] {
     // `nPC.Center` / `nPC.Bottom` are the HITBOX width/height (the frame
-    // only sizes the returned rect's default arm).
+    // only sizes the returned rect's default arm). `Main.cs:44137` adds
+    // `nPC.netOffset` to `nPC.position` in place; the port adds it here so
+    // the per-frame hover walk never clones the NPC.
     let (w, h) = n.size();
+    let x = n.x + offset.x;
+    let y = n.y + offset.y;
     let id = n.kind.net_id();
     if (87..=92).contains(&id) {
         // `:44141` — centre + (width/2 − 32, height/2 − 32), 64x64.
         return [
-            (n.x + w * 0.5 - 32.0) as i32 as f32,
-            (n.y + h * 0.5 - 32.0) as i32 as f32,
+            (x + w * 0.5 - 32.0) as i32 as f32,
+            (y + h * 0.5 - 32.0) as i32 as f32,
             64.0,
             64.0,
         ];
@@ -304,16 +323,16 @@ fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
     if id == 677 {
         // `Utils.CenteredRectangle(nPC.Center, (20, 20))`.
         return [
-            (n.x + w * 0.5 - 10.0) as i32 as f32,
-            (n.y + h * 0.5 - 10.0) as i32 as f32,
+            (x + w * 0.5 - 10.0) as i32 as f32,
+            (y + h * 0.5 - 10.0) as i32 as f32,
             20.0,
             20.0,
         ];
     }
     if id == 696 || id == 695 {
         // `Utils.CenteredRectangle(Bottom - (direction * -10, 20), (60, 40))`.
-        let bx = n.x + w * 0.5 - (n.facing as f32 * -10.0);
-        let by = n.y + h - 20.0;
+        let bx = x + w * 0.5 - (n.facing as f32 * -10.0);
+        let by = y + h - 20.0;
         return [
             (bx - 30.0) as i32 as f32,
             (by - 20.0) as i32 as f32,
@@ -326,8 +345,8 @@ fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
     // nPC.frame.Height` (`:44138`) — Bottom from the hitbox, the frame
     // terms from the sprite cell.
     [
-        (n.x + w * 0.5) as i32 as f32 - (cw as i32 / 2) as f32,
-        (n.y + h) as i32 as f32 - ch,
+        (x + w * 0.5) as i32 as f32 - (cw as i32 / 2) as f32,
+        (y + h) as i32 as f32 - ch,
         cw,
         ch,
     ]
@@ -355,7 +374,8 @@ pub(crate) fn npc_hover_excluded(n: &Npc) -> bool {
 /// `Main.SceneMetrics.PerspectivePlayer.detectCreature` (`NPC.cs:92277-92280`):
 /// while the Hunter Potion is active a shimmered hostile NPC is not
 /// transparent and stays hoverable (c23552-c23554). The `netOffset` shift
-/// (`:44137`) rides `offset_clone` like the health-bar pass.
+/// (`:44137`/`:44251`) is applied from `n.net_offset` without cloning the NPC
+/// (A05-C0540).
 pub fn hovered_npc(npcs: &[Npc], mouse_world: Vec2) -> Option<usize> {
     hovered_npc_in(npcs, mouse_world, None, false)
 }
@@ -413,10 +433,9 @@ fn hovered_npc_in(
         if npc_hover_excluded(n) {
             return false;
         }
-        let owned = n.offset_clone();
         let r = match lookups {
-            Some(l) => npc_hover_rect_with_lookups(&owned, l),
-            None => npc_hover_rect(&owned),
+            Some(l) => npc_hover_rect_with_lookups_at(n, l, n.net_offset),
+            None => npc_hover_rect_at(n, n.net_offset),
         };
         // `Rectangle.Intersects` (`:44151`) — the 1x1 mouse rect against
         // the frame box; the right/bottom edges are exclusive.
@@ -485,6 +504,20 @@ pub fn mouse_text_pos(
     [x, y]
 }
 
+/// `Main.cs:20536-20608` (`MouseTextInner`): the rarity colour is scaled per
+/// channel and truncated into a `Color` byte:
+/// `new Color((byte)(channel * num3), ...)`, `num3 = mouseTextColor / 255f`.
+/// `t` is `mouseTextColor / 255` already, so quantise each RGB channel from
+/// its base byte through `(byte)(base * t)` and back to the renderer float.
+/// C1001.
+fn hover_tint(color: [f32; 4], t: f32) -> [f32; 4] {
+    let q = |c: f32| -> f32 {
+        let channel = (c * 255.0).round();
+        ((channel * t) as u8) as f32 / 255.0
+    };
+    [q(color[0]), q(color[1]), q(color[2]), t]
+}
+
 /// The pass's draw (`Main.cs:44042`/`:44239` → `MouseTextHackZoom` →
 /// `MouseTextInner` `:20610`): `ChatManager.DrawColorCodedStringWithShadow`
 /// at spread 2 — the four ±2 px black passes then the colour pass, the
@@ -516,7 +549,7 @@ pub fn draw_hover_text(
         color
     };
     let t = pulse.text;
-    let tint = [color[0] * t, color[1] * t, color[2] * t, t];
+    let tint = hover_tint(color, t);
     for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
         text::hud_text(r, lookups, x + dx, y + dy, 1.0, [0.0, 0.0, 0.0, t], label);
     }
@@ -893,7 +926,7 @@ mod tests {
         );
         let (label, color) = remote_player_hover_text(&rp);
         assert_eq!(label, "Bob: 80/100");
-        assert_eq!(color, [1.0, 38.0 / 255.0, 25.0 / 255.0, 1.0]);
+        assert_eq!(color, [1.0, 38.0 / 255.0, 26.0 / 255.0, 1.0]);
         let mut faded = rp.clone();
         faded.stealth = 0.5;
         let mut peers2 = std::collections::HashMap::new();
@@ -951,5 +984,54 @@ mod tests {
             Some(4),
             "an expired invisibility buff no longer hides the peer"
         );
+    }
+
+    /// A05-C0540 — the hover walk applies `nPC.position += netOffset`
+    /// (`Main.cs:44137`/`:44251`) from `n.net_offset` without cloning the
+    /// NPC: the hover box and the pick both shift by the offset.
+    #[test]
+    fn a5_c0540_hover_applies_net_offset_without_cloning() {
+        let mut n = Npc::new(NpcKind::Guide, 100.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        let (w, h) = n.size();
+        let base = Vec2::new(n.x + w * 0.5, n.y + h * 0.5);
+        let unshifted = npc_hover_rect(&n);
+        n.net_offset = Vec2::new(240.0, -80.0);
+        // The unshifted point misses; the shifted point hits.
+        assert_eq!(hovered_npc(std::slice::from_ref(&n), base), None);
+        assert_eq!(
+            hovered_npc(std::slice::from_ref(&n), base + n.net_offset),
+            Some(0)
+        );
+        let shifted = npc_hover_rect_at(&n, n.net_offset);
+        assert_eq!(shifted[0], unshifted[0] + 240.0);
+        assert_eq!(shifted[1], unshifted[1] - 80.0);
+        assert_eq!((shifted[2], shifted[3]), (unshifted[2], unshifted[3]));
+        // Source pin: the per-frame walk no longer clones candidates.
+        let src = include_str!("world_hover.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let walk = &prod[prod.find("fn hovered_npc_in(").unwrap()..];
+        let walk = &walk[..walk.find("\n}").unwrap()];
+        assert!(!walk.contains("offset_clone"));
+        assert!(walk.contains("npc_hover_rect_at(n, n.net_offset)"));
+        assert!(walk.contains("npc_hover_rect_with_lookups_at(n, l, n.net_offset)"));
+    }
+
+    /// C1001 — `MouseTextInner` (`Main.cs:20536-20608`) builds the hover
+    /// colour with a `(byte)` cast per channel, so `150 * 0.5` truncates to
+    /// 75 and `255 * 0.5` to 127 (not the raw 0.5 float).
+    #[test]
+    fn a5_c1001_hover_tint_truncates_like_the_color_byte_cast() {
+        let c = [150.0 / 255.0, 1.0, 0.0, 1.0];
+        let tint = hover_tint(c, 0.5);
+        assert_eq!(tint[0], 75.0 / 255.0);
+        assert_eq!(tint[1], 127.0 / 255.0, "(byte)(255f * 0.5f) = 127");
+        assert_eq!(tint[2], 0.0);
+        assert_eq!(tint[3], 0.5);
+        // At full mouseTextColor the colour is unchanged (255 / 255 = 1).
+        let full = hover_tint([1.0, 200.0 / 255.0, 10.0 / 255.0, 1.0], 1.0);
+        assert_eq!(full[0], 1.0);
+        assert!((full[1] - 200.0 / 255.0).abs() < 1e-6);
+        assert!((full[2] - 10.0 / 255.0).abs() < 1e-6);
     }
 }

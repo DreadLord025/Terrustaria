@@ -159,8 +159,13 @@ fn slot_center(p: &Projectile) -> Vec2 {
 /// is the host's `target` player centre (the single-player port folds
 /// every `Main.player[target]` to the local player).
 ///
-/// RNG census (the dust BODIES skip, every gate + the `Dust.NewDust`
-/// internal draws stay — `new_dust_direct_draws`, `Dust.cs:177-197`):
+/// RNG census (the hold/flight dust gate + per-type internals): every gate
+/// and the `Dust.NewDust` internal draws stay — `new_dust_direct_draws`
+/// (`Dust.cs:177-197`) in the draw-only [`ai_tower_orb`], or the real
+/// bodies through `proj_trail_dust::trail_539_host/flight`,
+/// `trail_573_host/flight`, `trail_574_host` in the dust-wired
+/// [`ai_tower_orb_dust`] (A05 C0403: the pool then applies the C#
+/// off-screen cull / pressure bands to the internals):
 /// - 539 hold: `Next(12)` (`:33859`) + on the taken arm the six
 ///   `Dust.NewDust(Center, 8, 8, 180)` internals (`:33861`); release:
 ///   `Next(2)` (`:33975`) + the 180 internals (`:33977`) + `Next(50)`
@@ -181,6 +186,51 @@ pub(crate) fn ai_tower_orb(
     expert: bool,
     local_owner: u8,
     rng: &mut dyn DropRng,
+) {
+    ai_tower_orb_core(p, world, host, target_player, expert, local_owner, rng, None);
+}
+
+/// A05 C0403 — the dust-wired entry: the tick's live pool/ctx let the
+/// 539/573/574 hold + flight trails spawn REAL dust bodies (types 180/176/
+/// 242) through `proj_trail_dust::trail_*`, so the pool applies the C#
+/// `Dust.NewDust` off-screen cull and pressure-band draws
+/// (`Dust.cs:102-155`) instead of the unconditional `new_dust_direct_draws`
+/// fallback. The `UpdateProjectiles` aiStyle-102 dispatch in `projectile.rs`
+/// should call this passing `dust` / `dust_ctx` (cross-file call-site).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ai_tower_orb_dust(
+    p: &mut Projectile,
+    world: &World,
+    host: Option<(usize, &Npc)>,
+    target_player: Option<(f32, f32)>,
+    expert: bool,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    ai_tower_orb_core(
+        p,
+        world,
+        host,
+        target_player,
+        expert,
+        local_owner,
+        rng,
+        Some((dust, dust_ctx)),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ai_tower_orb_core(
+    p: &mut Projectile,
+    world: &World,
+    host: Option<(usize, &Npc)>,
+    target_player: Option<(f32, f32)>,
+    expert: bool,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    mut dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
 ) {
     // `:33790-33821` — the per-kind parameter table.
     // (host type, release tick, accel x/y, speed, !flag49 drag+accel,
@@ -234,7 +284,15 @@ pub(crate) fn ai_tower_orb(
         // `:33857-33910` — the per-kind hold-state dust + frames.
         match p.kind {
             539 => {
-                if rng.next_range(0, 12) == 0 {
+                if let Some((dust, ctx)) = dust.as_mut() {
+                    crate::proj_trail_dust::trail_539_host(
+                        slot_center(p),
+                        rng,
+                        &mut **dust,
+                        &**ctx,
+                        world,
+                    );
+                } else if rng.next_range(0, 12) == 0 {
                     // `:33861` — Dust.NewDust(Center, 8, 8, 180): the six
                     // internal draws (body skipped).
                     crate::projectile_ai_201_210::new_dust_direct_draws(rng, 180, 8, 8);
@@ -250,7 +308,17 @@ pub(crate) fn ai_tower_orb(
                 p.rot = p.vel.x * 0.1;
             }
             573 => {
-                if rng.next_range(0, 2) == 0 {
+                if let Some((dust, ctx)) = dust.as_mut() {
+                    let center = slot_center(p);
+                    crate::proj_trail_dust::trail_573_host(
+                        center,
+                        p.vel,
+                        rng,
+                        &mut **dust,
+                        &**ctx,
+                        world,
+                    );
+                } else if rng.next_range(0, 2) == 0 {
                     // `:33881` — Dust.NewDust(Center, 8, 8, 242): six
                     // internals + the per-type Next(-10,6) (body skipped).
                     crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
@@ -258,7 +326,17 @@ pub(crate) fn ai_tower_orb(
                 p.alpha = 255;
             }
             574 => {
-                if rng.next_range(0, 10) == 0 {
+                if let Some((dust, ctx)) = dust.as_mut() {
+                    let center = slot_center(p);
+                    crate::proj_trail_dust::trail_574_host(
+                        center,
+                        p.vel,
+                        rng,
+                        &mut **dust,
+                        &**ctx,
+                        world,
+                    );
+                } else if rng.next_range(0, 10) == 0 {
                     // `:33893` — Dust.NewDust(Center, 8, 8, 242): six
                     // internals + the per-type Next(-10,6) (body skipped).
                     crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
@@ -359,21 +437,51 @@ pub(crate) fn ai_tower_orb(
                     p.frame = 0;
                 }
             }
-            if rng.next_range(0, 2) == 0 {
-                // `:33977` — Dust.NewDust(base.position, width, height, 180)
-                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 180, p.w as i32, p.h as i32);
-                let _ = rng.next_range(0, 50); // `:33979` scale bump
-                let _ = rng.next_float(); // `:33983` fadeIn
-            }
-            if rng.next_range(0, 3) == 0 {
-                // `:33987` — Dust.NewDust(base.position, width, height, 176)
-                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 176, p.w as i32, p.h as i32);
-                let _ = rng.next_range(0, 50); // `:33989` scale bump
-                let _ = rng.next_float(); // `:33993` fadeIn
+            if let Some((dust, ctx)) = dust.as_mut() {
+                crate::proj_trail_dust::trail_539_flight(
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    rng,
+                    &mut **dust,
+                    &**ctx,
+                    world,
+                );
+            } else {
+                if rng.next_range(0, 2) == 0 {
+                    // `:33977` — Dust.NewDust(base.position, width, height, 180)
+                    crate::projectile_ai_201_210::new_dust_direct_draws(
+                        rng,
+                        180,
+                        p.w as i32,
+                        p.h as i32,
+                    );
+                    let _ = rng.next_range(0, 50); // `:33979` scale bump
+                    let _ = rng.next_float(); // `:33983` fadeIn
+                }
+                if rng.next_range(0, 3) == 0 {
+                    // `:33987` — Dust.NewDust(base.position, width, height, 176)
+                    crate::projectile_ai_201_210::new_dust_direct_draws(
+                        rng,
+                        176,
+                        p.w as i32,
+                        p.h as i32,
+                    );
+                    let _ = rng.next_range(0, 50); // `:33989` scale bump
+                    let _ = rng.next_float(); // `:33993` fadeIn
+                }
             }
         }
         573 => {
-            if rng.next_range(0, 4) == 0 {
+            if let Some((dust, ctx)) = dust.as_mut() {
+                crate::proj_trail_dust::trail_573_flight(
+                    slot_center(p),
+                    rng,
+                    &mut **dust,
+                    &**ctx,
+                    world,
+                );
+            } else if rng.next_range(0, 4) == 0 {
                 // `:34000` — Dust.NewDust(Center, 8, 8, 242) (body skipped).
                 crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
             }
@@ -802,7 +910,11 @@ pub(crate) fn ai_nebula_sphere(
 /// slot arm) — the dispatch writes `[ai[1]] = who_am_i` after the call
 /// when the return leg ran (`ai[0] == 1` and the slot still active, the
 /// C# write's position between the host gate and the catch kill).
-/// ZERO `Main.rand` draws.
+/// RNG: the outbound wait / homing / latch draws nothing; the blocked-move
+/// arm draws, through the dust-wired [`ai_mechanic_wrench_dust`] entry, the
+/// cut prologue's unconditional `Next(3)` (`:17964`) plus `HitTiles`' dust
+/// (`:19568`). The draw-only [`ai_mechanic_wrench`] wrapper keeps the old
+/// signature for callers without a tick stream (no prologue/HitTiles).
 ///
 /// Movement: the 582 rides `HandleMovement`'s aiStyle-109 arm
 /// (`:19531-19592`) — the tile bounce (reverse BOTH axes + `ai[0] = 1` +
@@ -811,8 +923,53 @@ pub(crate) fn ai_nebula_sphere(
 /// NOT call `kill_step` for it.
 pub(crate) fn ai_mechanic_wrench(
     p: &mut Projectile,
-    world: &World,
+    world: &mut World,
     host: Option<&Npc>,
+) {
+    ai_mechanic_wrench_core(p, world, host, None);
+}
+
+/// A05 C0404 — the stream/dust-wired entry. When the blocked-move `flag`
+/// fires, `HandleMovement` runs the shared cut prologue (`:17926-18001`: the
+/// 484 walk, the unconditional `Next(3)`, the CrackedBricks walk on a 0
+/// roll) and the aiStyle-109 `Collision.HitTiles(position, velocity, width,
+/// height)` dust (`:19568`) BEFORE the `:19583-19591` bounce/latch/sound.
+/// The `UpdateProjectiles` aiStyle-109 dispatch in `projectile.rs` should
+/// call this passing the tick's `local_owner`/`rng`/`dust`/`dust_ctx`
+/// (cross-file call-site).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ai_mechanic_wrench_dust(
+    p: &mut Projectile,
+    world: &mut World,
+    host: Option<&Npc>,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    let mut gen_rng = world.frame_rng.clone();
+    ai_mechanic_wrench_core(
+        p,
+        world,
+        host,
+        Some((local_owner, rng, &mut gen_rng, dust, dust_ctx)),
+    );
+    world.frame_rng = gen_rng;
+}
+
+type WrenchMove<'a> = (
+    u8,
+    &'a mut dyn DropRng,
+    &'a mut tr_core::UnifiedRandom,
+    &'a mut tr_core::particles::DustPool,
+    &'a tr_core::particles::SpawnCtx,
+);
+
+fn ai_mechanic_wrench_core(
+    p: &mut Projectile,
+    world: &mut World,
+    host: Option<&Npc>,
+    mut extra: Option<WrenchMove<'_>>,
 ) {
     // `:34595-34598` — the speed latch.
     if p.local_ai[1] == 0.0 {
@@ -825,7 +982,7 @@ pub(crate) fn ai_mechanic_wrench(
             p.ai[0] = 1.0;
             p.local_ai[0] = 0.0;
             // `:34606`'s return: the spin does NOT run this tick.
-            wrench_movement(p, world);
+            wrench_movement(p, world, extra.as_mut());
             return;
         }
     } else if p.ai[0] == 1.0 {
@@ -836,7 +993,7 @@ pub(crate) fn ai_mechanic_wrench(
             // `HandleMovement` after `AI()` (`:17025`), so integrate the
             // movement this tick too.
             kill(p);
-            wrench_movement(p, world);
+            wrench_movement(p, world, extra.as_mut());
             return;
         }
         let h = host.unwrap();
@@ -855,7 +1012,7 @@ pub(crate) fn ai_mechanic_wrench(
             // `:34624`'s `Kill(); return;` — `HandleMovement` still runs
             // after `AI()` (`:17025`), so integrate the movement too.
             kill(p);
-            wrench_movement(p, world);
+            wrench_movement(p, world, extra.as_mut());
             return;
         }
         value9 = crate::bow_launch::safe_normalize(value9, Vec2::ZERO);
@@ -864,22 +1021,25 @@ pub(crate) fn ai_mechanic_wrench(
     }
     // `:34631` — the shared spin.
     p.rot += std::f32::consts::PI / 10.0;
-    wrench_movement(p, world);
+    wrench_movement(p, world, extra.as_mut());
 }
 
 /// `HandleMovement`'s aiStyle-109 arm (`Projectile.cs:19531-19592`) for
 /// the 582: the tile probe reverses BOTH axes from `lastVelocity` and
 /// arms the return (`ai[0] = 1`, `:19583-19588`), plays the Dig thud
 /// (`PlaySound(0, …)`, `:19591`) and sets netUpdate; the post-bounce
-/// velocity integrates (`UpdatePosition`, `:20466`). The port's
-/// `collides_rect` stand-in for `Collision.TileCollision` (the
-/// `ai_boomerang` recorded deviation) probes the C# `GetCollisionParams`
-/// 582 box (`:20017-20021`): a centred 8x8 rect at `pos + (6, 6)`
-/// (`Center - (8, 8) * 0.5`, `:17602-17603`), NOT the 20x20 row box.
+/// velocity integrates (`UpdatePosition`, `:20466`). The blocked-move box
+/// uses the C# `GetCollisionParams` 582 probe (`:20017-20021`): a centred
+/// 8x8 rect at `pos + (6, 6)` (`Center - (8, 8) * 0.5`, `:17602-17603`),
+/// NOT the 20x20 row box.
 /// No world-bound term: `HandleMovement`'s `:17916` bounds flag is
 /// `aiStyle == 3` only — the out-of-world guard (`:16718`) despawns the
 /// 582 instead of bouncing it.
-fn wrench_movement(p: &mut Projectile, world: &World) {
+fn wrench_movement(
+    p: &mut Projectile,
+    world: &mut World,
+    cut: Option<&mut WrenchMove<'_>>,
+) {
     if p.tile_collide {
         let last = p.vel;
         let (cw, ch, ox, oy) = p.collision_params();
@@ -888,6 +1048,42 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, cx0 + last.x, cy0, cw, ch);
         let hit_y = crate::player::collides_rect(world, cx0, cy0 + last.y, cw, ch);
         if hit_x || hit_y {
+            // A05 C0404 — `:17865` `TileCollision` clips the velocity before
+            // the blocked arm; the cut prologue (`:17926-18001`) and
+            // `HitTiles` (`:19568`) read that clipped velocity.
+            let tc = crate::collision::tile_collision(
+                world,
+                [cx0, cy0],
+                [last.x, last.y],
+                cw,
+                ch,
+                true,
+                true,
+            );
+            p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+            if let Some((local_owner, rng, gen_rng, dust, dust_ctx)) = cut {
+                // `:17926-18001` — the 484 walk, the unconditional `Next(3)`
+                // (short-circuit head) and the CrackedBricks walk on a 0 roll.
+                crate::projectile_ai_91_100::blocked_move_cut_prologue(
+                    p,
+                    world,
+                    *local_owner,
+                    &mut **rng,
+                );
+                // `:19568` — the aiStyle-109 group's `Collision.HitTiles
+                // (position, velocity, width, height)`.
+                crate::projectile_ai_boulder::hit_tiles_dust(
+                    world,
+                    p.pos,
+                    p.vel,
+                    p.w as i32,
+                    p.h as i32,
+                    &mut **rng,
+                    &mut **gen_rng,
+                    &mut **dust,
+                    &**dust_ctx,
+                );
+            }
             // `:19583-19588` — reverse both axes, arm the return.
             p.vel = -last;
             p.ai[0] = 1.0;
@@ -1860,20 +2056,20 @@ mod tests {
     /// return arms (ai[0] = 1) and the spin skips that tick.
     #[test]
     fn w4_d11_109_the_wrench_waits_then_arms_the_return() {
-        let w = world();
+        let mut w = world();
         let mut p = proj(582);
         p.vel = Vec2::new(6.0, 0.0);
-        ai_mechanic_wrench(&mut p, &w, None);
+        ai_mechanic_wrench(&mut p, &mut w, None);
         assert_eq!(p.local_ai[1], 6.0, "the speed latch");
         assert_eq!(p.local_ai[0], 1.0);
         assert!((p.rot - std::f32::consts::PI / 10.0).abs() < 1e-6, "the spin");
         for _ in 0..29 {
-            ai_mechanic_wrench(&mut p, &w, None);
+            ai_mechanic_wrench(&mut p, &mut w, None);
         }
         assert_eq!(p.local_ai[0], 30.0);
         assert_eq!(p.ai[0], 0.0, "still outbound at 30");
         let rot_before = p.rot;
-        ai_mechanic_wrench(&mut p, &w, None);
+        ai_mechanic_wrench(&mut p, &mut w, None);
         assert_eq!(p.ai[0], 1.0, "localAI[0] > 30 arms the return");
         assert_eq!(p.local_ai[0], 0.0, "the counter reset");
         assert_eq!(p.rot, rot_before, ":34606's return skips the spin");
@@ -1884,11 +2080,11 @@ mod tests {
     /// latched speed (0.04), and kills inside the latch radius.
     #[test]
     fn w4_d11_109_the_return_homes_the_mechanic() {
-        let w = world();
+        let mut w = world();
         let mut p = proj(582);
         p.ai[0] = 1.0;
         p.local_ai[1] = 6.0;
-        ai_mechanic_wrench(&mut p, &w, None);
+        ai_mechanic_wrench(&mut p, &mut w, None);
         assert!(!p.active, "no host -> Kill");
         let mut p = proj(582);
         p.pos = Vec2::new(1000.0, 1000.0);
@@ -1901,7 +2097,7 @@ mod tests {
         let mut h = host_npc(crate::npc::NpcKind::Mechanic, 1200.0, 0.0);
         let (_, nh) = h.size();
         h.y = p.pos.y + p.h * 0.5 - nh * 0.5;
-        ai_mechanic_wrench(&mut p, &w, Some(&h));
+        ai_mechanic_wrench(&mut p, &mut w, Some(&h));
         assert!(p.active);
         assert!(!p.tile_collide, ":34619");
         // The lerp: vel = lerp((6,0), (6,0), 0.04) = (6,0) (already aimed).
@@ -1917,7 +2113,7 @@ mod tests {
         let (nw, nh) = h.size();
         h.x = p.pos.x + p.w * 0.5 + 2.0 - nw * 0.5;
         h.y = p.pos.y + p.h * 0.5 - nh * 0.5;
-        ai_mechanic_wrench(&mut p, &w, Some(&h));
+        ai_mechanic_wrench(&mut p, &mut w, Some(&h));
         assert!(!p.active, "inside the latch radius -> Kill");
     }
 
@@ -1939,7 +2135,7 @@ mod tests {
         // at x = 1760.
         p.pos = Vec2::new(110.0 * 16.0 - 16.0, 50.0 * 16.0);
         p.vel = Vec2::new(6.0, 0.0);
-        ai_mechanic_wrench(&mut p, &w, None);
+        ai_mechanic_wrench(&mut p, &mut w, None);
         assert_eq!(p.vel, Vec2::new(-6.0, 0.0), "the X reversal");
         assert_eq!(p.ai[0], 1.0, "the return arms");
         assert!(p.net_update, ":19590");
@@ -1950,7 +2146,7 @@ mod tests {
         let mut p = proj(582);
         p.pos = Vec2::new(1738.0, 50.0 * 16.0);
         p.vel = Vec2::new(6.0, 0.0);
-        ai_mechanic_wrench(&mut p, &w, None);
+        ai_mechanic_wrench(&mut p, &mut w, None);
         assert_eq!(p.vel, Vec2::new(6.0, 0.0), "the centred 8x8 probe clears the wall");
         assert_eq!(p.ai[0], 0.0, "no bounce, no return armed");
         assert_eq!(p.pos.x, 1744.0, "the velocity integrates");
@@ -1959,7 +2155,7 @@ mod tests {
         let mut p = proj(582);
         p.pos = Vec2::new(0.0, 0.0);
         p.vel = Vec2::new(-6.0, 0.0);
-        ai_mechanic_wrench(&mut p, &w, None);
+        ai_mechanic_wrench(&mut p, &mut w, None);
         assert_eq!(p.vel, Vec2::new(-6.0, 0.0), "no world-bounds reflection");
         assert_eq!(p.ai[0], 0.0, "no return armed at the world edge");
     }
@@ -2288,6 +2484,191 @@ mod tests {
             crate::bow_launch::safe_normalize(Vec2::ZERO, Vec2::ZERO),
             Vec2::ZERO,
             "zero -> the default (the caller's UnitY fallback)"
+        );
+    }
+
+    /// A05 C0403 — the dust-wired 102 entry spawns real trail bodies
+    /// (`trail_539_host`: type 180 pinned to Center, noGravity) and the
+    /// pool's off-screen cull (`Dust.cs:102-108`) suppresses the six
+    /// NewDust internals on a taken gate; the 574 host gate spawns its
+    /// type-242 body carrying the slot velocity at scale 1.5.
+    #[test]
+    fn a5_c0403_tower_orb_dust_spawns_bodies_and_pool_culls_offscreen() {
+        let w = world();
+        let ctx = dust_ctx(&w);
+        let mut h = host_npc(crate::npc::NpcKind::StardustJellyfishBig, 800.0, 400.0);
+        h.old_pos[1] = Vec2::new(800.0, 400.0); // no host drag
+        let mut p = proj(539);
+        p.pos = Vec2::new(600.0, 400.0);
+        let center = slot_center(&p);
+        let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_tower_orb_dust(
+            &mut p,
+            &w,
+            Some((0, &h)),
+            Some((900.0, 400.0)),
+            false,
+            0,
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one type-180 body (`:33861`)");
+        assert_eq!(active[0].dust_type, 180);
+        assert_eq!(active[0].position, center, "pinned to Center");
+        assert!(active[0].no_gravity);
+        assert_eq!(rng.ranges.len(), 1 + 6, "Next(12) gate + six NewDust internals");
+
+        // Off-screen ctx: the gate still draws Next(12); the culled NewDust
+        // spends zero internals and spawns no body.
+        let off_ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::new(5000.0, 5000.0),
+            screen_size: Vec2::new(1280.0, 720.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut p = proj(539);
+        p.pos = Vec2::new(600.0, 400.0);
+        let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_tower_orb_dust(
+            &mut p,
+            &w,
+            Some((0, &h)),
+            Some((900.0, 400.0)),
+            false,
+            0,
+            &mut rng,
+            &mut dust,
+            &off_ctx,
+        );
+        assert_eq!(rng.ranges, vec![(0, 12)], "the cull suppresses the internals");
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
+
+        // 574 host phase: the Next(10) gate is taken (CensusRng returns min
+        // 0) -> one type-242 body pinned to Center, slot velocity = post-
+        // accel p.vel, scale 1.5; the host lock still pins timeLeft = 2.
+        let hf = host_npc(crate::npc::NpcKind::NebulaFloater, 800.0, 400.0);
+        let mut p = proj(574);
+        p.pos = Vec2::new(600.0, 400.0);
+        p.vel = Vec2::new(1.5, -0.5);
+        let center = slot_center(&p);
+        let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_tower_orb_dust(
+            &mut p,
+            &w,
+            Some((0, &hf)),
+            Some((900.0, 400.0)),
+            false,
+            0,
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one type-242 body (`:33893`)");
+        assert_eq!(active[0].dust_type, 242);
+        assert_eq!(active[0].position, center);
+        assert_eq!(active[0].velocity, p.vel, "carries the slot velocity");
+        assert_eq!(active[0].scale, 1.5);
+        assert!(active[0].no_gravity);
+        assert_eq!(p.time_left, 2, "the 574 host lock still runs (`:33830`)");
+    }
+
+    /// A05 C0404 — the blocked 582 move runs the shared cut prologue
+    /// (`:17926-18001`: 484 walk + unconditional Next(3) + CrackedBricks on
+    /// roll 0) and `Collision.HitTiles` dust (`:19568`) before the bounce.
+    #[test]
+    fn a5_c0404_wrench_blocked_move_runs_cut_prologue_and_hit_tiles() {
+        struct RollRng {
+            roll: i32,
+            ranges: Vec<(i32, i32)>,
+            ur: tr_core::UnifiedRandom,
+        }
+        impl DropRng for RollRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                self.roll.clamp(min, max - 1)
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+            fn as_unified_random(&mut self) -> Option<&mut tr_core::UnifiedRandom> {
+                Some(&mut self.ur)
+            }
+        }
+        fn put(w: &mut World, x: i32, y: i32, kind: u16) {
+            let i = w.index(x, y);
+            w.tiles[i] = tr_core::tile::Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut w = world();
+        // Wall column at tile x=110 (px 1760); the 582 probe hits at pos
+        // (1744, 800) with vel +6, clipping velocity.x to 2.
+        for ty in 49..=52 {
+            put(&mut w, 110, ty, 2);
+        }
+        // The cut box at pos (1744,800) + clipped vel (2,0) covers cols
+        // 109..110, rows 49..51: place the 484 and a cracked brick there.
+        put(&mut w, 109, 50, 484);
+        put(&mut w, 109, 51, 481);
+        let mut p = proj(582);
+        p.pos = Vec2::new(1744.0, 800.0);
+        p.vel = Vec2::new(6.0, 0.0);
+        p.friendly = true;
+        p.damage = 10;
+        p.owner = 0;
+        let ctx = dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = RollRng {
+            roll: 1,
+            ranges: Vec::new(),
+            ur: tr_core::UnifiedRandom::new(1),
+        };
+        ai_mechanic_wrench_dust(&mut p, &mut w, None, 0, &mut rng, &mut dust, &ctx);
+        assert_eq!(p.vel, Vec2::new(-6.0, 0.0), "the bounce reverses lastVelocity");
+        assert_eq!(p.ai[0], 1.0, "the return arms");
+        assert!(p.net_update, ":19590");
+        assert!(p.wants_sound.is_some(), "the Dig thud");
+        assert!(p.wants_cut_kill_drops.iter().any(|k| k.kind == 484), "484 cut");
+        assert!(
+            w.tile(109, 51).is_some_and(|t| t.active()),
+            "roll 1 keeps the cracked brick"
+        );
+        assert_eq!(rng.ranges.first(), Some(&(0, 3)), "the unconditional Next(3)");
+        // HitTiles' tile dust draws and bodies ride the concrete UnifiedRandom
+        // stream (`DropRng::as_unified_random`), not the scripted range list.
+        assert!(dust.slots().iter().any(|d| d.active), "HitTiles effect dust");
+
+        // Roll 0 cuts the cracked brick too.
+        let mut w2 = world();
+        for ty in 49..=52 {
+            put(&mut w2, 110, ty, 2);
+        }
+        put(&mut w2, 109, 50, 484);
+        put(&mut w2, 109, 51, 481);
+        let mut p = proj(582);
+        p.pos = Vec2::new(1744.0, 800.0);
+        p.vel = Vec2::new(6.0, 0.0);
+        p.friendly = true;
+        p.damage = 10;
+        p.owner = 0;
+        let ctx2 = dust_ctx(&w2);
+        let mut dust2 = tr_core::particles::DustPool::new();
+        let mut rng2 = RollRng {
+            roll: 0,
+            ranges: Vec::new(),
+            ur: tr_core::UnifiedRandom::new(2),
+        };
+        ai_mechanic_wrench_dust(&mut p, &mut w2, None, 0, &mut rng2, &mut dust2, &ctx2);
+        assert!(
+            w2.tile(109, 51).is_some_and(|t| !t.active()),
+            "roll 0 cuts the 481"
         );
     }
 }

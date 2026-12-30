@@ -62,18 +62,49 @@ pub(crate) fn can_dryad_play_stardew_animation_slot(
 }
 
 /// `Player.ConsumeItem(5275, reverseOrder: true)` (`Player.cs:9338-9377`):
-/// one cola off the LAST matching inventory cell (the C# walks 57 → 0; the
-/// port's grid is 0..49, the reverse walk 49..0). A drained cell turns to
-/// air (`SetDefaults(0)`). Returns whether one was consumed. The void-bag
-/// arm (`includeVoidBag`) is false here — the C# call passes only
-/// `reverseOrder`.
-fn consume_one_cola(inventory: &mut [crate::item::ItemSlot]) -> bool {
-    for slot in inventory.iter_mut().rev() {
-        if slot.count > 0 && slot.kind == 5275 {
-            slot.count -= 1;
-            if slot.count == 0 {
-                *slot = crate::item::EMPTY_SLOT;
-            }
+/// one cola off the LAST matching cell of the 58 carry slots in the C#
+/// reverse order `i = 57 .. 0` — ammo `57..54`, coins `53..50`, grid `49..0`
+/// (`Player.inventory[58]`, `Player.cs:1560`). A drained cell turns to air
+/// (`SetDefaults(0)`), which also clears its favorite flag (`Item.cs:41237`);
+/// the port stores favorites positionally in `App.favorite_slots` using the
+/// same vanilla index space (`inv::coin_slot_index` 50..54,
+/// `inv::ammo_slot_index` 54..58), so the emptied cell's key is pruned.
+/// Returns whether one was consumed. The void-bag arm (`includeVoidBag`) is
+/// false here — the C# call passes only `reverseOrder`.
+fn take_cola_slot(
+    slot: &mut crate::item::ItemSlot,
+    fav_idx: usize,
+    favorite_slots: &mut Vec<usize>,
+) -> bool {
+    if slot.count > 0 && slot.kind == 5275 {
+        slot.count -= 1;
+        if slot.count == 0 {
+            *slot = crate::item::EMPTY_SLOT;
+            favorite_slots.retain(|&f| f != fav_idx);
+        }
+        return true;
+    }
+    false
+}
+
+fn consume_one_cola(
+    inventory: &mut [crate::item::ItemSlot],
+    coins: &mut [crate::item::ItemSlot],
+    ammo: &mut [crate::item::ItemSlot],
+    favorite_slots: &mut Vec<usize>,
+) -> bool {
+    for (k, slot) in ammo.iter_mut().enumerate().rev() {
+        if take_cola_slot(slot, crate::inv::ammo_slot_index(k), favorite_slots) {
+            return true;
+        }
+    }
+    for (k, slot) in coins.iter_mut().enumerate().rev() {
+        if take_cola_slot(slot, crate::inv::coin_slot_index(k), favorite_slots) {
+            return true;
+        }
+    }
+    for (i, slot) in inventory.iter_mut().enumerate().rev() {
+        if take_cola_slot(slot, i, favorite_slots) {
             return true;
         }
     }
@@ -105,7 +136,12 @@ pub fn dryad_do_stardew_valley_bit(app: &mut App) -> bool {
     app.prevent_joja_cola_dialog = true;
     app.reroll_dryad_text = 2;
     // `:41354` — `Main.LocalPlayer.ConsumeItem(5275, reverseOrder: true)`.
-    consume_one_cola(&mut app.inventory);
+    consume_one_cola(
+        &mut app.inventory,
+        &mut app.equip.coins,
+        &mut app.equip.ammo,
+        &mut app.favorite_slots,
+    );
     // `:41355-41362` — `if (netMode == 1) NetMessage.SendData(144); else
     // NPC.HaveDryadDoStardewAnimation();` — the client asks the host, the
     // host / single-player runs the animation directly.
@@ -348,17 +384,61 @@ mod tests {
     #[test]
     fn f30_the_cola_consumes_from_the_last_cell() {
         let mut inv = vec![crate::item::EMPTY_SLOT; 50];
+        let mut coins = [crate::item::EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [crate::item::EMPTY_SLOT; crate::inv::AMMO];
+        let mut favs = Vec::new();
         inv[2] = crate::item::ItemSlot { kind: 5275, name: "", count: 1, prefix: 0 };
         inv[40] = crate::item::ItemSlot { kind: 5275, name: "", count: 2, prefix: 0 };
-        assert!(consume_one_cola(&mut inv));
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
         assert_eq!(inv[40].count, 1, "the last cell drains first");
         assert_eq!(inv[2].count, 1, "the earlier cell untouched");
-        assert!(consume_one_cola(&mut inv));
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
         assert_eq!(inv[40].count, 0, "the last cell aired");
         assert_eq!(inv[40].kind, 0, "SetDefaults(0)");
-        assert!(consume_one_cola(&mut inv));
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
         assert_eq!(inv[2].count, 0, "then the earlier cell");
-        assert!(!consume_one_cola(&mut inv), "no cola left");
+        assert!(!consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs), "no cola left");
+    }
+
+    /// A5 C0237 — `Player.ConsumeItem(5275, reverseOrder: true)`
+    /// (`Player.cs:9343-9359`) walks `i = 57 .. 0` over the full carry
+    /// inventory: ammo[3..0] (57..54), coins[3..0] (53..50), then grid[49..0];
+    /// a drained cell's `SetDefaults(0)` clears its favorite (`Item.cs:41237`),
+    /// so the emptied slot's `App.favorite_slots` key (vanilla numbering) goes
+    /// too, while a remaining stack keeps its star.
+    #[test]
+    fn a5_c0237_cola_consumes_from_ammo_coins_then_grid_and_clears_favorite() {
+        let mut inv = vec![crate::item::EMPTY_SLOT; 50];
+        let mut coins = [crate::item::EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [crate::item::EMPTY_SLOT; crate::inv::AMMO];
+        let cola = |count| crate::item::ItemSlot { kind: 5275, name: "", count, prefix: 0 };
+        inv[49] = cola(1);
+        inv[0] = cola(2);
+        coins[2] = cola(1);
+        ammo[1] = cola(1);
+        // Favorites in the vanilla key space: grid 0/49, coin 52, ammo 55.
+        let mut favs = vec![0usize, 49, crate::inv::coin_slot_index(2), crate::inv::ammo_slot_index(1)];
+        // 57..54: ammo[1] (55) is the highest cola cell.
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
+        assert_eq!(ammo[1].kind, 0, "ammo[1] (inventory[55]) drained first");
+        assert!(!favs.contains(&crate::inv::ammo_slot_index(1)), "favorite cleared with SetDefaults(0)");
+        assert_eq!(inv[49].count, 1, "grid untouched while ammo has a cola");
+        // 53..50: coins[2] (52) next.
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
+        assert_eq!(coins[2].kind, 0, "coins[2] (inventory[52]) second");
+        assert!(!favs.contains(&crate::inv::coin_slot_index(2)));
+        // 49..0: grid[49] (count 1) drains and clears its favorite.
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
+        assert_eq!(inv[49].kind, 0);
+        assert!(!favs.contains(&49), "grid favorite cleared");
+        // grid[0] still has a stack: decrement keeps the star.
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
+        assert_eq!(inv[0].count, 1);
+        assert!(favs.contains(&0), "a partial stack keeps its favorite");
+        assert!(consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
+        assert_eq!(inv[0].kind, 0);
+        assert!(!favs.contains(&0), "the emptied stack's favorite is cleared");
+        assert!(!consume_one_cola(&mut inv, &mut coins, &mut ammo, &mut favs));
     }
 
     /// `NPCChatPanel.OverrideChatTextWithShenanigans` (`NPCChatPanel.cs:197-215`):

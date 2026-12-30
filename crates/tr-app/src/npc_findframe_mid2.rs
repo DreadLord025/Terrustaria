@@ -193,6 +193,23 @@ impl Default for FrameInput {
 
 /// `NPC.FindFrame` (`NPC.cs:67548`) for the slice-2 kinds — one tick.
 pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInput) {
+    find_frame_mid2_with_env(
+        kind,
+        s,
+        i,
+        &crate::npc_findframe_extra3::FrameEnv::default(),
+    )
+}
+
+/// C0835 — [`find_frame_mid2`] with the live `FrameEnv` (`Main.netMode`).
+/// The Steampunker arm passes it to `humanoid_town_pose_full`
+/// (`NPC.cs:70142`/`:70154`/`:70260`/`:70288` client gates).
+pub fn find_frame_mid2_with_env(
+    kind: FindFrameMid2Kind,
+    s: &mut FrameState,
+    i: &FrameInput,
+    env: &crate::npc_findframe_extra3::FrameEnv,
+) {
     let count = kind.frame_count();
     match kind {
         // `case 166` (`NPC.cs:76570-76616`): the Swamp Thing's three
@@ -436,7 +453,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                         4,
                         crate::npc_ai_town::attack_time(178),
                         true,
-                        &crate::npc_findframe_extra3::FrameEnv::default(),
+                        env,
                     )
                 {
                     s.row = row;
@@ -857,5 +874,33 @@ mod tests {
         let walk = FrameInput { vx: 1.0, ..input(1.0, 0.0) };
         find_frame_mid2(FindFrameMid2Kind::Steampunker, &mut s, &walk);
         assert_eq!(s.row, 2, "ai[0] == 0 walk starts at row 2");
+    }
+
+    /// C0835 — `NPC.cs:70142`/`:70154`/`:70232`/`:70260`: on a `Main.netMode == 1`
+    /// client the Steampunker talk/nod strips use the client arms (num60 - 2 /
+    /// num60 - 4) instead of the single-player emote row 0.
+    #[test]
+    fn a5_c0835_steampunker_pose_uses_frame_env_net_mode() {
+        use crate::npc_findframe_extra3::FrameEnv;
+        let sp = FrameEnv::default();
+        let client = FrameEnv { net_mode: 1, rand_next20_zero: false };
+        let talk = FrameInput { ai: [3.0, 0.0, 0.0, 0.0], ..input(0.0, 0.0) };
+        let mut c = FrameState { counter: 319.0, ..Default::default() };
+        find_frame_mid2_with_env(FindFrameMid2Kind::Steampunker, &mut c, &talk, &client);
+        assert_eq!((c.row, c.counter), (17, 320.0), "client talk at 320");
+        let mut p = FrameState { counter: 319.0, ..Default::default() };
+        find_frame_mid2_with_env(FindFrameMid2Kind::Steampunker, &mut p, &talk, &sp);
+        assert_eq!((p.row, p.counter), (0, 320.0), "SP talk at 320 is the emote arm");
+        let nod = FrameInput { ai: [16.0, 0.0, 0.0, 0.0], ..input(0.0, 0.0) };
+        let mut cn = FrameState { counter: 39.0, ..Default::default() };
+        find_frame_mid2_with_env(FindFrameMid2Kind::Steampunker, &mut cn, &nod, &client);
+        assert_eq!((cn.row, cn.counter), (15, 40.0), "client nod at 40");
+        let mut pn = FrameState { counter: 39.0, ..Default::default() };
+        find_frame_mid2_with_env(FindFrameMid2Kind::Steampunker, &mut pn, &nod, &sp);
+        assert_eq!((pn.row, pn.counter), (0, 40.0), "SP nod at 40 is the emote arm");
+        // The default wrapper stays single-player-compatible.
+        let mut w = FrameState { counter: 319.0, ..Default::default() };
+        find_frame_mid2(FindFrameMid2Kind::Steampunker, &mut w, &talk);
+        assert_eq!(w.row, 0);
     }
 }

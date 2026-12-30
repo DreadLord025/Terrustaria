@@ -573,6 +573,12 @@ pub(crate) struct Ambience {
     /// instead of drawing the scheduler stream, keeping the entity's
     /// attributes reproducible for screenshots.
     pinned_seed: Option<i32>,
+    /// A5-C0160 — `Main.netMode` for the `AmbientSky` transition gates
+    /// (`AmbientSky.cs:1383,1394,1533`: all three `Spawn`/`Update`
+    /// activate/deactivate arms require `Main.netMode != 2`). Default 0
+    /// (single-player); `app/frame/world.rs` feeds `role_net_mode(&self.net)`
+    /// every frame, so a listen host (`netMode == 2`) never activates the sky.
+    net_mode: i32,
 }
 
 impl Default for Ambience {
@@ -595,7 +601,15 @@ impl Ambience {
             entity_accumulator: 0.0,
             scheduler_accumulator: 0.0,
             pinned_seed: None,
+            net_mode: 0,
         }
+    }
+
+    /// A5-C0160 — `Main.netMode` (`0` SP, `1` client, `2` host/server); the
+    /// `AmbientSky` activate/deactivate arms are gated on `net_mode != 2`
+    /// (`AmbientSky.cs:1383`, `:1394`, `:1533`).
+    pub(crate) fn set_net_mode(&mut self, net_mode: i32) {
+        self.net_mode = net_mode;
     }
 
     /// Refresh the `Main.player[]` list the scheduler reads
@@ -849,7 +863,9 @@ impl Ambience {
                 break;
             }
             self.frame_counter += 1;
-            if ctx.ambience_conflict {
+            // `AmbientSky.cs:1383`: `Main.netMode != 2 && ... && IsActive()`
+            // — a netMode-2 host never deactivates here (A5-C0160).
+            if ctx.ambience_conflict && self.net_mode != 2 {
                 self.sky_active = false;
             }
             let frame_count = self.frame_counter;
@@ -874,9 +890,11 @@ impl Ambience {
             }
             let before = self.entities.len();
             self.entities.retain(|e| e.is_active);
-            if before > 0 && self.entities.is_empty() {
-                // `:1391-1397`: only removing an inactive entity can empty the
-                // list; an already-empty active sky has no removal branch.
+            // `AmbientSky.cs:1394`: `Main.netMode != 2 && _entities.Count == 0
+            // && IsActive()` (A5-C0160). Only removing an inactive entity can
+            // empty the list; an already-empty active sky has no removal
+            // branch.
+            if self.net_mode != 2 && before > 0 && self.entities.is_empty() {
                 self.sky_active = false;
             }
         }
@@ -1207,7 +1225,10 @@ impl Ambience {
         // sets `_isActive`, so the next `SkyManager.Update` walks the sky and
         // advances `_frameCounter` (`AmbientSky.cs:1371-1382`) — only while no
         // conflicting `MoonLord`/`MonolithMoonLord` sky is active (A09-0039).
-        if !ctx.ambience_conflict {
+        // `AmbientSky.cs:1533`: `Main.netMode != 2 &&
+        // !AnActiveSkyConflictsWithAmbience() && !IsActive()` (A5-C0160): a
+        // host never activates the sky, so `SkyManager.Update`/Draw skip it.
+        if self.net_mode != 2 && !ctx.ambience_conflict {
             self.sky_active = true;
         }
     }
@@ -3330,6 +3351,67 @@ mod tests {
         assert!(amb.is_active(), "conflict cleared: Spawn activates");
         amb.update_entities(1.0 / 60.0, &c);
         assert_eq!(amb.frame_counter, before_frame + 2);
+    }
+
+    /// A5-C0160 — `AmbientSky.cs:1383,1394,1533`: all three transition arms
+    /// require `Main.netMode != 2`. A listen host (`netMode == 2`) never
+    /// activates the Ambience sky on Spawn (`IsActive` stays false, so
+    /// `SkyManager.Update`/Draw skip it); an active sky on netMode 2 ignores
+    /// the conflict and empty-list Deactivate arms. SP (0) and client (1)
+    /// keep the existing behaviour.
+    #[test]
+    fn a5_c0160_net_mode_two_gates_ambience_sky_transitions() {
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        // Host: Spawn still constructs the entities, but the Activate tail is
+        // gated, so Update never runs (frame counter frozen, nothing drawn).
+        let mut host = Ambience::new();
+        host.updates_until_next_attempt = i32::MAX;
+        host.set_net_mode(2);
+        host.spawn(&c, BirdsV, 5);
+        assert_eq!(host.entities.len(), 1, "Spawn still builds entities on host");
+        assert!(!host.is_active(), "netMode 2 never activates the sky (:1533)");
+        let frame = host.frame_counter;
+        host.update_entities(5.0 / 60.0, &c);
+        assert_eq!(host.frame_counter, frame, "inactive sky does not tick on host");
+        assert!(host.draw_entities().is_empty(), "host never draws ambience sky");
+
+        // The gate is `!= 2`: single-player (0) and client (1) still activate.
+        for net_mode in [0, 1] {
+            let mut amb = Ambience::new();
+            amb.updates_until_next_attempt = i32::MAX;
+            amb.set_net_mode(net_mode);
+            amb.spawn(&c, BirdsV, 5);
+            assert!(amb.is_active(), "netMode {net_mode} activates");
+        }
+
+        // Deactivate arms: an active sky switched to netMode 2 ignores the
+        // conflict deactivation (:1383) and the empty-list deactivation (:1394).
+        let mut amb = Ambience::new();
+        amb.updates_until_next_attempt = i32::MAX;
+        amb.spawn(&c, BirdsV, 5);
+        assert!(amb.is_active());
+        amb.update_entities(1.0 / 60.0, &c);
+        amb.set_net_mode(2);
+        let mut conflict = c;
+        conflict.ambience_conflict = true;
+        let before = amb.frame_counter;
+        amb.update_entities(1.0 / 60.0, &conflict);
+        assert!(amb.is_active(), "netMode 2 ignores the conflict deactivation");
+        assert_eq!(amb.frame_counter, before + 1, "active sky still ticks on host");
+        for e in &mut amb.entities {
+            e.is_active = false;
+        }
+        amb.update_entities(1.0 / 60.0, &c);
+        assert!(amb.entities.is_empty(), "the expired entity is removed");
+        assert!(amb.is_active(), "netMode 2 ignores the empty-list deactivation");
+        // Back to SP: the same empty list now deactivates on the next removal.
+        amb.set_net_mode(0);
+        amb.spawn(&c, BirdsV, 9);
+        amb.entities[0].is_active = false;
+        amb.update_entities(1.0 / 60.0, &c);
+        assert!(amb.entities.is_empty());
+        assert!(!amb.is_active(), "netMode 0 deactivates on the empty list");
     }
 
     /// A09-0223: `AmbientSky.cs:1301` (`ZigzagMove`) and `:1325`

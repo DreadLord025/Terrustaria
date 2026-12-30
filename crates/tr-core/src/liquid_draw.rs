@@ -5,9 +5,25 @@
 //! consumes. Keeping this out of the renderer mirrors the original split between
 //! the draw cache and the sprite batch.
 
+use std::cell::RefCell;
+
 use crate::tile::{LiquidKind, Tile};
 use crate::tiledata as td;
 use crate::world::World;
+
+/// `LiquidRenderer._cache` kept across frames (AUDIT-5 C0644): C# only grows
+/// its `_cache` array (`LiquidRenderer.cs:165-167`), while the port allocated
+/// a fresh `vec![Cache::default(); len]` per call (~0.7 MB at 1080p). Reused
+/// per thread and zero-filled over the used range to keep the exact zero-init
+/// semantics of the previous fresh allocation.
+thread_local! {
+    static LIQUID_CACHE: RefCell<Vec<Cache>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static LIQUID_CACHE_GROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// `LiquidRenderer.CACHE_PADDING`.
 pub const CACHE_PADDING: i32 = 2;
@@ -129,8 +145,19 @@ pub fn build_with_bubbles(
     // `Math.Min(rectangle.Height - n, WATERFALL_LENGTH + 1)` (`:262`).
     let h = draw_h + CACHE_PADDING * 2;
     let len = (w * h) as usize;
-    let mut cache = vec![Cache::default(); len];
-    let hs = h as usize;
+    LIQUID_CACHE.with(|c| {
+        let mut cache_guard = c.borrow_mut();
+        let cache: &mut [Cache] = {
+            let v = &mut *cache_guard;
+            if v.len() < len {
+                v.resize(len, Cache::default());
+                #[cfg(test)]
+                LIQUID_CACHE_GROWS.with(|g| g.set(g.get() + 1));
+            }
+            v[..len].fill(Cache::default());
+            &mut v[..len]
+        };
+        let hs = h as usize;
     let index = |gx: i32, gy: i32| (gx * h + gy) as usize;
 
     // Pass 1: per-tile facts.
@@ -487,6 +514,7 @@ pub fn build_with_bubbles(
         }
     }
     (out, bubbles)
+    })
 }
 
 /// `LiquidRenderer.VISCOSITY_MASK` (`LiquidRenderer.cs:112`): the wave-mask
@@ -957,6 +985,79 @@ mod tests {
         }
         let (_, wb) = build_with_bubbles(&ww, 0, 2, 8, 16);
         assert!(wb.is_empty(), "water is VisibleType 0, not lava");
+    }
+
+    /// AUDIT-5 C0644 — the internal `_cache` buffer persists across frames
+    /// (grown, not reallocated) and is zero-filled per call, so a smaller
+    /// frame after a larger one produces exactly the fresh-cache records.
+    #[test]
+    fn a5_c0644_liquid_cache_buffer_is_reused_across_frames() {
+        let mut w = block(10, 12);
+        for x in 0..10 {
+            set(&mut w, x, 10, 1, 0);
+            for y in 3..10 {
+                set_water(&mut w, x, y);
+            }
+        }
+        let same_records = |a: &[LiquidDraw], b: &[LiquidDraw]| {
+            a.len() == b.len()
+                && a.iter().zip(b.iter()).all(|(x, y)| {
+                    (
+                        x.x,
+                        x.y,
+                        x.src_x,
+                        x.src_y,
+                        x.src_w,
+                        x.src_h,
+                        x.offset_x,
+                        x.offset_y,
+                        x.opacity,
+                        x.visible,
+                        x.liquid_type,
+                        x.is_surface,
+                    ) == (
+                        y.x,
+                        y.y,
+                        y.src_x,
+                        y.src_y,
+                        y.src_w,
+                        y.src_h,
+                        y.offset_x,
+                        y.offset_y,
+                        y.opacity,
+                        y.visible,
+                        y.liquid_type,
+                        y.is_surface,
+                    )
+                })
+        };
+        // Start from a cleared cache so this test owns the first growth.
+        LIQUID_CACHE.with(|c| c.borrow_mut().clear());
+        LIQUID_CACHE_GROWS.with(|g| g.set(0));
+        let (a, ab) = build_with_bubbles(&w, 2, 2, 12, 12);
+        let grows = LIQUID_CACHE_GROWS.with(|g| g.get());
+        assert_eq!(grows, 1, "the first frame grows the persistent cache");
+        let (b, bb) = build_with_bubbles(&w, 2, 2, 12, 12);
+        assert_eq!(
+            LIQUID_CACHE_GROWS.with(|g| g.get()),
+            grows,
+            "the next frame of the same size reuses the buffer"
+        );
+        assert!(same_records(&a, &b));
+        assert_eq!(ab, bb);
+        // Larger frame, then a smaller one: reuse, and no stale cells leak.
+        let _ = build_with_bubbles(&w, 0, 0, 12, 12);
+        let cached_len = LIQUID_CACHE.with(|c| c.borrow().len());
+        let (small, small_b) = build_with_bubbles(&w, 2, 2, 6, 6);
+        assert_eq!(
+            LIQUID_CACHE.with(|c| c.borrow().len()),
+            cached_len,
+            "the smaller frame reuses the grown buffer and does not shrink it"
+        );
+        LIQUID_CACHE.with(|c| c.borrow_mut().clear());
+        let (fresh, fresh_b) = build_with_bubbles(&w, 2, 2, 6, 6);
+        assert!(same_records(&small, &fresh), "zero-filled reused cache matches fresh allocation");
+        assert_eq!(small_b, fresh_b);
     }
 
     /// C1-6 (`WorldGen.cs:70745-70770`): `SolidOrSlopedTile` closes with

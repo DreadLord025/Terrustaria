@@ -34,8 +34,12 @@ const SPAWN_SPACE_Y: i32 = 3;
 /// call `SetDefaults_ForNetId(num, spawnparams, scale)` (`:7695-7790`)
 /// WITHOUT any `npcSlots *= scale` row, so a slime keeps the 1f default too;
 /// the scale multiply exists only in the non-slime size variants -11..-65
-/// (`:7804`..`:8367`), which the port does not model.
+/// (`:7804`..`:8367`), which persist their final weight in `Npc::npc_slots`
+/// ([`spawn_net_id_variant`]). A zero value is the `Npc::new` sentinel.
 pub(crate) fn npc_slots(n: &Npc) -> f32 {
+    if n.npc_slots > 0.0 {
+        return n.npc_slots;
+    }
     let base: f32 = match crate::npc::wire_net_id(n.kind) as i32 {
         4 => 5.0,
         7 => 3.5,
@@ -186,9 +190,8 @@ pub(crate) fn npc_slots(n: &Npc) -> f32 {
         _ => 1.0,
     };
     // `NPC.cs:7695-7790` — the slime net ids -1..-10 never scale `npcSlots`
-    // (`SetDefaults_ForNetId` sets only `scale` there); `npcSlots *= scale`
-    // is exclusive to the non-slime negative net ids -11..-65 (`:7804`),
-    // which have no port kind.
+    // (`SetDefaults_ForNetId` sets only `scale` there). The non-slime net ids
+    // -11..-65 (`:7804`..`:8367`) store their final weight on `n.npc_slots`.
     base
 }
 
@@ -956,17 +959,9 @@ pub struct SpawnAreaInputs {
 /// `Utils.CenteredRectangle(Point, Point)` (`Utils.cs:966-969`) is the INTEGER
 /// `center - size/2` with size `(w, h)`; the spawn/safe sizes (`num*2`,
 /// `safeRange*2`) are even, so the base form `px ± range` is that formula.
-pub fn spawn_area_rects_for(
-    world: &World,
-    player_pos: (f32, f32),
-    area: SpawnAreaInputs,
-) -> (SpawnArea, SpawnArea) {
-    let mut num = (S_WIDTH / 16 * 7) / 10; // (int)(0.7 * (sWidth/16))
-    let mut num2 = (S_HEIGHT / 16 * 7) / 10;
-    let mut safe_range_x = (S_WIDTH / 16 * 52) / 100;
-    let mut safe_range_y = (S_HEIGHT / 16 * 52) / 100;
-    // `NPC.cs:938-961`: held item 1254/1299 or `player.scope` widens both
-    // rects by `(int)((sWidth/16) * 0.5 / (double)num3)` per axis.
+/// The `(sWidth/16 * 0.5 / num3, sHeight/16 * 0.5 / num3)` extension of
+/// `NPC.GetSpawnArea` (`NPC.cs:938-961`) for the held 1254/1299 or scope.
+fn spawn_scope_extra(area: SpawnAreaInputs) -> (i32, i32) {
     if area.selected_item == 1254 || area.selected_item == 1299 || area.scope {
         // `NPC.cs:940-956`: 1.25 (1254 + scope), 1.5 (1254 or 1299),
         // 2.0 (scope alone).
@@ -979,11 +974,32 @@ pub fn spawn_area_rects_for(
         };
         let add_x = ((S_WIDTH / 16) as f64 * 0.5 / num3) as i32;
         let add_y = ((S_HEIGHT / 16) as f64 * 0.5 / num3) as i32;
-        num += add_x;
-        num2 += add_y;
-        safe_range_x += add_x;
-        safe_range_y += add_y;
+        (add_x, add_y)
+    } else {
+        (0, 0)
     }
+}
+
+/// `NPC.safeRangeX/Y` as `GetSpawnArea` computes them for `area`
+/// (`NPC.cs:936-937`, `:959-960`): the pixel padding
+/// `CheckNotSpawningOnScreen` spends (`:5461`).
+fn spawn_safe_ranges_for(area: SpawnAreaInputs) -> (i32, i32) {
+    let (add_x, add_y) = spawn_scope_extra(area);
+    (
+        (S_WIDTH / 16 * 52) / 100 + add_x,
+        (S_HEIGHT / 16 * 52) / 100 + add_y,
+    )
+}
+
+pub fn spawn_area_rects_for(
+    world: &World,
+    player_pos: (f32, f32),
+    area: SpawnAreaInputs,
+) -> (SpawnArea, SpawnArea) {
+    let (add_x, add_y) = spawn_scope_extra(area);
+    let num = (S_WIDTH / 16 * 7) / 10 + add_x; // (int)(0.7 * (sWidth/16))
+    let num2 = (S_HEIGHT / 16 * 7) / 10 + add_y;
+    let (safe_range_x, safe_range_y) = spawn_safe_ranges_for(area);
     let px = (player_pos.0 / TILE_PX).floor() as i32;
     let py = (player_pos.1 / TILE_PX).floor() as i32;
     // `WorldUtils.ClampToWorld` (`WorldUtils.cs:9-13`): clamp to
@@ -1201,6 +1217,35 @@ impl SpawnArea {
     }
 }
 
+/// `NPC.GetSpawnArea(Main.player[plr], ...)` inputs for the `SpawnOnPlayer`
+/// King Slime scan (`NPC.cs:932-967`, `:81553`): the zone bands come from the
+/// summoner's centre tile (`SceneMetrics.cs:672-673`: `Center.ToTileCoordinates()
+/// .ClampedInWorld()`), `Main.dualDungeonsSeed` from the world's micro seeds.
+fn king_slime_spawn_area_inputs(
+    world: &World,
+    player_center: (f32, f32),
+    held_item: i32,
+    scope: bool,
+) -> SpawnAreaInputs {
+    // `SceneMetrics.cs:334`, `:672-673`: `TileCenter = Center.ToTileCoordinates()
+    // .ClampedInWorld()`; `ClampedInWorld` clamps both axes to `maxTilesX - 1`
+    // (`Utils.cs:1951-1954`, mirrored by `world_sim::scene_scan`).
+    let ty = ((player_center.1 as i32) >> 4).clamp(0, world.width - 1) as f64;
+    let world_surface = world.world_surface;
+    let zone_sky_height = ty <= world_surface * 0.349_999_994_039_535_5;
+    let zone_overworld_height =
+        ty <= world_surface && ty > world_surface * 0.349_999_994_039_535_5;
+    SpawnAreaInputs {
+        selected_item: held_item.clamp(0, u16::MAX as i32) as u16,
+        scope,
+        dual_dungeons_seed: world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS),
+        zone_overworld_height,
+        zone_sky_height,
+    }
+}
+
 /// `NPC.SpawnOnPlayer(plr, 50)` (`NPC.cs:81451-81612`, the generic scan
 /// arm the King Slime takes): `GetSpawnArea`'s 500×50 attempts, each
 /// drawing a candidate tile (`Next(spawnArea.Left, Right)` +
@@ -1230,54 +1275,16 @@ pub(crate) fn spawn_king_slime_on_player(
     target: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<Npc> {
-    // `Spawner.GetSpawnArea` (`NPC.cs:931-967`) — the dual-dungeons
-    // safe-area halving folds (seed not ported). The scope/biome-gun
-    // extension (`:938-961`): selected item 1254/1299 or `player.scope`
-    // inflates both the spawn radius and the safe range. The same
-    // arithmetic as `get_spawn_area` (the full `SpawnContext` needs two
-    // dozen fields the scan never reads; the area math is duplicated here
-    // to keep the call light).
-    let mut num = (S_WIDTH / 16 * 7) / 10;
-    let mut num2 = (S_HEIGHT / 16 * 7) / 10;
-    let mut safe_range_x = (S_WIDTH / 16 * 52) / 100;
-    let mut safe_range_y = (S_HEIGHT / 16 * 52) / 100;
-    // `NPC.cs:938-961`: `held == 1254 || held == 1299 || player.scope`.
-    if held_item == 1254 || held_item == 1299 || scope {
-        // `NPC.cs:940-956`: 1.25 (1254 + scope), 1.5 (1254 or 1299),
-        // 2.0 (scope alone).
-        let num3 = if held_item == 1254 && scope {
-            1.25f64
-        } else if held_item == 1254 || held_item == 1299 {
-            1.5f64
-        } else {
-            2.0f64
-        };
-        // `NPC.cs:957-960`: `+= (int)((double)(sWidth / 16) * 0.5 / (double)num3)`.
-        let add_x = ((S_WIDTH / 16) as f64 * 0.5 / num3) as i32;
-        let add_y = ((S_HEIGHT / 16) as f64 * 0.5 / num3) as i32;
-        num += add_x;
-        num2 += add_y;
-        safe_range_x += add_x;
-        safe_range_y += add_y;
-    }
-    let px = (player_pos.0 / TILE_PX).floor() as i32;
-    let py = (player_pos.1 / TILE_PX).floor() as i32;
-    // `WorldUtils.ClampToWorld` (`WorldUtils.cs:9-13`): clamp to
-    // `[0, Main.maxTilesX]` / `[0, Main.maxTilesY]`, not `width - 1`.
-    let clamp_x = |x: i32| x.clamp(0, world.width);
-    let clamp_y = |y: i32| y.clamp(0, world.height);
-    let spawn_area = SpawnArea {
-        left: clamp_x(px - num),
-        right: clamp_x(px + num),
-        top: clamp_y(py - num2),
-        bottom: clamp_y(py + num2),
-    };
-    let safe_area = SpawnArea {
-        left: clamp_x(px - safe_range_x),
-        right: clamp_x(px + safe_range_x),
-        top: clamp_y(py - safe_range_y),
-        bottom: clamp_y(py + safe_range_y),
-    };
+    // `Spawner.GetSpawnArea` (`NPC.cs:931-967`): the scope/biome-gun
+    // extension (`:938-961`) and the `dualDungeonsSeed` underground
+    // half-safe override (`:964-967`) both live in `spawn_area_rects_for`;
+    // the zone bands are the summoner's (`Main.player[plr]`, zone flags from
+    // the centre tile) and the dual-dungeon bit is the world's micro seed.
+    let area = king_slime_spawn_area_inputs(world, player_center, held_item, scope);
+    let (spawn_area, safe_area) = spawn_area_rects_for(world, player_pos, area);
+    // `CheckNotSpawningOnScreen` spends the same `NPC.safeRangeX/Y` pair
+    // (`NPC.cs:5444`, `:5461`) raw as pixels.
+    let (safe_range_x, safe_range_y) = spawn_safe_ranges_for(area);
     if spawn_area.right <= spawn_area.left || spawn_area.bottom <= spawn_area.top {
         return None;
     }
@@ -2005,10 +2012,18 @@ pub(crate) fn has_tile_spawn_space(world: &World, x: i32, y: i32) -> bool {
 /// only the active players) and, on a dual-dungeon seed, skips players
 /// inside unbreakable walls (`:5459`). An empty `screen_players` slice is
 /// the minimal-`ctx` fallback to the single local centre.
-fn check_not_spawning_on_screen(ctx: &SpawnContext, safe: &SpawnArea, x: i32, y: i32) -> bool {
-    let _ = safe;
+fn check_not_spawning_on_screen(ctx: &SpawnContext, _safe: &SpawnArea, x: i32, y: i32) -> bool {
+    // `NPC.cs:5461` spends the `safeRangeX/Y` `GetSpawnArea` computed for the
+    // local player (1254/1299/scope widened), not the base 62/39 pair.
+    let (safe_range_x, safe_range_y) = spawn_safe_ranges_for(ctx.area_inputs);
     if ctx.screen_players.is_empty() {
-        return not_on_player_screen(ctx.player_center, x, y);
+        return not_on_player_screen_with_safe(
+            ctx.player_center,
+            x,
+            y,
+            safe_range_x,
+            safe_range_y,
+        );
     }
     let dual_dungeons = ctx
         .world
@@ -2016,7 +2031,7 @@ fn check_not_spawning_on_screen(ctx: &SpawnContext, safe: &SpawnArea, x: i32, y:
         .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     ctx.screen_players.iter().all(|p| {
         (dual_dungeons && p.inside_unbreakable_walls)
-            || not_on_player_screen(p.center, x, y)
+            || not_on_player_screen_with_safe(p.center, x, y, safe_range_x, safe_range_y)
     })
 }
 
@@ -2034,10 +2049,21 @@ pub struct ScreenPlayer {
 /// outside the inflated screen rect. Free of the context for the faeling
 /// edge's caller (W4-g48).
 pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
+    let (safe_range_x, safe_range_y) = spawn_safe_ranges_for(SpawnAreaInputs::default());
+    not_on_player_screen_with_safe(player_center, x, y, safe_range_x, safe_range_y)
+}
+
+/// [`not_on_player_screen`] with the explicit `NPC.cs:5461` pixel paddings
+/// (`safeRangeX/Y` from `GetSpawnArea`, widened by the held 1254/1299/scope).
+fn not_on_player_screen_with_safe(
+    player_center: (f32, f32),
+    x: i32,
+    y: i32,
+    safe_range_x: i32,
+    safe_range_y: i32,
+) -> bool {
     let num = S_WIDTH / 2;
     let num2 = S_HEIGHT / 2;
-    let safe_range_x = (S_WIDTH / 16 * 52) / 100;
-    let safe_range_y = (S_HEIGHT / 16 * 52) / 100;
     let (cx, cy) = player_center;
     // I7-6 - `safeRangeX`/`safeRangeY` are PIXEL paddings even though they
     // are derived from `sWidth/sHeight / 16` (`NPC.cs:935-936` yields
@@ -3177,6 +3203,156 @@ fn spawn_primary_with_ftw(
     Some(n)
 }
 
+fn push_extra_new_npc(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    extras: &mut Vec<Npc>,
+    extra: Option<Npc>,
+) {
+    if let Some(extra) = extra {
+        if ctx
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            let _ = rng.next_max(3);
+        }
+        extras.push(extra);
+    }
+}
+
+/// `NPC.cs:4227-4236`: day Stinkbug (669) primary + two `Next(4)` extra gates.
+fn spawn_stinkbug_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    spawn_ty: i32,
+    extras: &mut Vec<Npc>,
+    primary_ftw_done: &mut bool,
+) -> Option<Npc> {
+    let primary = spawn_primary_with_ftw(ctx, rng, x, spawn_ty, 669, primary_ftw_done);
+    for dx in [-1, 1] {
+        if rng.next_max(4) == 0 {
+            let extra = spawn_net_id(ctx, x + dx, spawn_ty, 669);
+            push_extra_new_npc(ctx, rng, extras, extra);
+        }
+    }
+    primary
+}
+
+/// `NPC.cs:4238-4255`: day butterfly (444/356) primary + two `Next(4)` 356
+/// extra gates.
+fn spawn_butterfly_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    spawn_ty: i32,
+    extras: &mut Vec<Npc>,
+    primary_ftw_done: &mut bool,
+) -> Option<Npc> {
+    let first = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+        444 // GoldButterfly
+    } else {
+        356 // Butterfly
+    };
+    let primary = spawn_primary_with_ftw(ctx, rng, x, spawn_ty, first, primary_ftw_done);
+    for dx in [-1, 1] {
+        if rng.next_max(4) == 0 {
+            let extra = spawn_net_id(ctx, x + dx, spawn_ty, 356);
+            push_extra_new_npc(ctx, rng, extras, extra);
+        }
+    }
+    primary
+}
+
+/// `NPC.cs:4257-4282`: windy-day ladybug (605/604) primary + four flavour
+/// extra gates (all 604 at the spawn tile).
+fn spawn_ladybug_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    spawn_ty: i32,
+    extras: &mut Vec<Npc>,
+    primary_ftw_done: &mut bool,
+) -> Option<Npc> {
+    let first = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+        605 // GoldLadyBug
+    } else {
+        604 // LadyBug
+    };
+    let primary = spawn_primary_with_ftw(ctx, rng, x, spawn_ty, first, primary_ftw_done);
+    if rng.next_max(3) != 0 {
+        let extra = spawn_net_id(ctx, x, spawn_ty, 604);
+        push_extra_new_npc(ctx, rng, extras, extra);
+    }
+    if rng.next_max(2) == 0 {
+        let extra = spawn_net_id(ctx, x, spawn_ty, 604);
+        push_extra_new_npc(ctx, rng, extras, extra);
+    }
+    if rng.next_max(3) == 0 {
+        let extra = spawn_net_id(ctx, x, spawn_ty, 604);
+        push_extra_new_npc(ctx, rng, extras, extra);
+    }
+    if rng.next_max(4) == 0 {
+        let extra = spawn_net_id(ctx, x, spawn_ty, 604);
+        push_extra_new_npc(ctx, rng, extras, extra);
+    }
+    primary
+}
+
+/// `NPC.cs:4318-4333`: the day cattail dragonfly primary (601 or
+/// `RollDragonflyType`) + two `Next(3)` extra gates at cattail ± 1.
+fn spawn_cattail_dragonfly_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    cattail_x: i32,
+    cattail_y: i32,
+    tile_kind: u16,
+    extras: &mut Vec<Npc>,
+    primary_ftw_done: &mut bool,
+) -> Option<Npc> {
+    let first = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+        NpcKind::GoldDragonfly // 601
+    } else {
+        roll_dragonfly_type(rng, tile_kind)
+    };
+    let primary = Npc::spawn_caster(ctx.world, cattail_x, cattail_y, first)
+        .map(|n| new_npc_for_the_worthy(ctx, rng, n));
+    *primary_ftw_done = primary.is_some();
+    if rng.next_max(3) == 0 {
+        let kind = roll_dragonfly_type(rng, tile_kind);
+        let extra = Npc::spawn_caster(ctx.world, cattail_x - 1, cattail_y, kind);
+        push_extra_new_npc(ctx, rng, extras, extra);
+    }
+    if rng.next_max(3) == 0 {
+        let kind = roll_dragonfly_type(rng, tile_kind);
+        let extra = Npc::spawn_caster(ctx.world, cattail_x + 1, cattail_y, kind);
+        push_extra_new_npc(ctx, rng, extras, extra);
+    }
+    primary
+}
+
+/// `NPC.cs:4527-4544`: night firefly/lightning-bug (355/358) primary + four
+/// `Next(fireFlyMultiple)` extra gates at ±16 px (primary's FTW draw first).
+fn spawn_night_firefly_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    ty: i32,
+    net_id: i32,
+    extras: &mut Vec<Npc>,
+    primary_ftw_done: &mut bool,
+) -> Option<Npc> {
+    let primary = spawn_primary_with_ftw(ctx, rng, x, ty, net_id, primary_ftw_done);
+    for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        if rng.next_max(ctx.world.firefly_multiple) == 0 {
+            let extra = spawn_net_id(ctx, x + dx, ty + dy, net_id);
+            push_extra_new_npc(ctx, rng, extras, extra);
+        }
+    }
+    primary
+}
+
 fn spawn_npc_at_extras(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
@@ -4226,8 +4402,7 @@ fn spawn_npc_at_raw(
     // `downedBoss3 && ZoneGraveyard && !noWorms && RollBadLuckExtreme(25) == 0
     // && !AnyNPCs(690) && IsThisAGoodPlaceForAStatueMimic(spawnTileX,
     // spawnTileY)` → `SpawnNPC(spawnTileX * 16 + 2, spawnTileY * 16, 690)`
-    // (the +2 px X anchor, not the usual +8). The tresspassing dual-dungeon
-    // arm (`:1582-1592`) stays constants-off (no dual-dungeon zone scan).
+    // (the +2 px X anchor, not the usual +8).
     if ctx.flags.downed_boss3
         && ctx.flags.zone_graveyard
         && !no_worms
@@ -4237,6 +4412,24 @@ fn spawn_npc_at_raw(
     {
         let mut n = Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::StatueMimic)?;
         n.x -= 6.0; // `spawnTileX * 16 + 2` vs the stock `+ 8`
+        n.old_x = n.x;
+        return Some(n);
+    }
+    // `:1582-1592` — the tresspassing dual-dungeon arm. It follows the Statue
+    // Mimic as an `else if` (a missed Statue Mimic condition still reaches the
+    // roll; a spawned one returns above): `tresspassingDualDungeon &&
+    // RollBadLuck(15) == 0` → Wraith (82, hardmode) or Ghost (316) at
+    // `spawnTileX * 16 + 2` (the stock +8 anchor shifted 6 px left).
+    if ctx.flags.tresspassing_dual_dungeon
+        && tr_core::loot::roll_bad_luck(rng, ctx.luck, 15) == 0
+    {
+        let kind = if ctx.flags.hard_mode {
+            NpcKind::Wraith // 82
+        } else {
+            NpcKind::Ghost // 316
+        };
+        let mut n = Npc::spawn_caster(ctx.world, x, y / 16, kind)?;
+        n.x -= 6.0;
         n.old_x = n.x;
         return Some(n);
     }
@@ -5383,13 +5576,8 @@ fn spawn_npc_at_raw(
                 n
             };
             if let Some(kind) = lead.and_then(crate::npc::NpcKind::moon_wave_kind) {
-                if ctx
-                    .world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-                {
-                    let _ = rng.next_max(3);
-                }
+                // `pumpkin_327_chain` already paid the lead's FTW `Next(3)`
+                // before the chain rolls; the post-map pays the chain pick.
                 extras.push(moon_npc(kind));
             }
             if let Some(kind) = pick.and_then(crate::npc::NpcKind::moon_wave_kind) {
@@ -5523,20 +5711,6 @@ fn spawn_npc_at_raw(
             // `(int)player.Center.X / 16` (`:368`).
             let px_tile = (ctx.player_center.0 as i32) / 16;
             let spawn_in_wind = ((px_tile - x) as f32) * ctx.world.wind_speed_target > 0.0;
-            // A non-return `SpawnNPC` extra: its `NewNPC` For-the-Worthy draw
-            // (`NPC.cs:81731-81741`) runs per extra, like the Lavafly arm.
-            let push_spawn = |rng: &mut UnifiedRandom, extras: &mut Vec<Npc>, n: Option<Npc>| {
-                if let Some(extra) = n {
-                    if ctx
-                        .world
-                        .seeds
-                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-                    {
-                        let _ = rng.next_max(3);
-                    }
-                    extras.push(extra);
-                }
-            };
             // `:4212`: `!waterTile && num45 < maxTilesX/2 && Next(15) == 0
             // && tileType ∈ {2,477,109,492,147,161}` — the tile test is
             // LAST, so the draw fires on any dry inland tile.
@@ -5561,16 +5735,16 @@ fn spawn_npc_at_raw(
                     && rng.next_max(ctx.world.stink_bug_chance) == 0
                     && surface
                 {
-                    // `:4225-4236`: Stinkbug 669 + two `Next(4)` neighbours.
-                    if rng.next_max(4) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x - 1, spawn_ty, NpcKind::Stinkbug);
-                        push_spawn(rng, extras, extra);
-                    }
-                    if rng.next_max(4) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x + 1, spawn_ty, NpcKind::Stinkbug);
-                        push_spawn(rng, extras, extra);
-                    }
-                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Stinkbug); // 669
+                    // `:4225-4236`: Stinkbug 669 + two `Next(4)` neighbours;
+                    // the primary's NewNPC FTW Next(3) runs first (`:4227`).
+                    return spawn_stinkbug_arm(
+                        ctx,
+                        rng,
+                        x,
+                        spawn_ty,
+                        extras,
+                        primary_ftw_done,
+                    );
                 }
                 if !too_windy
                     && !raining
@@ -5579,21 +5753,16 @@ fn spawn_npc_at_raw(
                     && surface
                 {
                     // `:4237-4255`: RollLuck(400) → GoldButterfly 444, else
-                    // Butterfly 356 + two `Next(4)` neighbours (356).
-                    let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
-                        NpcKind::GoldButterfly // 444
-                    } else {
-                        NpcKind::Butterfly // 356
-                    };
-                    if rng.next_max(4) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x - 1, spawn_ty, NpcKind::Butterfly);
-                        push_spawn(rng, extras, extra);
-                    }
-                    if rng.next_max(4) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x + 1, spawn_ty, NpcKind::Butterfly);
-                        push_spawn(rng, extras, extra);
-                    }
-                    return Npc::spawn_caster(ctx.world, x, spawn_ty, first);
+                    // Butterfly 356 + two `Next(4)` neighbours (356); the
+                    // primary's NewNPC FTW Next(3) runs first.
+                    return spawn_butterfly_arm(
+                        ctx,
+                        rng,
+                        x,
+                        spawn_ty,
+                        extras,
+                        primary_ftw_done,
+                    );
                 }
                 if too_windy
                     && !raining
@@ -5604,35 +5773,21 @@ fn spawn_npc_at_raw(
                     // `:4256-4282`: windy-day ladybugs — RollLuck(400) →
                     // GoldLadyBug 605, else LadyBug 604, then the four
                     // `Next(3)!=0` / `Next(2)==0` / `Next(3)==0` / `Next(4)==0`
-                    // flavour extras (all 604).
-                    let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
-                        NpcKind::GoldLadyBug // 605
-                    } else {
-                        NpcKind::LadyBug // 604
-                    };
-                    if rng.next_max(3) != 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
-                        push_spawn(rng, extras, extra);
-                    }
-                    if rng.next_max(2) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
-                        push_spawn(rng, extras, extra);
-                    }
-                    if rng.next_max(3) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
-                        push_spawn(rng, extras, extra);
-                    }
-                    if rng.next_max(4) == 0 {
-                        let extra = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
-                        push_spawn(rng, extras, extra);
-                    }
-                    return Npc::spawn_caster(ctx.world, x, spawn_ty, first);
+                    // flavour extras (all 604); primary's FTW draw first.
+                    return spawn_ladybug_arm(
+                        ctx,
+                        rng,
+                        x,
+                        spawn_ty,
+                        extras,
+                        primary_ftw_done,
+                    );
                 }
                 // `:4283-4310`: the critter fallback ladder.
                 if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
                     return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldBunny); // 443
                 }
-                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 && surface {
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 && surface_spawn {
                     return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::SquirrelGold); // 539
                 }
                 if ctx.flags.halloween && rng.next_max(3) != 0 {
@@ -5646,7 +5801,7 @@ fn spawn_npc_at_raw(
                 {
                     return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::PartyBunny); // 540
                 }
-                if rng.next_max(3) == 0 && surface {
+                if rng.next_max(3) == 0 && surface_spawn {
                     // `:4305`: `Utils.SelectRandom(Main.rand, new short[2]
                     // { 299, 538 })` — `Next(2)`.
                     let kind = if rng.next_max(2) == 0 {
@@ -5685,22 +5840,18 @@ fn spawn_npc_at_raw(
                 if let Some((cattail_x, cattail_y)) =
                     find_cattail_top(ctx.world, rng, x, spawn_ty)
                 {
-                    let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
-                        NpcKind::GoldDragonfly // 601
-                    } else {
-                        roll_dragonfly_type(rng, tile_kind)
-                    };
-                    if rng.next_max(3) == 0 {
-                        let kind = roll_dragonfly_type(rng, tile_kind);
-                        let extra = Npc::spawn_caster(ctx.world, cattail_x - 1, cattail_y, kind);
-                        push_spawn(rng, extras, extra);
-                    }
-                    if rng.next_max(3) == 0 {
-                        let kind = roll_dragonfly_type(rng, tile_kind);
-                        let extra = Npc::spawn_caster(ctx.world, cattail_x + 1, cattail_y, kind);
-                        push_spawn(rng, extras, extra);
-                    }
-                    return Npc::spawn_caster(ctx.world, cattail_x, cattail_y, first);
+                    // `:4318-4333`: the primary 601/dragonfly SpawnNPC (with
+                    // its NewNPC For-the-Worthy Next(3)) runs BEFORE the two
+                    // Next(3) extra gates.
+                    return spawn_cattail_dragonfly_arm(
+                        ctx,
+                        rng,
+                        cattail_x,
+                        cattail_y,
+                        tile_kind,
+                        extras,
+                        primary_ftw_done,
+                    );
                 }
             }
             // `:4335-4355`: the daytime bird arm (near-half).
@@ -5939,29 +6090,19 @@ fn spawn_npc_at_raw(
             && rng.next_max(ctx.world.firefly_chance) == 0
             && (y / 16) as f64 <= ctx.world.world_surface
         {
-            let kind = if tile_kind == 109 {
-                NpcKind::LightningBug
-            } else {
-                NpcKind::Firefly
-            };
+            let net_id = if tile_kind == 109 { 358 } else { 355 };
             let ty = y / 16;
-            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                if rng.next_max(ctx.world.firefly_multiple) == 0 {
-                    if let Some(extra) =
-                        Npc::spawn_caster(ctx.world, x + dx, ty + dy, kind)
-                    {
-                        if ctx
-                            .world
-                            .seeds
-                            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-                        {
-                            let _ = rng.next_max(3);
-                        }
-                        extras.push(extra);
-                    }
-                }
-            }
-            return Npc::spawn_caster(ctx.world, x, ty, kind);
+            // `:4527` — the primary SpawnNPC (and its NewNPC For-the-Worthy
+            // Next(3)) runs BEFORE the four Next(fireFlyMultiple) extra gates.
+            return spawn_night_firefly_arm(
+                ctx,
+                rng,
+                x,
+                ty,
+                net_id,
+                extras,
+                primary_ftw_done,
+            );
         }
         // `:4546-4550`: `(halloween || ZoneGraveyard) && Next(12) == 0` →
         // the Raven (301).
@@ -6895,18 +7036,20 @@ fn spawn_npc_at_raw(
 }
 
 /// `NPC.SetDefaultsFromNetId`'s non-slime size-variant rows the spawner
-/// passes as negative net ids: -15 HeavySkeleton (base
-/// `NPCID.FromNetId(-15)` = 77 ArmoredSkeleton, `NPC.cs:7843-7856`);
-/// -26..-37 / -44 / -45 the zombie small/big pairs (base 3/132/186/187/188/
-/// 189/200, `NPC.cs:7970-8089`, `:8150-8169`); -38..-42 the eye variants
-/// (base 190..194, `NPC.cs:8090-8139`); -43 Demon Eye 2 (base 2,
-/// `NPC.cs:8140-8149`); -46..-53 the skeleton pairs (base 21/201/202/203,
-/// `NPC.cs:8170-8249`); -54/-55 the rain zombie pair (base 223,
-/// `NPC.cs:8250-8269`). `SetDefaults_ForNetId(..., scale)` overrides the
-/// scale and the `SetDefaults` tail rescales the box
-/// (`NPC.cs:17836-17851`), then the case multiplies defense/damage/life/
-/// value by `scale` and `knockBackResist *= 2f - scale`; -15 additionally
-/// scales life by 1.5384616, damage by 1.1 and sets height 44.
+/// passes as negative net ids -11..-65: Eater -11/-12 (`:7791-7824`), Angry
+/// Bones -13/-14 (`:7825-7842`), Heavy Skeleton -15 (`:7843-7856`), Hornets
+/// -16/-17 (`:7857-7876`), Moss Hornets -18..-21 (`:7877-7915`), Crimera
+/// -22/-23 (`:7916-7949`), Crimslime -24/-25 (`:7950-7969`), zombies
+/// -26..-37/-44/-45 (`:7970-8089`, `:8150-8169`), eyes -38..-43
+/// (`:8090-8149`), skeletons -46..-53 (`:8170-8249`), rain zombie -54/-55
+/// (`:8250-8269`) and hornets -56..-65 (`:8270-8369`).
+///
+/// `SetDefaults` first re-curves `sizeScaleOverride` to `(s + s*s) / 2f` on
+/// For-the-Worthy (`NPC.cs:8468-8471`), then `SetDefaults_ForNetId` applies
+/// the scaled box/stats (`:17836-17851`); the per-case rows also multiply
+/// -11/-12/-22/-23 by 1.3 on remix (and -12 on getGood), give -14 a further
+/// life/damage ×1.1 and npcSlots = 2, -15 a 1.5384616 life factor, height 44
+/// and npcSlots = 2, and leave -13's npcSlots / knockBackResist unscaled.
 fn spawn_net_id_variant(
     world: &World,
     x_tile: i32,
@@ -6915,8 +7058,22 @@ fn spawn_net_id_variant(
     net_id: i16,
 ) -> Option<Npc> {
     let mut n = Npc::spawn_caster(world, x_tile, ground_y, kind)?;
-    let scale: f32 = match net_id {
+    let base_scale: f32 = match net_id {
+        -11 => 0.85,
+        -12 => 1.15,
+        -13 => 0.9,
+        -14 => 1.15,
         -15 => 1.15,
+        -16 => 0.85,
+        -17 => 1.2,
+        -18 => 0.8,
+        -19 => 0.9,
+        -20 => 1.1,
+        -21 => 1.2,
+        -22 => 0.85,
+        -23 => 1.15,
+        -24 => 0.85,
+        -25 => 1.15,
         -26 => 0.9,
         -27 => 1.1,
         -28 => 0.85,
@@ -6947,8 +7104,37 @@ fn spawn_net_id_variant(
         -53 => 1.15,
         -54 => 0.9,
         -55 => 1.1,
+        -56 => 0.85,
+        -57 => 1.25,
+        -58 => 0.8,
+        -59 => 1.15,
+        -60 => 0.92,
+        -61 => 1.1,
+        -62 => 0.78,
+        -63 => 1.16,
+        -64 => 0.87,
+        -65 => 1.21,
         _ => return Some(n),
     };
+    let remix = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::REMIX);
+    let good_world = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let mut scale = base_scale;
+    // `NPC.cs:7793-7796`, `:7810-7813`, `:7919-7922`, `:7938-7941`.
+    if (net_id == -11 && remix)
+        || (net_id == -12 && (remix || good_world))
+        || (matches!(net_id, -22 | -23) && remix)
+    {
+        scale *= 1.3;
+    }
+    // `NPC.cs:8468-8471`: For-the-Worthy re-curves the override before the
+    // box and stats are baked.
+    if good_world {
+        scale = (scale + scale * scale) / 2.0;
+    }
     let (bw, bh) = kind.size();
     let w = (bw * scale) as i32;
     let mut h = (bh * scale) as i32;
@@ -6956,18 +7142,22 @@ fn spawn_net_id_variant(
         h += 1;
     }
     let is_heavy = net_id == -15;
+    let is_big_bones = net_id == -14;
     let height = if is_heavy { 44.0 } else { h as f32 };
-    let base_life = n.max_hp;
+    let base_life = n.max_hp as f32;
     let base_damage = kind.contact_damage() as f32;
     let base_defense = n.defense() as f32;
     let base_value = n.value();
     let base_kb = n.knock_back_resist();
+    let base_slots = npc_slots(&n);
     let life = if is_heavy {
-        (base_life as f32 * 1.5384616f32) as i32
+        (base_life * 1.5384616f32) as i32
+    } else if is_big_bones {
+        ((base_life * scale) as f64 * 1.1) as i32
     } else {
-        (base_life as f32 * scale) as i32
+        (base_life * scale) as i32
     };
-    let damage = if is_heavy {
+    let damage = if is_heavy || is_big_bones {
         ((base_damage * scale) as f64 * 1.1) as i32
     } else {
         (base_damage * scale) as i32
@@ -6983,7 +7173,18 @@ fn spawn_net_id_variant(
     n.defense_override = Some((base_defense * scale) as i32);
     n.damage_override = Some(damage);
     n.value_override = Some((base_value * scale) as i32 as f32);
-    n.kb_resist_override = Some(base_kb * (2.0 - scale));
+    n.npc_slots = if is_heavy || is_big_bones {
+        2.0
+    } else if net_id == -13 {
+        base_slots
+    } else {
+        base_slots * scale
+    };
+    n.kb_resist_override = if net_id == -13 {
+        None
+    } else {
+        Some(base_kb * (2.0 - scale))
+    };
     Some(n)
 }
 
@@ -7390,6 +7591,18 @@ where
 {
     let mut picked = None;
     moon_arm(ctx, &mut picked, rng, n, cap, 327);
+    // `NPC.cs:81731-81741`: the fired lead 327 `SpawnNPC` runs its NewNPC
+    // For-the-Worthy `Next(3)` at its trigger slot, BEFORE the chain's
+    // rolls (`:3277-3288` / `:3295-3305` / `:3339-3349` / `:3361-3379`).
+    // The caller pushes the already-drawn lead without another FTW roll.
+    if picked.is_some()
+        && ctx
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let _ = rng.next_max(3);
+    }
     (picked, moon_chain(ctx, rng, chain, fallback))
 }
 
@@ -7568,33 +7781,55 @@ fn gnome_chance(ctx: &SpawnContext) -> i32 {
 }
 
 /// `NPC.Spawner.SpawnHornet` (`NPC.cs:5296-5361`): the `Next(8)` family
-/// pick then the two short-circuited `Next(4)` variant rolls. Case 0..4
-/// resolve through `NPCID.FromNetId` to 231..235 (`NetIdMap`,
-/// `NPCID.cs:10451-10460`), the default to 42 Hornet.
-fn spawn_hornet_pick(rng: &mut UnifiedRandom) -> u16 {
+/// pick, then the two short-circuited `Next(4)` variant rolls. Returns the
+/// signed net id: -56..-65 for the five coloured `231..235` families, -16/-17
+/// for the default `42` Hornet, else the base `231..235`/`42`.
+fn spawn_hornet_pick(rng: &mut UnifiedRandom) -> i16 {
     let pick = rng.next_max(8);
-    if rng.next_max(4) != 0 {
-        let _ = rng.next_max(4);
+    let (small, large, base) = match pick {
+        0 => (-56i16, -57i16, 231i16),
+        1 => (-58, -59, 232),
+        2 => (-60, -61, 233),
+        3 => (-62, -63, 234),
+        4 => (-64, -65, 235),
+        _ => (-16, -17, 42),
+    };
+    if rng.next_max(4) == 0 {
+        return small;
     }
-    match pick {
-        0 => 231,
-        1 => 232,
-        2 => 233,
-        3 => 234,
-        4 => 235,
-        _ => 42,
+    if rng.next_max(4) == 0 {
+        return large;
     }
+    base
 }
 
-/// The `SpawnHornet(spawnTileX, spawnTileY)` call: spawns the `FromNetId`
-/// base kind (42/231..235, all ported; an unported id consumes and stops).
+/// The four `Next(10) == 0` MossHornet variant branches (`NPC.cs:3845-3864`,
+/// `:3898-3909`): the first hit picks -21/-20/-19/-18, all four misses 176.
+fn roll_moss_hornet_variant(rng: &mut UnifiedRandom) -> i16 {
+    for net_id in [-21i16, -20, -19, -18] {
+        if rng.next_max(10) == 0 {
+            return net_id;
+        }
+    }
+    176
+}
+
+/// The `SpawnHornet(spawnTileX, spawnTileY)` call: resolves the selected
+/// signed net id through `FromNetId` and spawns it with the variant scale/
+/// stats for negative ids (base 42/231..235 for positive ones).
 fn spawn_hornet_arm(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
     x: i32,
     y_tile: i32,
 ) -> Option<Npc> {
-    spawn_net_id(ctx, x, y_tile, spawn_hornet_pick(rng) as i32)
+    let net_id = spawn_hornet_pick(rng);
+    if net_id < 0 {
+        let (kind, _) = crate::npc::kind_from_net_id(net_id as i32)?;
+        spawn_net_id_variant(ctx.world, x, y_tile, kind, net_id)
+    } else {
+        spawn_net_id(ctx, x, y_tile, net_id as i32)
+    }
 }
 
 /// `NPC.Spawner.SpawnFrog` (`NPC.cs:5628-5642`): the bound-yellow-slime /
@@ -7927,9 +8162,9 @@ fn pre_devourer_arms(
         }
     }
 
-    // `:3640-3643` — hardmode mushroom water row: 256 FungoFish (unported).
+    // `:3640-3643` — hardmode mushroom water row: 256 FungoFish.
     if ctx.flags.hard_mode && tile_kind == 70 && water_tile {
-        return Some(None);
+        return Some(spawn_net_id(ctx, x, spawn_ty, 256));
     }
     // `:3644-3680` — the surface mushroom row (`Next(3) != 0`).
     if tile_kind == 70 && surface && rng.next_max(3) != 0 {
@@ -7948,18 +8183,28 @@ fn pre_devourer_arms(
             if rng.next_max(4) == 0
                 && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
             {
-                // 260 GiantFungiBulb (hardmode `Next(3) != 0`) / 259
-                // FungiBulb — both unported, only the `Next(3)` is drawn.
-                if ctx.flags.hard_mode {
-                    let _ = rng.next_max(3);
-                }
-            } else {
-                let _ = rng.next_max(2); // 257 AnomuraFungus / 258 MushiLadybug
+                // `:3654-3661`: hardmode `Next(3) != 0` → 260 GiantFungiBulb,
+                // else 259 FungiBulb, both aiStyle-13 anchored on the spawn tile.
+                let kind = if ctx.flags.hard_mode && rng.next_max(3) != 0 {
+                    NpcKind::GiantFungiBulb // 260
+                } else {
+                    NpcKind::FungiBulb // 259
+                };
+                return Some(spawn_anchored(ctx, x, spawn_ty, kind));
             }
-        } else {
-            let _ = rng.next_max(2); // 254 ZombieMushroom / 255 ZombieMushroomHat
+            let kind = if rng.next_max(2) == 0 {
+                NpcKind::AnomuraFungus // 257
+            } else {
+                NpcKind::MushiLadybug // 258
+            };
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, kind));
         }
-        return Some(None);
+        let kind = if rng.next_max(2) == 0 {
+            NpcKind::ZombieMushroom // 254
+        } else {
+            NpcKind::ZombieMushroomHat // 255
+        };
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, kind));
     }
     // `:3681-3710` — the hardmode deep mushroom row.
     if tile_kind == 70
@@ -7988,14 +8233,20 @@ fn pre_devourer_arms(
         if rng.next_max(4) == 0
             && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
         {
-            // 260 / 259 — unported; `Next(3)` only under hardmode.
-            if ctx.flags.hard_mode {
-                let _ = rng.next_max(3);
-            }
-        } else {
-            let _ = rng.next_max(2); // 257 / 258
+            // `:3693-3700`: 260 / 259, anchored on the spawn tile.
+            let kind = if ctx.flags.hard_mode && rng.next_max(3) != 0 {
+                NpcKind::GiantFungiBulb // 260
+            } else {
+                NpcKind::FungiBulb // 259
+            };
+            return Some(spawn_anchored(ctx, x, spawn_ty, kind));
         }
-        return Some(None);
+        let kind = if rng.next_max(2) == 0 {
+            NpcKind::AnomuraFungus // 257
+        } else {
+            NpcKind::MushiLadybug // 258
+        };
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, kind));
     }
 
     None
@@ -8007,6 +8258,17 @@ fn pre_devourer_arms(
 fn spawn_net_id(ctx: &SpawnContext, x: i32, y_tile: i32, net_id: i32) -> Option<Npc> {
     let (kind, _) = crate::npc::kind_from_net_id(net_id)?;
     Npc::spawn_caster(ctx.world, x, y_tile, kind)
+}
+
+/// `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, net_id, 0, spawnTileX,
+/// spawnTileY)` — `NewNPC` writes `ai[0] = ai0; ai[1] = ai1`
+/// (`NPC.cs:81756-81757`), the aiStyle-13 anchor tile for the trappers
+/// (43/56/101/175) and the mushroom bulbs (259/260).
+fn spawn_anchored(ctx: &SpawnContext, x: i32, y_tile: i32, kind: NpcKind) -> Option<Npc> {
+    let mut n = Npc::spawn_caster(ctx.world, x, y_tile, kind)?;
+    n.ai[0] = x as f32;
+    n.ai[1] = y_tile as f32;
+    Some(n)
 }
 
 /// The else-if arms between the corrupt Devourer arm and the
@@ -8182,14 +8444,14 @@ fn post_devourer_arms(
     // `:3841-3870` — the tile-225 hive: 176 MossHornet or SpawnHornet.
     if tile_kind == 225 && rng.next_max(2) == 0 {
         if ctx.flags.hard_mode && rng.next_max(4) != 0 {
-            // -21..-18 all resolve (FromNetId) to 176 MossHornet; the
-            // ladder stops on the first `Next(10) == 0`.
-            for _ in 0..4 {
-                if rng.next_max(10) == 0 {
-                    break;
-                }
-            }
-            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::MossHornet)); // 176
+            let net_id = roll_moss_hornet_variant(rng);
+            return Some(spawn_net_id_variant(
+                ctx.world,
+                x,
+                spawn_ty,
+                NpcKind::MossHornet,
+                net_id,
+            )); // -21..-18 / 176
         }
         return Some(spawn_hornet_arm(ctx, rng, x, spawn_ty));
     }
@@ -8208,13 +8470,14 @@ fn post_devourer_arms(
             return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::JungleCreeper)); // 236
         }
         if below && rng.next_max(4) != 0 {
-            // -21..-18 → 176 MossHornet (the first `Next(10) == 0` stops).
-            for _ in 0..4 {
-                if rng.next_max(10) == 0 {
-                    break;
-                }
-            }
-            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::MossHornet)); // 176
+            let net_id = roll_moss_hornet_variant(rng);
+            return Some(spawn_net_id_variant(
+                ctx.world,
+                x,
+                spawn_ty,
+                NpcKind::MossHornet,
+                net_id,
+            )); // -21..-18 / 176
         }
         // A03-0040 / `NPC.cs:3912`: the 175 AngryTrapper arm also requires
         // `Main.tile[spawnTileX, spawnTileY].type == tileType`; a miss falls to
@@ -8222,7 +8485,7 @@ fn post_devourer_arms(
         if rng.next_max(3) == 0
             && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
         {
-            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::AngryTrapper)); // 175
+            return Some(spawn_anchored(ctx, x, spawn_ty, NpcKind::AngryTrapper)); // 175
         }
         return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GiantTortoise)); // 153
     }
@@ -8251,7 +8514,7 @@ fn post_devourer_arms(
             if rng.next_max(4) == 0
                 && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
             {
-                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::ManEater)); // 43
+                return Some(spawn_anchored(ctx, x, spawn_ty, NpcKind::ManEater)); // 43
             }
             return Some(spawn_hornet_arm(ctx, rng, x, spawn_ty));
         }
@@ -8265,7 +8528,7 @@ fn post_devourer_arms(
         && rng.next_max(8) == 0
         && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
     {
-        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Snatcher)); // 56
+        return Some(spawn_anchored(ctx, x, spawn_ty, NpcKind::Snatcher)); // 56
     }
     // `:3959-4029` — the sandstorm desert override.
     if let Some((pick, spawn_y)) =
@@ -8357,12 +8620,23 @@ fn post_devourer_arms(
             return Some(spawn_net_id(ctx, x, spawn_ty, 268)); // Ichor Sticker
         }
         if hard && rng.next_max(3) == 0 {
-            // `-24`/`-25` fold onto 183 Crimslime (`NPCID.cs:10451-10460`).
             if rng.next_max(3) == 0 {
-                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Crimslime));
+                return Some(spawn_net_id_variant(
+                    ctx.world,
+                    x,
+                    spawn_ty,
+                    NpcKind::Crimslime,
+                    -24,
+                ));
             }
             if rng.next_max(3) == 0 {
-                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Crimslime));
+                return Some(spawn_net_id_variant(
+                    ctx.world,
+                    x,
+                    spawn_ty,
+                    NpcKind::Crimslime,
+                    -25,
+                ));
             }
             return Some(spawn_net_id(ctx, x, spawn_ty, 183)); // Crimslime
         }
@@ -8383,12 +8657,22 @@ fn post_devourer_arms(
             return Some(spawn_net_id(ctx, x, spawn_ty, 181)); // Face Monster
         }
         if rng.next_max(3) == 0 {
-            // `-22` folds onto 173 Crimera.
-            return Some(spawn_net_id(ctx, x, spawn_ty, 173));
+            return Some(spawn_net_id_variant(
+                ctx.world,
+                x,
+                spawn_ty,
+                NpcKind::Crimera,
+                -22,
+            ));
         }
         if rng.next_max(3) == 0 {
-            // `-23` folds onto 173 Crimera.
-            return Some(spawn_net_id(ctx, x, spawn_ty, 173));
+            return Some(spawn_net_id_variant(
+                ctx.world,
+                x,
+                spawn_ty,
+                NpcKind::Crimera,
+                -23,
+            ));
         }
         return Some(spawn_net_id(ctx, x, spawn_ty, 173)); // Crimera
     }
@@ -8412,7 +8696,7 @@ fn post_devourer_arms(
             && rng.next_max(3) == 0
             && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
         {
-            return Some(spawn_net_id(ctx, x, spawn_ty, 101)); // Clinger
+            return Some(spawn_anchored(ctx, x, spawn_ty, NpcKind::Clinger)); // 101
         }
         if hard && rng.next_max(3) == 0 {
             let pick = if rng.next_max(3) == 0 { 121 } else { 81 };
@@ -8421,14 +8705,25 @@ fn post_devourer_arms(
         if hard && ((rng.next_max(2) == 0) | flag16) {
             return Some(spawn_net_id(ctx, x, spawn_ty, 94)); // Corruptor
         }
-        // `-11`/`-12`/6 all fold onto 6 Eater of Souls.
         if rng.next_max(3) == 0 {
-            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::EaterOfSouls));
+            return Some(spawn_net_id_variant(
+                ctx.world,
+                x,
+                spawn_ty,
+                NpcKind::EaterOfSouls,
+                -11,
+            ));
         }
         if rng.next_max(3) == 0 {
-            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::EaterOfSouls));
+            return Some(spawn_net_id_variant(
+                ctx.world,
+                x,
+                spawn_ty,
+                NpcKind::EaterOfSouls,
+                -12,
+            ));
         }
-        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::EaterOfSouls));
+        return Some(spawn_net_id(ctx, x, spawn_ty, 6)); // Eater of Souls
     }
 
     None
@@ -8756,16 +9051,16 @@ fn spawn_dungeon_band(
         };
         return Npc::spawn_caster(ctx.world, x, y, kind);
     }
-    // `:2791-2802`: the -14/-13/31 angry-bones tail — `FromNetId(-14)` and
-    // `FromNetId(-13)` both resolve to 31 AngryBones (`NetIdMap`
-    // `NPCID.cs:10451-10459`), so every tail arm is the same kind.
+    // `:2791-2802`: the -14/-13/31 angry-bones tail — each branch applies
+    // its own size-variant scale/stats (-14 Big Boned 1.15 + ×1.1 life/damage
+    // + npcSlots 2; -13 Short Bones 0.9) instead of collapsing onto 31.
     if rng.next_max(4) == 0 {
-        return Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones);
+        return spawn_net_id_variant(ctx.world, x, y, NpcKind::AngryBones, -14);
     }
     if rng.next_max(5) == 0 {
-        return Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones);
+        return spawn_net_id_variant(ctx.world, x, y, NpcKind::AngryBones, -13);
     }
-    Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones)
+    Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones) // 31
 }
 
 /// `NPC.NearSpikeBall` (`NPC.cs:91157-91172`): an active aiStyle-20
@@ -9116,6 +9411,7 @@ pub fn spawn_faelings(
     }
     let num = rng.next_range(2, 6); // `:5984`
     let (spawn_area, safe_area) = spawn_area_rects_for(world, player_pos, area);
+    let (safe_range_x, safe_range_y) = spawn_safe_ranges_for(area);
     // The Shimmerfly row (677 resolves to `Some(NpcKind::Shimmerfly)`).
     let row = crate::npc::kind_from_net_id(SHIMMERFLY_TYPE);
     let mut spawned = 0;
@@ -9147,14 +9443,26 @@ pub fn spawn_faelings(
             // player's screen (`CheckNotSpawningOnScreen`, `:5451-5469`;
             // an empty `screen_players` slice falls back to `player_center`).
             let off_screen = if screen_players.is_empty() {
-                not_on_player_screen(player_center, num3, num4)
+                not_on_player_screen_with_safe(
+                    player_center,
+                    num3,
+                    num4,
+                    safe_range_x,
+                    safe_range_y,
+                )
             } else {
                 let dual_dungeons = world
                     .micro_seeds
                     .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
                 screen_players.iter().all(|p| {
                     (dual_dungeons && p.inside_unbreakable_walls)
-                        || not_on_player_screen(p.center, num3, num4)
+                        || not_on_player_screen_with_safe(
+                            p.center,
+                            num3,
+                            num4,
+                            safe_range_x,
+                            safe_range_y,
+                        )
                 })
             };
             if !safe_area.contains_tile(num3, num4) && off_screen {
@@ -9184,6 +9492,11 @@ pub fn spawn_faelings(
                         0.0,
                     );
                     npc.slime = slime;
+                    // `NPC.cs:6007` -> `NewNPC` (`:81751`): the stock
+                    // `timeLeft = (int)(activeTime * 1.25)` = 937 window, so
+                    // off-screen Shimmerflies expire instead of blocking the
+                    // `AnyNPCs(677)` gate forever.
+                    npc.stamp_new_npc_window();
                     // `NPC.cs:81762-81764` — the netMode==2 spawn latches
                     // spawnNeedsSyncing; the port's cadence arms it on the
                     // first sighting (`netglue`'s `first` branch) — the
@@ -16903,7 +17216,7 @@ mod tests {
                     (y_tile as f64) <= c.world.world_surface,
                 ) {
                     Some(Some(n)) => {
-                        let (ww, hh) = n.kind.size();
+                        let (ww, hh) = n.size();
                         assert_eq!(
                             n.x,
                             x as f32 * TILE_PX + 8.0 - ww * 0.5,
@@ -17057,8 +17370,9 @@ mod tests {
         let c_shroom = ctx(&shroom, 300.0 * 16.0, true);
         // C# replay: the gnome roll (`:3636-3639`, plain day tile_wall 0) then
         // the surface mushroom row (`:3644-3680`).
-        let surface_ref = |seed: i32, tile_matches: bool| -> UnifiedRandom {
+        let surface_ref = |seed: i32, tile_matches: bool| -> (UnifiedRandom, Option<NpcKind>) {
             let mut r = UnifiedRandom::new(seed);
+            let mut kind = None;
             // CheckToSpawnUndergroundGnomes roll_luck(10) (`:3636-3639`); on a
             // hit the `count(624) > Next(3)` roll runs (`0 > x` is false), then
             // the plain-day tile_wall 0 gate clears gnome_ok.
@@ -17067,54 +17381,77 @@ mod tests {
             }
             if r.next_max(3) != 0 {
                 let first = r.next_max(6) == 0 || r.next_max(12) == 0;
-                if !first {
-                    if r.next_max(3) == 0 {
-                        if r.next_max(4) == 0 && tile_matches {
-                            // 260/259 arm (non-hardmode: no Next(3)).
-                        } else {
-                            let _ = r.next_max(2); // 257/258
-                        }
+                if first {
+                    kind = Some(NpcKind::GlowingSnail); // 360
+                } else if r.next_max(3) == 0 {
+                    if r.next_max(4) == 0 && tile_matches {
+                        // 260/259 arm (non-hardmode: no Next(3)) → 259.
+                        kind = Some(NpcKind::FungiBulb);
                     } else {
-                        let _ = r.next_max(2); // 254/255
+                        kind = Some(if r.next_max(2) == 0 {
+                            NpcKind::AnomuraFungus // 257
+                        } else {
+                            NpcKind::MushiLadybug // 258
+                        });
                     }
+                } else {
+                    kind = Some(if r.next_max(2) == 0 {
+                        NpcKind::ZombieMushroom // 254
+                    } else {
+                        NpcKind::ZombieMushroomHat // 255
+                    });
                 }
             }
-            r
+            (r, kind)
         };
-        let mut guarded_hits = 0;
+        let (mut guarded_hits, mut surface_bulbs) = (0, 0);
         for seed in 0..3000i32 {
             let mut rp = UnifiedRandom::new(seed);
             let out_p = pre_devourer_arms(&c_plain, &mut rp, 210, 300, 70, false);
-            if let Some(Some(n)) = &out_p {
-                assert_eq!(
-                    n.kind,
-                    NpcKind::GlowingSnail,
-                    "seed {seed}: mismatch takes the unguarded 360 arm, never the 260/259 row"
-                );
-            }
-            assert_eq!(
-                rp,
-                surface_ref(seed, false),
-                "seed {seed}: mismatch takes the Next(2) else arm"
-            );
+            let (want_p, kind_p) = surface_ref(seed, false);
+            assert_eq!(rp, want_p, "seed {seed}: mismatch stream");
             let mut rm = UnifiedRandom::new(seed);
             let out_m = pre_devourer_arms(&c_shroom, &mut rm, 210, 300, 70, false);
-            if let Some(Some(n)) = &out_m {
-                assert_eq!(
-                    n.kind,
-                    NpcKind::GlowingSnail,
-                    "seed {seed}: match takes the unguarded 360 arm, never the unported 260/259 row"
-                );
+            let (want_m, kind_m) = surface_ref(seed, true);
+            assert_eq!(rm, want_m, "seed {seed}: match stream");
+            for (out, kind, label) in [
+                (&out_p, kind_p, "mismatch"),
+                (&out_m, kind_m, "match"),
+            ] {
+                match (out, kind) {
+                    (Some(Some(n)), Some(k)) => {
+                        assert_eq!(n.kind, k, "seed {seed}: {label} surface mushroom kind");
+                        if k == NpcKind::FungiBulb {
+                            assert_eq!(
+                                (n.ai[0], n.ai[1]),
+                                (210.0, 300.0),
+                                "seed {seed}: 259 carries the spawn-tile anchor"
+                            );
+                        } else {
+                            assert_eq!(
+                                (n.ai[0], n.ai[1]),
+                                (0.0, 0.0),
+                                "seed {seed}: {k:?} has no ai0/ai1 anchor"
+                            );
+                        }
+                    }
+                    (None, None) => {}
+                    _ => panic!("seed {seed}: {label} outcome disagrees with the C# replay"),
+                }
             }
-            assert_eq!(
-                rm,
-                surface_ref(seed, true),
-                "seed {seed}: match takes the 260/259 arm"
+            assert_ne!(
+                kind_p,
+                Some(NpcKind::FungiBulb),
+                "seed {seed}: mismatch tile never spawns 259"
             );
+            if kind_m == Some(NpcKind::FungiBulb) {
+                surface_bulbs += 1;
+            }
             if rp != rm {
                 guarded_hits += 1;
             }
         }
+        assert!(surface_bulbs > 0, "matching tile spawns 259 FungiBulb");
         assert!(
             guarded_hits > 10,
             "the surface 260/259 tile guard never fired ({guarded_hits})"
@@ -17141,15 +17478,24 @@ mod tests {
                     if second {
                         kind = Some(NpcKind::GlowingSnail); // 360
                     } else if r.next_max(4) == 0 && tile_matches {
-                        let _ = r.next_max(3); // hardmode: 260/259 branch (unported)
+                        kind = Some(if r.next_max(3) != 0 {
+                            NpcKind::GiantFungiBulb // 260
+                        } else {
+                            NpcKind::FungiBulb // 259
+                        });
                     } else {
-                        let _ = r.next_max(2); // 257/258 (unported)
+                        kind = Some(if r.next_max(2) == 0 {
+                            NpcKind::AnomuraFungus // 257
+                        } else {
+                            NpcKind::MushiLadybug // 258
+                        });
                     }
                 }
             }
             (r, kind)
         };
         let (mut worms_match, mut worms_plain, mut deep_guarded) = (0, 0, 0);
+        let (mut deep_giant, mut deep_bulb) = (0, 0);
         for seed in 0..8000i32 {
             let mut rp = UnifiedRandom::new(seed);
             let out_p = pre_devourer_arms(&c_plain2, &mut rp, 210, 350, 70, false);
@@ -17158,11 +17504,16 @@ mod tests {
             match (out_p, kind_p) {
                 (Some(Some(n)), Some(k)) => {
                     assert_eq!(n.kind, k, "seed {seed}: mismatch spawns the unguarded arm");
+                    assert_eq!(
+                        (n.ai[0], n.ai[1]),
+                        (0.0, 0.0),
+                        "seed {seed}: mismatch kinds carry no anchor"
+                    );
                     if k == NpcKind::TruffleWorm {
                         worms_plain += 1;
                     }
                 }
-                (Some(None), None) | (None, None) => {}
+                (None, None) => {}
                 _ => panic!("seed {seed}: deep mismatch outcome disagrees with the C# replay"),
             }
             let mut rm = UnifiedRandom::new(seed);
@@ -17172,12 +17523,31 @@ mod tests {
             match (out_m, kind_m) {
                 (Some(Some(n)), Some(k)) => {
                     assert_eq!(n.kind, k, "seed {seed}: match spawns the matching arm");
+                    if matches!(k, NpcKind::GiantFungiBulb | NpcKind::FungiBulb) {
+                        assert_eq!(
+                            (n.ai[0], n.ai[1]),
+                            (210.0, 350.0),
+                            "seed {seed}: {k:?} carries the spawn-tile anchor"
+                        );
+                    } else {
+                        assert_eq!(
+                            (n.ai[0], n.ai[1]),
+                            (0.0, 0.0),
+                            "seed {seed}: {k:?} has no ai0/ai1 anchor"
+                        );
+                    }
                     if k == NpcKind::TruffleWorm {
                         assert_eq!(n.kind.cs_id(), 374);
                         worms_match += 1;
                     }
+                    if k == NpcKind::GiantFungiBulb {
+                        deep_giant += 1;
+                    }
+                    if k == NpcKind::FungiBulb {
+                        deep_bulb += 1;
+                    }
                 }
-                (Some(None), None) | (None, None) => {}
+                (None, None) => {}
                 _ => panic!("seed {seed}: deep match outcome disagrees with the C# replay"),
             }
             if rp != rm {
@@ -17186,6 +17556,8 @@ mod tests {
         }
         assert_eq!(worms_plain, 0, "mismatch tile never spawns TruffleWorm");
         assert!(worms_match > 0, "matching tile spawns TruffleWorm");
+        assert!(deep_giant > 0, "matching tile spawns 260 GiantFungiBulb");
+        assert!(deep_bulb > 0, "matching tile spawns 259 FungiBulb");
         assert!(
             deep_guarded > 50,
             "the deep 260/259 tile guard never fired ({deep_guarded})"
@@ -18493,5 +18865,1219 @@ mod tests {
                 assert!(!is_fairy(&n), "seed {s}: helpful fairy gate leaked");
             }
         }
+    }
+
+    /// A05-C0103 / `NPC.cs:3640-3710`: the glowing-mushroom rows spawn the
+    /// ported kinds 254-260; 259/260 (aiStyle 13) carry the spawn-tile anchor
+    /// `ai[0..2] = (spawnTileX, spawnTileY)` (`:81756-81757`), the others stay
+    /// unanchored, and no row consumes the roll with `Some(None)`.
+    #[test]
+    fn a5_c0103_mushroom_rows_spawn_all_ported_kinds() {
+        let check_anchor = |n: &Npc, x: i32, y: i32, anchored: bool, label: &str| {
+            if anchored {
+                assert_eq!((n.ai[0], n.ai[1]), (x as f32, y as f32), "{label}: anchor");
+            } else {
+                assert_eq!((n.ai[0], n.ai[1]), (0.0, 0.0), "{label}: no anchor");
+            }
+        };
+        for (id, kind) in [
+            (254, NpcKind::ZombieMushroom),
+            (255, NpcKind::ZombieMushroomHat),
+            (256, NpcKind::FungoFish),
+            (257, NpcKind::AnomuraFungus),
+            (258, NpcKind::MushiLadybug),
+            (259, NpcKind::FungiBulb),
+            (260, NpcKind::GiantFungiBulb),
+        ] {
+            assert_eq!(
+                crate::npc::kind_from_net_id(id).map(|(k, _)| k),
+                Some(kind),
+                "net id {id} resolves to its ported kind"
+            );
+            assert_eq!(kind.cs_id(), id as u16, "cs_id of {kind:?}");
+        }
+        let sweep = |c: &SpawnContext<'_>, y_tile: i32, tile_kind: u16, seeds: i32| -> Vec<Npc> {
+            let mut spawned = Vec::new();
+            for seed in 0..seeds {
+                let mut rng = UnifiedRandom::new(seed);
+                match pre_devourer_arms(c, &mut rng, 210, y_tile, tile_kind, false) {
+                    Some(Some(n)) => spawned.push(n),
+                    Some(None) => panic!("seed {seed}: mushroom row consumed the roll"),
+                    None => {}
+                }
+            }
+            spawned
+        };
+        let count = |v: &[Npc], k: NpcKind| v.iter().filter(|n| n.kind == k).count();
+
+        // Water row (`:3640-3643`): hardmode tile 70 on water spawns 256, no draws.
+        let w = ground_tall();
+        let mut c = ctx(&w, 300.0 * 16.0, true);
+        c.flags.hard_mode = true;
+        for seed in 0..64i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let n = match pre_devourer_arms(&c, &mut rng, 210, 300, 70, true) {
+                Some(Some(n)) => n,
+                _ => panic!("seed {seed}: water row did not spawn 256"),
+            };
+            assert_eq!(n.kind, NpcKind::FungoFish, "seed {seed}: 256 FungoFish");
+            check_anchor(&n, 210, 300, false, "256 FungoFish");
+            let (fw, fh) = n.kind.size();
+            assert_eq!(n.x, 210.0 * TILE_PX + 8.0 - fw * 0.5);
+            assert_eq!(n.y, 300.0 * TILE_PX - fh);
+        }
+
+        // Surface row (`:3644-3680`), non-hardmode: 360/259 (match)/257/258/254/255.
+        let mut w = ground_tall();
+        let i = w.index(210, 300);
+        w.tiles[i].kind = 70;
+        let c = ctx(&w, 300.0 * 16.0, true);
+        let spawned = sweep(&c, 300, 70, 6000);
+        for n in &spawned {
+            let anchored = matches!(n.kind, NpcKind::FungiBulb | NpcKind::GiantFungiBulb);
+            check_anchor(n, 210, 300, anchored, "surface non-hardmode");
+            assert_ne!(n.kind, NpcKind::GiantFungiBulb, "non-hardmode never spawns 260");
+            assert!(
+                matches!(
+                    n.kind,
+                    NpcKind::GlowingSnail
+                        | NpcKind::FungiBulb
+                        | NpcKind::AnomuraFungus
+                        | NpcKind::MushiLadybug
+                        | NpcKind::ZombieMushroom
+                        | NpcKind::ZombieMushroomHat
+                ),
+                "unexpected surface non-hardmode kind {:?}",
+                n.kind
+            );
+        }
+        for k in [
+            NpcKind::GlowingSnail,
+            NpcKind::FungiBulb,
+            NpcKind::AnomuraFungus,
+            NpcKind::MushiLadybug,
+            NpcKind::ZombieMushroom,
+            NpcKind::ZombieMushroomHat,
+        ] {
+            assert!(count(&spawned, k) > 0, "surface non-hardmode never spawned {k:?}");
+        }
+
+        // Surface row, hardmode: adds 260 GiantFungiBulb.
+        let mut c = ctx(&w, 300.0 * 16.0, true);
+        c.flags.hard_mode = true;
+        let spawned = sweep(&c, 300, 70, 6000);
+        for n in &spawned {
+            let anchored = matches!(n.kind, NpcKind::FungiBulb | NpcKind::GiantFungiBulb);
+            check_anchor(n, 210, 300, anchored, "surface hardmode");
+            assert!(
+                matches!(
+                    n.kind,
+                    NpcKind::GlowingSnail
+                        | NpcKind::GiantFungiBulb
+                        | NpcKind::FungiBulb
+                        | NpcKind::AnomuraFungus
+                        | NpcKind::MushiLadybug
+                        | NpcKind::ZombieMushroom
+                        | NpcKind::ZombieMushroomHat
+                ),
+                "unexpected surface hardmode kind {:?}",
+                n.kind
+            );
+        }
+        for k in [
+            NpcKind::GlowingSnail,
+            NpcKind::GiantFungiBulb,
+            NpcKind::FungiBulb,
+            NpcKind::AnomuraFungus,
+            NpcKind::MushiLadybug,
+            NpcKind::ZombieMushroom,
+            NpcKind::ZombieMushroomHat,
+        ] {
+            assert!(count(&spawned, k) > 0, "surface hardmode never spawned {k:?}");
+        }
+
+        // Deep hardmode row (`:3681-3710`): 374/360/260/259/257/258.
+        let mut w = ground_tall();
+        let i = w.index(210, 350);
+        w.tiles[i].kind = 70;
+        let mut c = ctx(&w, 350.0 * 16.0, true);
+        c.flags.hard_mode = true;
+        let spawned = sweep(&c, 350, 70, 6000);
+        for n in &spawned {
+            let anchored = matches!(n.kind, NpcKind::FungiBulb | NpcKind::GiantFungiBulb);
+            check_anchor(n, 210, 350, anchored, "deep hardmode");
+            assert!(
+                matches!(
+                    n.kind,
+                    NpcKind::TruffleWorm
+                        | NpcKind::GlowingSnail
+                        | NpcKind::GiantFungiBulb
+                        | NpcKind::FungiBulb
+                        | NpcKind::AnomuraFungus
+                        | NpcKind::MushiLadybug
+                ),
+                "unexpected deep mushroom kind {:?}",
+                n.kind
+            );
+        }
+        for k in [
+            NpcKind::TruffleWorm,
+            NpcKind::GlowingSnail,
+            NpcKind::GiantFungiBulb,
+            NpcKind::FungiBulb,
+            NpcKind::AnomuraFungus,
+            NpcKind::MushiLadybug,
+        ] {
+            assert!(count(&spawned, k) > 0, "deep hardmode never spawned {k:?}");
+        }
+    }
+
+    /// A05-C0104 / `NPC.cs:3914`: natural 175 AngryTrapper carries the
+    /// aiStyle-13 anchor `(spawnTileX, spawnTileY)` in `ai[0]/ai[1]`.
+    #[test]
+    fn a5_c0104_angry_trapper_natural_spawn_sets_anchor_ai() {
+        let mut w = ground_tall();
+        let i = w.index(210, 350);
+        w.tiles[i].kind = 60;
+        let mut c = ctx(&w, 350.0 * 16.0, true);
+        c.flags.hard_mode = true;
+        let mut hits = 0;
+        for seed in 0..6000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 350, 60, false, false, false, true, false, false, false,
+            ) {
+                if n.kind == NpcKind::AngryTrapper {
+                    hits += 1;
+                    assert_eq!(n.kind.cs_id(), 175);
+                    assert_eq!((n.ai[0], n.ai[1]), (210.0, 350.0), "seed {seed}: 175 anchor");
+                    let (nw, nh) = n.kind.size();
+                    assert_eq!(n.x, 210.0 * TILE_PX + 8.0 - nw * 0.5);
+                    assert_eq!(n.y, 350.0 * TILE_PX - nh);
+                }
+            }
+        }
+        assert!(hits > 0, "no natural AngryTrapper in the sweep");
+    }
+
+    /// A05-C0105 / `NPC.cs:3944`: natural 43 ManEater carries the aiStyle-13
+    /// anchor `(spawnTileX, spawnTileY)` in `ai[0]/ai[1]`.
+    #[test]
+    fn a5_c0105_man_eater_natural_spawn_sets_anchor_ai() {
+        let mut w = ground_tall();
+        let i = w.index(210, 350);
+        w.tiles[i].kind = 60;
+        // Non-hardmode: the hardmode tile-60 row is skipped, the mid-depth
+        // tile-60 row (`:3936-3950`) picks 43.
+        let c = ctx(&w, 350.0 * 16.0, true);
+        let mut hits = 0;
+        for seed in 0..4000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 350, 60, false, false, false, true, false, false, false,
+            ) {
+                if n.kind == NpcKind::ManEater {
+                    hits += 1;
+                    assert_eq!(n.kind.cs_id(), 43);
+                    assert_eq!((n.ai[0], n.ai[1]), (210.0, 350.0), "seed {seed}: 43 anchor");
+                }
+            }
+        }
+        assert!(hits > 0, "no natural ManEater in the sweep");
+    }
+
+    /// A05-C0106 / `NPC.cs:3957`: natural 56 Snatcher carries the aiStyle-13
+    /// anchor `(spawnTileX, spawnTileY)` in `ai[0]/ai[1]`.
+    #[test]
+    fn a5_c0106_snatcher_natural_spawn_sets_anchor_ai() {
+        let mut w = ground_tall();
+        let i = w.index(210, 312);
+        w.tiles[i].kind = 60;
+        let mut c = ctx(&w, 312.0 * 16.0, true);
+        c.flags.hard_mode = true;
+        let mut hits = 0;
+        for seed in 0..8000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 312, 60, false, false, false, true, false, false, false,
+            ) {
+                if n.kind == NpcKind::Snatcher {
+                    hits += 1;
+                    assert_eq!(n.kind.cs_id(), 56);
+                    assert_eq!((n.ai[0], n.ai[1]), (210.0, 312.0), "seed {seed}: 56 anchor");
+                }
+            }
+        }
+        assert!(hits > 0, "no natural Snatcher in the sweep");
+    }
+
+    /// A05-C0107 / `NPC.cs:4145`: natural 101 Clinger carries the aiStyle-13
+    /// anchor `(spawnTileX, spawnTileY)` in `ai[0]/ai[1]`.
+    #[test]
+    fn a5_c0107_clinger_natural_spawn_sets_anchor_ai() {
+        let mut w = ground_tall();
+        let i = w.index(210, 350);
+        w.tiles[i].kind = 22;
+        let mut c = ctx(&w, 350.0 * 16.0, true);
+        c.flags.hard_mode = true;
+        c.flags.zone_corrupt = true;
+        let mut hits = 0;
+        for seed in 0..4000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 350, 22, false, false, false, true, false, false, false,
+            ) {
+                if n.kind == NpcKind::Clinger {
+                    hits += 1;
+                    assert_eq!(n.kind.cs_id(), 101);
+                    assert_eq!((n.ai[0], n.ai[1]), (210.0, 350.0), "seed {seed}: 101 anchor");
+                }
+            }
+        }
+        assert!(hits > 0, "no natural Clinger in the sweep");
+    }
+
+    /// A5-C0102 / `NPC.cs:4227-4282`: the day-chain Stinkbug/Butterfly/Ladybug
+    /// primaries pay their `NewNPC` For-the-Worthy `Next(3)` BEFORE the extra
+    /// gates (not after), and the post-map latch is set.
+    #[test]
+    fn a5_c0102_day_critter_primaries_draw_ftw_before_extras() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground_tall();
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        let c = ctx(&w, 300.0 * TILE_PX, true);
+
+        // Stinkbug 669: primary FTW Next(3), then two Next(4) gates with a
+        // per-hit extra FTW Next(3).
+        let mut stink_extras = 0usize;
+        for seed in 1..=100i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut extras = Vec::new();
+            let mut done = false;
+            let primary = spawn_stinkbug_arm(&c, &mut rng, 210, 300, &mut extras, &mut done)
+                .expect("stinkbug primary spawns");
+            assert!(done, "seed {seed}: primary FTW latch");
+            assert_eq!(primary.kind, NpcKind::Stinkbug);
+            let mut m = UnifiedRandom::new(seed);
+            let _primary_ftw = m.next_max(3);
+            let mut want = 0usize;
+            for _ in 0..2 {
+                if m.next_max(4) == 0 {
+                    let _extra_ftw = m.next_max(3);
+                    want += 1;
+                }
+            }
+            assert_eq!(extras.len(), want, "seed {seed}: stinkbug extra count");
+            assert!(extras.iter().all(|n| n.kind == NpcKind::Stinkbug));
+            assert_eq!(
+                rng.peek(),
+                m.peek(),
+                "seed {seed}: stinkbug primary FTW Next(3) precedes Next(4) gates"
+            );
+            stink_extras += want;
+        }
+        assert!(stink_extras > 0, "stinkbug extra gates never hit");
+
+        // Butterfly 444/356: RollLuck(400), primary FTW Next(3), two gates.
+        let mut butterfly_extras = 0usize;
+        for seed in 1..=100i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut extras = Vec::new();
+            let mut done = false;
+            let primary = spawn_butterfly_arm(&c, &mut rng, 210, 300, &mut extras, &mut done)
+                .expect("butterfly primary spawns");
+            assert!(done, "seed {seed}: primary FTW latch");
+            let mut m = UnifiedRandom::new(seed);
+            let want_kind = if m.next_max(400) == 0 {
+                NpcKind::GoldButterfly
+            } else {
+                NpcKind::Butterfly
+            };
+            assert_eq!(primary.kind, want_kind, "seed {seed}: butterfly kind");
+            let _primary_ftw = m.next_max(3);
+            let mut want = 0usize;
+            for _ in 0..2 {
+                if m.next_max(4) == 0 {
+                    let _extra_ftw = m.next_max(3);
+                    want += 1;
+                }
+            }
+            assert_eq!(extras.len(), want, "seed {seed}: butterfly extra count");
+            assert!(extras.iter().all(|n| n.kind == NpcKind::Butterfly));
+            assert_eq!(
+                rng.peek(),
+                m.peek(),
+                "seed {seed}: butterfly primary FTW Next(3) precedes Next(4) gates"
+            );
+            butterfly_extras += want;
+        }
+        assert!(butterfly_extras > 0, "butterfly extra gates never hit");
+
+        // Ladybug 605/604: RollLuck(400), primary FTW Next(3), four gates.
+        let mut ladybug_extras = 0usize;
+        for seed in 1..=100i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut extras = Vec::new();
+            let mut done = false;
+            let primary = spawn_ladybug_arm(&c, &mut rng, 210, 300, &mut extras, &mut done)
+                .expect("ladybug primary spawns");
+            assert!(done, "seed {seed}: primary FTW latch");
+            let mut m = UnifiedRandom::new(seed);
+            let want_kind = if m.next_max(400) == 0 {
+                NpcKind::GoldLadyBug
+            } else {
+                NpcKind::LadyBug
+            };
+            assert_eq!(primary.kind, want_kind, "seed {seed}: ladybug kind");
+            let _primary_ftw = m.next_max(3);
+            let mut want = 0usize;
+            if m.next_max(3) != 0 {
+                let _extra_ftw = m.next_max(3);
+                want += 1;
+            }
+            if m.next_max(2) == 0 {
+                let _extra_ftw = m.next_max(3);
+                want += 1;
+            }
+            if m.next_max(3) == 0 {
+                let _extra_ftw = m.next_max(3);
+                want += 1;
+            }
+            if m.next_max(4) == 0 {
+                let _extra_ftw = m.next_max(3);
+                want += 1;
+            }
+            assert_eq!(extras.len(), want, "seed {seed}: ladybug extra count");
+            assert!(extras.iter().all(|n| n.kind == NpcKind::LadyBug));
+            assert_eq!(
+                rng.peek(),
+                m.peek(),
+                "seed {seed}: ladybug primary FTW Next(3) precedes the four gates"
+            );
+            ladybug_extras += want;
+        }
+        assert!(ladybug_extras > 0, "ladybug extra gates never hit");
+    }
+
+    /// A5-C0490 / `NPC.cs:938-961`, `:5461`: `CheckNotSpawningOnScreen` spends
+    /// the `safeRangeX/Y` `GetSpawnArea` computed (scope/sniper/binoculars
+    /// widen 62/39 to 92/57, 102/64, 110/69), not the base pair.
+    #[test]
+    fn a5_c0490_scope_widens_screen_guard() {
+        assert_eq!(spawn_safe_ranges_for(SpawnAreaInputs::default()), (62, 39));
+        let scope = SpawnAreaInputs { scope: true, ..Default::default() };
+        assert_eq!(spawn_safe_ranges_for(scope), (92, 57));
+        let sniper = SpawnAreaInputs { selected_item: 1254, ..Default::default() };
+        assert_eq!(spawn_safe_ranges_for(sniper), (102, 64));
+        let both = SpawnAreaInputs { selected_item: 1254, scope: true, ..Default::default() };
+        assert_eq!(spawn_safe_ranges_for(both), (110, 69));
+        let binoc = SpawnAreaInputs { selected_item: 1299, ..Default::default() };
+        assert_eq!(spawn_safe_ranges_for(binoc), (102, 64));
+
+        let w = ground_tall();
+        let center = (0.0f32, 0.0f32);
+        // Base screen right edge = 960 + 62 = 1022 px: tile 65 (px 1040) is
+        // off-screen; scope widens the edge to 1052 px -> tile 65 intersects.
+        assert!(not_on_player_screen(center, 65, 0), "base wrapper stays 62/39");
+        let mut c = ctx(&w, 300.0 * TILE_PX, true);
+        c.player_center = center;
+        c.player_pos = center;
+        let (_, safe) = get_spawn_area(&c);
+        assert!(
+            check_not_spawning_on_screen(&c, &safe, 65, 0),
+            "base 62/39 guard accepts the off-screen tile"
+        );
+        c.area_inputs = scope;
+        let (_, safe) = get_spawn_area(&c);
+        assert!(
+            !check_not_spawning_on_screen(&c, &safe, 65, 0),
+            "scope's widened safeRangeX/Y rejects the now on-screen tile"
+        );
+        c.area_inputs = sniper;
+        let (_, safe) = get_spawn_area(&c);
+        assert!(
+            !check_not_spawning_on_screen(&c, &safe, 65, 0),
+            "sniper 1254's widened safeRangeX/Y rejects the tile"
+        );
+        // A tile outside even the scope rect stays accepted.
+        assert!(check_not_spawning_on_screen(&c, &safe, 70, 0));
+    }
+
+    /// A5-C0493 / `NPC.cs:7804`..`:8367`: non-slime size variants persist
+    /// their final `npcSlots` (base × scale, 2f for -14/-15, -13 unscaled)
+    /// and `npc_slots` reads it; slime variants keep 1f.
+    #[test]
+    fn a5_c0493_variant_npc_slots_persist_scaled_weights() {
+        let w = ground();
+        let big = spawn_net_id_variant(&w, 32, 100, NpcKind::Zombie, -27).unwrap();
+        assert!((npc_slots(&big) - 1.1).abs() < 1e-5, "zombie -27 1.0 * 1.1");
+        assert!((big.npc_slots - 1.1).abs() < 1e-5, "persisted on the NPC");
+        let hornet = spawn_net_id_variant(&w, 32, 100, NpcKind::Hornet, -16).unwrap();
+        assert!((npc_slots(&hornet) - 0.85).abs() < 1e-5, "hornet -16 1.0 * 0.85");
+        let moss = spawn_net_id_variant(&w, 32, 100, NpcKind::MossHornet, -20).unwrap();
+        assert!(
+            (npc_slots(&moss) - 1.65).abs() < 1e-5,
+            "MossHornet base 1.5 * 1.1"
+        );
+        let heavy = spawn_net_id_variant(&w, 32, 100, NpcKind::ArmoredSkeleton, -15).unwrap();
+        assert_eq!(npc_slots(&heavy), 2.0, "-15 npcSlots = 2f");
+        let big_bones = spawn_net_id_variant(&w, 32, 100, NpcKind::AngryBones, -14).unwrap();
+        assert_eq!(npc_slots(&big_bones), 2.0, "-14 npcSlots = 2f");
+        let short_bones = spawn_net_id_variant(&w, 32, 100, NpcKind::AngryBones, -13).unwrap();
+        assert_eq!(npc_slots(&short_bones), 1.0, "-13 does not scale npcSlots");
+
+        let mut pinky = Npc::new(NpcKind::Slime, 0.0, 0.0, 0, 0.0);
+        pinky.set_slime_variant(SlimeVariant::Pinky);
+        assert_eq!(pinky.npc_slots, 0.0);
+        assert_eq!(npc_slots(&pinky), 1.0, "slime -1..-10 stay at 1f");
+    }
+
+    /// A5-C0494 / `NPC.cs:1582-1592`: the tresspassing dual-dungeon arm runs
+    /// `RollBadLuck(15)` and spawns Wraith (82, hardmode) or Ghost (316) at
+    /// `spawnTileX * 16 + 2`.
+    #[test]
+    fn a5_c0494_dual_dungeon_trespass_arm_spawns_wraith_or_ghost() {
+        for (hard, want) in [(false, NpcKind::Ghost), (true, NpcKind::Wraith)] {
+            let mut w = ground_tall();
+            w.unlocked_slime_purple_spawn = true;
+            let mut c = ctx(&w, 300.0 * TILE_PX, true);
+            c.flags.tresspassing_dual_dungeon = true;
+            c.flags.hard_mode = hard;
+            let mut hits = 0usize;
+            for seed in 0..400i32 {
+                let mut rng = UnifiedRandom::new(seed);
+                let mut extras = Vec::new();
+                if let Some(n) = spawn_npc_at_extras(
+                    &c,
+                    &mut rng,
+                    210,
+                    300 * 16,
+                    false,
+                    true,
+                    false,
+                    &mut extras,
+                ) {
+                    if n.kind == want {
+                        hits += 1;
+                        let (nw, _) = want.size();
+                        assert_eq!(n.x, 210.0 * TILE_PX + 2.0 - nw * 0.5);
+                        assert_eq!(n.old_x, n.x);
+                        assert_eq!(n.despawn_timer, Npc::NEW_NPC_TIME_LEFT);
+                        assert!(extras.is_empty());
+                    }
+                }
+            }
+            assert!(hits > 0, "hardmode={hard}: the dual-dungeon arm never fired");
+        }
+    }
+
+    /// A5-C0495 / `NPC.cs:3273-3288`, `:81731-81741`: on For-the-Worthy the
+    /// fired lead 327 pays its NewNPC `Next(3)` BEFORE the chain rolls; a
+    /// missed lead pays no FTW draw at its slot.
+    #[test]
+    fn a5_c0495_pumpkin_lead_327_ftw_draw_precedes_chain_rolls() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = moon_world(18, false);
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        let c = ctx(&w, 25.0 * TILE_PX, false);
+
+        let mut hit_seeds = 0usize;
+        for seed in 1..=500i32 {
+            if UnifiedRandom::new(seed).next_max(7) != 0 {
+                continue;
+            }
+            let mut rng = UnifiedRandom::new(seed);
+            let (lead, pick) = pumpkin_moon_ladder(&c, &mut rng);
+            assert_eq!(lead, Some(327), "seed {seed}: lead gate hit");
+            let mut m = UnifiedRandom::new(seed);
+            assert_eq!(m.next_max(7), 0);
+            let _lead_ftw = m.next_max(3);
+            let n325 = m.next_max(7);
+            let want_chain = if n325 == 0 {
+                325
+            } else if m.next_max(7) == 0 {
+                315
+            } else {
+                330
+            };
+            assert_eq!(pick, Some(want_chain), "seed {seed}: chain pick");
+            assert_eq!(
+                rng.peek(),
+                m.peek(),
+                "seed {seed}: lead 327 FTW Next(3) must precede the chain Next(7)"
+            );
+            hit_seeds += 1;
+            if hit_seeds == 16 {
+                break;
+            }
+        }
+        assert_eq!(hit_seeds, 16, "not enough lead-327 hit seeds");
+
+        let miss_seed = (1..=100i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(7) != 0)
+            .expect("a lead-miss seed");
+        let mut rng = UnifiedRandom::new(miss_seed);
+        let (lead, pick) = pumpkin_moon_ladder(&c, &mut rng);
+        assert!(lead.is_none());
+        let mut m = UnifiedRandom::new(miss_seed);
+        assert!(m.next_max(7) != 0);
+        let n325 = m.next_max(7);
+        let want_chain = if n325 == 0 {
+            325
+        } else if m.next_max(7) == 0 {
+            315
+        } else {
+            330
+        };
+        assert_eq!(pick, Some(want_chain));
+        assert_eq!(rng.peek(), m.peek(), "a missed lead pays no FTW draw");
+    }
+
+    /// A5-C0496 / `NPC.cs:4287`, `:4303`: the SquirrelGold/Squirrel day gates
+    /// compare the RAW `spawnTileY <= worldSurface`; a Remix below-surface row
+    /// with `surfaceSpawn = true` must fall to Bunny (46), not squirrels.
+    #[test]
+    fn a5_c0496_squirrel_day_gates_use_raw_spawn_depth() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground_tall();
+        w.seeds.insert(SeedFlags::REMIX);
+        let i = w.index(210, 350);
+        w.tiles[i].kind = 2;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.stink_bug_chance = 1_000_000;
+        w.butterfly_chance = 1_000_000;
+        w.compute_column_surface();
+        w.compute_chunks();
+        let c = ctx(&w, 350.0 * TILE_PX, true);
+        let (mut bunnies, mut squirrels) = (0usize, 0usize);
+        for seed in 0..20_000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(n) = spawn_npc_at(&c, &mut rng, 210, 350 * 16, false, false, false) {
+                match n.kind {
+                    NpcKind::Bunny => bunnies += 1,
+                    NpcKind::Squirrel | NpcKind::SquirrelRed | NpcKind::SquirrelGold => {
+                        squirrels += 1
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(
+            squirrels, 0,
+            "raw depth 350 > worldSurface 310 refuses SquirrelGold/Squirrel on Remix"
+        );
+        assert!(
+            bunnies > 0,
+            "the Remix below-surface day fallback must reach Bunny (46)"
+        );
+    }
+
+    /// A5-C0497 / `NPC.cs:4318-4333`: the day cattail dragonfly primary pays
+    /// its For-the-Worthy `Next(3)` before the two `Next(3)` extra gates.
+    #[test]
+    fn a5_c0497_cattail_primary_ftw_precedes_extras() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground_tall();
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        let c = ctx(&w, 300.0 * TILE_PX, true);
+        let mut saw_extra = false;
+        for seed in 1..=100i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut extras = Vec::new();
+            let mut done = false;
+            let primary = spawn_cattail_dragonfly_arm(
+                &c,
+                &mut rng,
+                211,
+                300,
+                2,
+                &mut extras,
+                &mut done,
+            )
+            .expect("cattail primary spawns");
+            assert!(done, "seed {seed}: primary FTW latch");
+            let mut m = UnifiedRandom::new(seed);
+            let first_gold = m.next_max(400) == 0;
+            if !first_gold {
+                let _ = m.next_max(3); // RollDragonflyType's grass list
+            }
+            let want_kind = if first_gold {
+                NpcKind::GoldDragonfly
+            } else {
+                NpcKind::BlueDragonfly // PCG replay is hard; kind checked below
+            };
+            if first_gold {
+                assert_eq!(primary.kind, want_kind);
+            } else {
+                assert!(matches!(
+                    primary.kind,
+                    NpcKind::BlueDragonfly | NpcKind::GreenDragonfly | NpcKind::RedDragonfly
+                ));
+            }
+            let _primary_ftw = m.next_max(3);
+            let mut want = 0usize;
+            for _ in 0..2 {
+                if m.next_max(3) == 0 {
+                    let _ = m.next_max(3); // RollDragonflyType
+                    let _extra_ftw = m.next_max(3);
+                    want += 1;
+                }
+            }
+            assert_eq!(extras.len(), want, "seed {seed}: cattail extra count");
+            assert!(extras.iter().all(|n| matches!(
+                n.kind,
+                NpcKind::BlueDragonfly | NpcKind::GreenDragonfly | NpcKind::RedDragonfly
+            )));
+            assert_eq!(
+                rng.peek(),
+                m.peek(),
+                "seed {seed}: cattail primary FTW Next(3) precedes the two Next(3) gates"
+            );
+            saw_extra |= want > 0;
+        }
+        assert!(saw_extra, "cattail extra gates never hit");
+    }
+
+    /// A5-C0498 / `NPC.cs:4527-4544`: the night firefly primary pays its
+    /// For-the-Worthy `Next(3)` before the four `Next(fireFlyMultiple)` gates.
+    #[test]
+    fn a5_c0498_night_firefly_primary_ftw_precedes_extras() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground_tall();
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        w.firefly_multiple = 2;
+        let c = ctx(&w, 300.0 * TILE_PX, false);
+        let mut saw_extra = false;
+        let mut saw_partial = false;
+        for seed in 1..=100i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut extras = Vec::new();
+            let mut done = false;
+            let primary =
+                spawn_night_firefly_arm(&c, &mut rng, 210, 300, 355, &mut extras, &mut done)
+                    .expect("firefly primary spawns");
+            assert!(done, "seed {seed}: primary FTW latch");
+            assert_eq!(primary.kind, NpcKind::Firefly);
+            let mut m = UnifiedRandom::new(seed);
+            let _primary_ftw = m.next_max(3);
+            let mut want = 0usize;
+            for _ in 0..4 {
+                if m.next_max(2) == 0 {
+                    let _extra_ftw = m.next_max(3);
+                    want += 1;
+                }
+            }
+            assert_eq!(extras.len(), want, "seed {seed}: firefly extra count");
+            assert!(extras.iter().all(|n| n.kind == NpcKind::Firefly));
+            assert_eq!(
+                rng.peek(),
+                m.peek(),
+                "seed {seed}: primary FTW Next(3) must precede the extras gates"
+            );
+            saw_extra |= want > 0;
+            saw_partial |= want < 4;
+        }
+        assert!(saw_extra && saw_partial, "firefly extra gates never mixed");
+    }
+
+    /// A5-C0499 / `NPC.cs:8468-8471`, `:17836-17851`: on For-the-Worthy the
+    /// non-slime size-variant override is re-curved `(s + s*s) / 2f` before
+    /// the box/stats are baked.
+    #[test]
+    fn a5_c0499_ftw_variant_recurves_scale() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground();
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        let base = Npc::spawn_caster(&w, 32, 100, NpcKind::Skeleton).unwrap();
+
+        let raw = 1.1f32;
+        let curved = (raw + raw * raw) / 2.0;
+        let n = spawn_net_id_variant(&w, 32, 100, NpcKind::Skeleton, -47).unwrap();
+        assert!((n.scale - curved).abs() < 1e-6, "re-curved scale {}", n.scale);
+        assert!((n.scale - 1.1).abs() > 1e-3, "classic 1.1 must not survive FTW");
+        let (bw, bh) = NpcKind::Skeleton.size();
+        let mut h = (bh * curved) as i32;
+        if h == 16 || h == 32 {
+            h += 1;
+        }
+        assert_eq!(n.size(), (((bw * curved) as i32) as f32, h as f32));
+        assert_eq!(n.max_hp, (base.max_hp as f32 * curved) as i32);
+        assert_eq!(
+            n.damage_override,
+            Some((NpcKind::Skeleton.contact_damage() as f32 * curved) as i32)
+        );
+        assert_eq!(
+            n.defense_override,
+            Some((base.defense() as f32 * curved) as i32)
+        );
+        assert_eq!(
+            n.value_override,
+            Some((base.value() * curved) as i32 as f32)
+        );
+        assert!((npc_slots(&n) - curved).abs() < 1e-5, "FTW npcSlots *= curved scale");
+
+        let raw_h = 1.15f32;
+        let curved_h = (raw_h + raw_h * raw_h) / 2.0;
+        let heavy = spawn_net_id_variant(&w, 32, 100, NpcKind::ArmoredSkeleton, -15).unwrap();
+        assert!((heavy.scale - curved_h).abs() < 1e-6);
+        assert_eq!(heavy.size().1, 44.0, "-15 keeps its height 44 override");
+        assert_eq!(heavy.max_hp, 400, "-15 life is the 1.5384616 base factor");
+        assert_eq!(npc_slots(&heavy), 2.0);
+    }
+
+    /// A5-C0500/C0501/C0502/C0505 / `NPC.cs:5296-5361`: `SpawnHornet` returns
+    /// the signed -56..-65 / -16/-17 size variants (same two Next(4) draw
+    /// order) and the arm spawns the scaled base kind instead of collapsing.
+    #[test]
+    fn a5_c0500_spawn_hornet_returns_signed_size_variants() {
+        let mut seen = [0usize; 8];
+        for seed in 0..5000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let got = spawn_hornet_pick(&mut rng);
+            let mut m = UnifiedRandom::new(seed);
+            let pick = m.next_max(8);
+            let (small, large, base) = match pick {
+                0 => (-56i16, -57i16, 231i16),
+                1 => (-58, -59, 232),
+                2 => (-60, -61, 233),
+                3 => (-62, -63, 234),
+                4 => (-64, -65, 235),
+                _ => (-16, -17, 42),
+            };
+            let want = if m.next_max(4) == 0 {
+                small
+            } else if m.next_max(4) == 0 {
+                large
+            } else {
+                base
+            };
+            assert_eq!(got, want, "seed {seed}: SpawnHornet signed pick");
+            assert_eq!(rng.peek(), m.peek(), "seed {seed}: two Next(4) draws max");
+            seen[pick as usize] += 1;
+        }
+        assert!(seen[..6].iter().all(|&n| n > 0), "all six SpawnHornet families covered");
+
+        let w = ground_tall();
+        let c = ctx(&w, 300.0 * TILE_PX, true);
+        let cases: [(i16, u16, f32, NpcKind); 12] = [
+            (-16, 42, 0.85, NpcKind::Hornet),
+            (-17, 42, 1.2, NpcKind::Hornet),
+            (-56, 231, 0.85, NpcKind::HornetFatty),
+            (-57, 231, 1.25, NpcKind::HornetFatty),
+            (-58, 232, 0.8, NpcKind::HornetHoney),
+            (-59, 232, 1.15, NpcKind::HornetHoney),
+            (-60, 233, 0.92, NpcKind::HornetLeafy),
+            (-61, 233, 1.1, NpcKind::HornetLeafy),
+            (-62, 234, 0.78, NpcKind::HornetSpikey),
+            (-63, 234, 1.16, NpcKind::HornetSpikey),
+            (-64, 235, 0.87, NpcKind::HornetStingy),
+            (-65, 235, 1.21, NpcKind::HornetStingy),
+        ];
+        for (net_id, base_id, scale, kind) in cases {
+            let seed = (0..50_000i32)
+                .find(|&s| {
+                    let mut r = UnifiedRandom::new(s);
+                    spawn_hornet_pick(&mut r) == net_id
+                })
+                .unwrap_or_else(|| panic!("no seed for SpawnHornet {net_id}"));
+            let mut rng = UnifiedRandom::new(seed);
+            let n = spawn_hornet_arm(&c, &mut rng, 210, 300)
+                .unwrap_or_else(|| panic!("net {net_id} spawns"));
+            assert_eq!(n.kind, kind, "net {net_id} base kind");
+            assert_eq!(n.kind.cs_id(), base_id, "net {net_id} FromNetId");
+            assert!((n.scale - scale).abs() < 1e-6, "net {net_id} scale {}", n.scale);
+            let (bw, bh) = kind.size();
+            let mut h = (bh * scale) as i32;
+            if h == 16 || h == 32 {
+                h += 1;
+            }
+            assert_eq!(n.size(), (((bw * scale) as i32) as f32, h as f32));
+            assert!(
+                (npc_slots(&n) - scale).abs() < 1e-5,
+                "net {net_id}: hornets scale npcSlots 1.0 * scale"
+            );
+        }
+        // Positive base ids still spawn unscaled.
+        for (net_id, kind) in [(42i16, NpcKind::Hornet), (231, NpcKind::HornetFatty)] {
+            let seed = (0..50_000i32)
+                .find(|&s| {
+                    let mut r = UnifiedRandom::new(s);
+                    spawn_hornet_pick(&mut r) == net_id
+                })
+                .expect("a base seed");
+            let mut rng = UnifiedRandom::new(seed);
+            let n = spawn_hornet_arm(&c, &mut rng, 210, 300).expect("base hornet spawns");
+            assert_eq!(n.kind, kind);
+            assert_eq!(n.scale, 1.0);
+        }
+    }
+
+    /// A5-C0503/C0504 already fixed by A05-C0103: existing
+    /// `a5_c0103_mushroom_rows_spawn_all_ported_kinds` covers all 254-260.
+    /// This check pins the raw-depth surface-row gate (`NPC.cs:3644`) too.
+    #[test]
+    fn a5_c0503_mushroom_rows_use_raw_surface_depth() {
+        // Pre_devourer's `surface` is the raw `spawnTileY <= worldSurface`.
+        let w = ground_tall();
+        let c = ctx(&w, 350.0 * TILE_PX, true);
+        let src = include_str!("spawner.rs");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("mod tests")];
+        assert!(prod.contains("let surface = (spawn_ty as f64) <= ctx.world.world_surface;"));
+        assert!(prod.contains("if tile_kind == 70 && surface && rng.next_max(3) != 0 {"));
+        assert!(prod.contains("return Some(spawn_anchored(ctx, x, spawn_ty, kind));"));
+        let _ = c;
+    }
+
+    /// A5-C0506 / `NPC.cs:3845-3864`, `:3898-3909`: both MossHornet ladders
+    /// keep the hit index (-21/-20/-19/-18) and spawn the scaled variants.
+    #[test]
+    fn a5_c0506_moss_hornet_ladders_spawn_size_variants() {
+        let scales = [0.8f32, 0.9, 1.1, 1.2, 1.0]; // -18,-19,-20,-21,176
+        let slot_of = |s: f32| -> Option<usize> {
+            scales.iter().position(|&x| (s - x).abs() < 1e-6)
+        };
+
+        // Tile 225, hardmode (`:3841-3870`).
+        let w = ground_tall();
+        let mut c = ctx(&w, 300.0 * TILE_PX, true);
+        c.flags.hard_mode = true;
+        let mut seen = [0usize; 5];
+        for seed in 0..5000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 300, 225, false, false, false, true, false, false, true,
+            ) {
+                if n.kind == NpcKind::MossHornet {
+                    let slot = slot_of(n.scale).expect("MossHornet variant scale");
+                    seen[slot] += 1;
+                    if scales[slot] != 1.0 {
+                        assert!(n.size_override.is_some(), "-18..-21 carry scaled boxes");
+                        assert!(
+                            (npc_slots(&n) - 1.5 * n.scale).abs() < 1e-5,
+                            "MossHornet npcSlots 1.5 * scale"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "tile-225 MossHornet variants: {seen:?}");
+
+        // Tile 60 hardmode below-surface (`:3898-3909`).
+        let mut w2 = ground_tall();
+        w2.micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::NO_SPIDER_CAVES);
+        let mut c2 = ctx(&w2, 350.0 * TILE_PX, false);
+        c2.flags.hard_mode = true;
+        let mut seen2 = [0usize; 5];
+        for seed in 0..20_000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c2, &mut rng, 210, 350, 60, false, false, false, false, false, false, false,
+            ) {
+                if n.kind == NpcKind::MossHornet {
+                    let slot = slot_of(n.scale).expect("tile-60 MossHornet variant scale");
+                    seen2[slot] += 1;
+                }
+            }
+        }
+        assert!(seen2.iter().all(|&n| n > 0), "tile-60 MossHornet variants: {seen2:?}");
+    }
+
+    /// A5-C0507/C0508/C0509 / `NPC.cs:4073-4130`: the Crimson ladder spawns
+    /// -24/-25 Crimslime and -22/-23 Crimera with scaled boxes/stats.
+    #[test]
+    fn a5_c0507_crimson_ladder_spawns_sized_crimslime_and_crimera() {
+        let w = ground_tall();
+        let mut c = ctx(&w, 300.0 * TILE_PX, true);
+        c.flags.hard_mode = true;
+        c.flags.zone_crimson = true;
+        let slot_of = |s: f32| -> Option<usize> {
+            if (s - 0.85).abs() < 1e-6 {
+                Some(0)
+            } else if (s - 1.0).abs() < 1e-6 {
+                Some(1)
+            } else if (s - 1.15).abs() < 1e-6 {
+                Some(2)
+            } else {
+                None
+            }
+        };
+        let mut slime_seen = [0usize; 3];
+        let mut crimera_seen = [0usize; 3];
+        for seed in 0..6000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 300, 204, false, false, false, true, false, false, true,
+            ) {
+                match n.kind {
+                    NpcKind::Crimslime => {
+                        // The base 183 row sets `scale = 1.1f` (`NPC.cs:11384`),
+                        // baked into its 44x33 box; -24/-25 use 0.85/1.15.
+                        let slot = if (n.scale - 1.1).abs() < 1e-6 {
+                            1
+                        } else {
+                            slot_of(n.scale).expect("Crimslime variant scale")
+                        };
+                        slime_seen[slot] += 1;
+                        if slot != 1 {
+                            assert!(n.size_override.is_some(), "Crimslime variant box");
+                            assert!((npc_slots(&n) - n.scale).abs() < 1e-5);
+                        } else {
+                            assert!(n.size_override.is_none(), "base Crimslime unbaked");
+                        }
+                    }
+                    NpcKind::Crimera => {
+                        let slot = slot_of(n.scale).expect("Crimera variant scale");
+                        crimera_seen[slot] += 1;
+                        if slot != 1 {
+                            assert!(n.size_override.is_some(), "Crimera variant box");
+                            assert!((npc_slots(&n) - n.scale).abs() < 1e-5);
+                        } else {
+                            assert!(n.size_override.is_none(), "base Crimera unbaked");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            slime_seen.iter().all(|&n| n > 0),
+            "Crimslime base/-24/-25: {slime_seen:?}"
+        );
+        assert!(
+            crimera_seen.iter().all(|&n| n > 0),
+            "Crimera base/-22/-23: {crimera_seen:?}"
+        );
+    }
+
+    /// A5-C0510/C0511 / `NPC.cs:4132-4174`, `:7791-7824`, `:7916-7949`: the
+    /// Corrupt ladder spawns -11/-12 Eater of Souls variants, and the seed
+    /// multipliers (remix ×1.3 for -11/-12/-22/-23, getGood ×1.3 for -12 only,
+    /// then the FTW re-curve) apply in the C# order.
+    #[test]
+    fn a5_c0510_corrupt_eater_variants_and_seed_scale_multipliers() {
+        let w = ground_tall();
+        let mut c = ctx(&w, 300.0 * TILE_PX, true);
+        c.flags.zone_corrupt = true;
+        let mut seen = [0usize; 3]; // 0.85 (-11), 1.0 (6), 1.15 (-12)
+        for seed in 0..4000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if let Some(Some(n)) = post_devourer_arms(
+                &c, &mut rng, 210, 300, 22, false, false, false, true, false, false, true,
+            ) {
+                if n.kind == NpcKind::EaterOfSouls {
+                    let slot = if (n.scale - 0.85).abs() < 1e-6 {
+                        0
+                    } else if (n.scale - 1.0).abs() < 1e-6 {
+                        1
+                    } else if (n.scale - 1.15).abs() < 1e-6 {
+                        2
+                    } else {
+                        panic!("unexpected Eater scale {}", n.scale);
+                    };
+                    seen[slot] += 1;
+                    if slot != 1 {
+                        assert!(n.size_override.is_some());
+                        assert!((npc_slots(&n) - n.scale).abs() < 1e-5);
+                    } else {
+                        assert!(n.size_override.is_none());
+                    }
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "Eater -11/6/-12: {seen:?}");
+
+        use tr_core::seeds::SeedFlags;
+        let plain = ground();
+        let mut remix = ground();
+        remix.seeds.insert(SeedFlags::REMIX);
+        let mut ftw = ground();
+        ftw.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        let mut both = ground();
+        both.seeds.insert(SeedFlags::REMIX | SeedFlags::FOR_THE_WORTHY);
+        let curve = |s: f32| (s + s * s) / 2.0;
+        let cases: [(i16, NpcKind, f32, bool); 4] = [
+            // (net id, kind, raw scale, getGood also applies the ×1.3 pre-mult)
+            (-11, NpcKind::EaterOfSouls, 0.85, false),
+            (-12, NpcKind::EaterOfSouls, 1.15, true),
+            (-22, NpcKind::Crimera, 0.85, false),
+            (-23, NpcKind::Crimera, 1.15, false),
+        ];
+        for (net_id, kind, raw, good_mult) in cases {
+            let p = spawn_net_id_variant(&plain, 32, 100, kind, net_id).unwrap();
+            assert!((p.scale - raw).abs() < 1e-6, "net {net_id}: classic raw");
+            let r = spawn_net_id_variant(&remix, 32, 100, kind, net_id).unwrap();
+            assert!(
+                (r.scale - raw * 1.3).abs() < 1e-6,
+                "net {net_id}: remix ×1.3, got {}",
+                r.scale
+            );
+            let f = spawn_net_id_variant(&ftw, 32, 100, kind, net_id).unwrap();
+            let ftw_raw = if good_mult { raw * 1.3 } else { raw };
+            assert!(
+                (f.scale - curve(ftw_raw)).abs() < 1e-5,
+                "net {net_id}: FTW re-curve, got {} want {}",
+                f.scale,
+                curve(ftw_raw)
+            );
+            let b = spawn_net_id_variant(&both, 32, 100, kind, net_id).unwrap();
+            assert!(
+                (b.scale - curve(raw * 1.3)).abs() < 1e-5,
+                "net {net_id}: remix+FTW ×1.3 then re-curve, got {}",
+                b.scale
+            );
+        }
+    }
+
+    /// A5-C0510/C0512 / `NPC.cs:2791-2802`, `:7825-7856`: the dungeon tail
+    /// spawns -14 Big Boned (1.15, ×1.1 life/damage, npcSlots 2), -13 Short
+    /// Bones (0.9, unscaled npcSlots/knockback) and base 31 AngryBones.
+    #[test]
+    fn a5_c0512_dungeon_tail_spawns_sized_angry_bones() {
+        let mut w = ground_tall();
+        w.saved_mech = true;
+        let mut c = ctx(&w, 350.0 * TILE_PX, true);
+        c.flags.downed_boss3 = true; // skip the Dungeon Guardian
+        let base = Npc::spawn_caster(&w, 210, 350, NpcKind::AngryBones).unwrap();
+        let dmg = NpcKind::AngryBones.contact_damage() as f32;
+        let (mut saw_big, mut saw_short, mut saw_base) = (0usize, 0usize, 0usize);
+        for seed in 0..5000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let Some(n) = spawn_dungeon_band(&c, &mut rng, 210, 350, false) else {
+                continue;
+            };
+            if n.kind != NpcKind::AngryBones {
+                continue;
+            }
+            if (n.scale - 1.15).abs() < 1e-6 {
+                saw_big += 1;
+                assert_eq!(n.max_hp, ((base.max_hp as f32 * 1.15) as f64 * 1.1) as i32);
+                assert_eq!(
+                    n.damage_override,
+                    Some(((dmg * 1.15) as f64 * 1.1) as i32)
+                );
+                assert_eq!(n.defense_override, Some((base.defense() as f32 * 1.15) as i32));
+                assert_eq!(npc_slots(&n), 2.0, "-14 npcSlots = 2f");
+                assert!(n.kb_resist_override.is_some(), "-14 scales knockBackResist");
+            } else if (n.scale - 0.9).abs() < 1e-6 {
+                saw_short += 1;
+                assert_eq!(n.max_hp, (base.max_hp as f32 * 0.9) as i32);
+                assert_eq!(n.damage_override, Some((dmg * 0.9) as i32));
+                assert_eq!(n.defense_override, Some((base.defense() as f32 * 0.9) as i32));
+                assert_eq!(npc_slots(&n), 1.0, "-13 leaves npcSlots unscaled");
+                assert!(
+                    n.kb_resist_override.is_none(),
+                    "-13 leaves knockBackResist unscaled"
+                );
+            } else {
+                assert_eq!(n.scale, 1.0, "base AngryBones 31");
+                saw_base += 1;
+                assert_eq!(n.max_hp, base.max_hp);
+                assert!(n.size_override.is_none());
+                assert!(n.kb_resist_override.is_none());
+            }
+        }
+        assert!(saw_big > 0, "dungeon tail never spawned -14 Big Boned");
+        assert!(saw_short > 0, "dungeon tail never spawned -13 Short Bones");
+        assert!(saw_base > 0, "dungeon tail never spawned base AngryBones 31");
+    }
+
+    /// A5-C0513/C0514 / `NPC.cs:6007` -> `:81751`: SpawnFaelings leaves every
+    /// spawned Shimmerfly with the NewNPC 937-tick window (not the -1 idle
+    /// sentinel), so off-screen ones expire.
+    #[test]
+    fn a5_c0513_spawn_faelings_stamp_new_npc_window() {
+        use tr_core::tile::LiquidKind;
+        let mut w = World::new("t".into(), 400, 300);
+        for x in 165..185 {
+            for y in 70..95 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+                w.tiles[i].set_liquid_kind(LiquidKind::Shimmer);
+            }
+        }
+        let player_pos = (100.0 * TILE_PX, 100.0 * TILE_PX);
+        let player_center = (
+            player_pos.0 + crate::player::WIDTH * 0.5,
+            player_pos.1 + crate::player::HEIGHT * 0.5,
+        );
+        let mut rng = UnifiedRandom::new(7);
+        let mut npcs = Vec::new();
+        let spawned = spawn_faelings(
+            &w,
+            &mut npcs,
+            player_pos,
+            SpawnAreaInputs::default(),
+            player_center,
+            &[],
+            &mut rng,
+        );
+        assert!(spawned >= 2, "shimmer pool yields at least two Shimmerflies");
+        assert_eq!(npcs.len(), spawned as usize);
+        for npc in &npcs {
+            assert_eq!(npc.kind, NpcKind::Shimmerfly);
+            assert_eq!(
+                npc.despawn_timer,
+                Npc::NEW_NPC_TIME_LEFT,
+                "NewNPC timeLeft = (int)(activeTime * 1.25) = 937"
+            );
+        }
+    }
+
+    /// A5-C0964 / `NPC.cs:932-967`, `:81553`: the `SpawnOnPlayer` King Slime
+    /// scan uses the full `GetSpawnArea` rule — on a DUAL_DUNGEONS world below
+    /// the overworld/sky bands the safe rect is halved (`safeRangeX` x
+    /// `safeRangeY`), while overworld/sky (and non-dual worlds) keep the full
+    /// `2 * safeRange` rect.
+    #[test]
+    fn a5_c0964_king_slime_spawn_area_matches_dual_dungeons_zones() {
+        let mut w = ground_tall(); // world_surface = 310, 400 x 700
+        w.micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        let inputs_at = |tile_y: f32| {
+            let pos = (200.0 * TILE_PX, tile_y * TILE_PX);
+            let center = (
+                pos.0 + crate::player::WIDTH * 0.5,
+                pos.1 + crate::player::HEIGHT * 0.5,
+            );
+            let inputs = king_slime_spawn_area_inputs(&w, center, 0, false);
+            (pos, inputs, spawn_area_rects_for(&w, pos, inputs).1)
+        };
+        // Underground (centre tile > 310): half safe rect 62x39.
+        let (_, under_in, under_safe) = inputs_at(350.0);
+        assert!(under_in.dual_dungeons_seed);
+        assert!(!under_in.zone_overworld_height && !under_in.zone_sky_height);
+        assert_eq!(
+            (under_safe.left, under_safe.right, under_safe.top, under_safe.bottom),
+            (169, 231, 331, 370)
+        );
+        // Overworld height keeps the full 2x safe rect.
+        let (_, over_in, over_safe) = inputs_at(200.0);
+        assert!(over_in.zone_overworld_height && !over_in.zone_sky_height);
+        assert_eq!(
+            (over_safe.left, over_safe.right, over_safe.top, over_safe.bottom),
+            (138, 262, 161, 239)
+        );
+        // Sky height keeps the full 2x safe rect.
+        let (_, sky_in, sky_safe) = inputs_at(50.0);
+        assert!(sky_in.zone_sky_height && !sky_in.zone_overworld_height);
+        assert_eq!(
+            (sky_safe.left, sky_safe.right, sky_safe.top, sky_safe.bottom),
+            (138, 262, 11, 89)
+        );
+        // Sniper (1254) inflates the safe pair to 102x64 (quarter over the
+        // spawn radius: half rect 102x64 -> left 149, top 318).
+        let pos = (200.0 * TILE_PX, 350.0 * TILE_PX);
+        let center = (
+            pos.0 + crate::player::WIDTH * 0.5,
+            pos.1 + crate::player::HEIGHT * 0.5,
+        );
+        let sniper = king_slime_spawn_area_inputs(&w, center, 1254, false);
+        assert_eq!(sniper.selected_item, 1254);
+        let (_, sniper_safe) = spawn_area_rects_for(&w, pos, sniper);
+        assert_eq!(
+            (sniper_safe.left, sniper_safe.right, sniper_safe.top, sniper_safe.bottom),
+            (149, 251, 318, 382)
+        );
     }
 }

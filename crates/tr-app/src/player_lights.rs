@@ -406,7 +406,12 @@ fn fairy_queen_use_location(p: &Player) -> Vec2 {
 /// held item's live `itemAnimation > 0` (`swing_active`) and its use/hold
 /// style table. `Directions` is `(facing, 1)` (gravDir = 1 in the port);
 /// `row` is the body row (`bodyFrame.Y / bodyFrame.Height`).
-pub(crate) fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
+///
+/// `pos` is the C# `ref Vector2 pos` the offset is added to and that the
+/// holdStyle-2 item-186 swing arm reads (`:52208`): `Vector2.Zero` at
+/// `ItemCheck_EmitHeldItemLight` (`:50434-50435`), the candidate anchor in
+/// `Player.HandPosition` (`:4199-4200`).
+pub(crate) fn item_position_offset_from_mount_at(p: &Player, kind: u16, pos: Vec2) -> Vec2 {
     if !p.mount.is_active() || p.mount.kind() != 54 {
         return Vec2::ZERO;
     }
@@ -414,6 +419,17 @@ pub(crate) fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
     let hold = crate::item::hold_style(kind) as i32;
     if !anim && hold <= 0 {
         return Vec2::ZERO;
+    }
+    if anim && hold == 2 && kind == 186 {
+        // `:52206-52208` — `zero += new Vector2(-4f, 0f).RotatedBy(
+        // (pos - Center).ToRotation(), Vector2.Zero)`: unlike every other
+        // arm this one is NOT `* Directions`; it spins (-4, 0) by the angle
+        // of `pos - Center` (`Entity.Center` = position + size / 2). Item 186
+        // is useStyle 1 / not fishing / not a kite, so no earlier arm of the
+        // C# else-if chain intercepts it.
+        let (cx, cy) = p.center();
+        let angle = (pos.y - cy).atan2(pos.x - cx) as f64; // ToRotation() -> float -> double
+        return crate::bow_launch::rotated_by(Vec2::new(-4.0, 0.0), angle);
     }
     let dir = p.facing as f32;
     let use_style = crate::item::use_style(kind) as i32;
@@ -466,11 +482,7 @@ pub(crate) fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
     } else if hold == 1 && !anim {
         add(Vec2::new(1.0, 4.0));
     } else if hold == 2 {
-        if anim && kind == 186 {
-            add(Vec2::new(-4.0, 0.0));
-        } else {
-            add(Vec2::new(6.0, 0.0));
-        }
+        add(Vec2::new(6.0, 0.0));
     } else if is_yoyo {
         match row {
             2 => add(Vec2::new(10.0, -10.0)),
@@ -497,12 +509,25 @@ pub(crate) fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
     zero
 }
 
+/// [`item_position_offset_from_mount_at`] with `pos = Vector2.Zero`: the
+/// `ItemCheck_EmitHeldItemLight` call (`Player.cs:50434-50435`), also kept as
+/// the signature for callers that do not carry the anchor under offset
+/// (`Player::hand_position`, `player.rs:13253`; the yoyo hand anchor,
+/// `projectile.rs:22674`).
+pub(crate) fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
+    item_position_offset_from_mount_at(p, kind, Vec2::ZERO)
+}
+
 /// `Utils.NextVector2Circular(halfWidth, halfHeight)` (`Utils.cs:1266-1269`,
 /// the `NextVector2Unit() * (hw, hh) * NextFloat()` form used by the 4952
-/// dust arm): one angle draw, then one radial draw.
+/// dust arm): one angle draw, then one radial draw. `ToRotationVector2`
+/// (`Utils.cs:1733-1736`) evaluates `(float)Math.Cos(f)` / `(float)Math.Sin(f)`
+/// in double, so the unit vector goes through f64 sin/cos cast back to f32
+/// (A01-0057 convention).
 fn next_vec_circular(rng: &mut tr_core::UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
-    let angle = rng.next_float() * std::f32::consts::TAU;
-    Vec2::from_angle(angle) * Vec2::new(hw, hh) * rng.next_float()
+    let angle = (rng.next_float() * std::f32::consts::TAU) as f64;
+    let (sin, cos) = angle.sin_cos();
+    Vec2::new(cos as f32, sin as f32) * Vec2::new(hw, hh) * rng.next_float()
 }
 
 /// Replay the `Main.rand` half of `Player.ItemCheck_EmitHeldItemLight`
@@ -515,9 +540,25 @@ fn next_vec_circular(rng: &mut tr_core::UnifiedRandom, hw: f32, hh: f32) -> Vec2
 /// `NewDust(242)` + `Next(2)` → `RandomVector2(-4,4)` + `NextFloat` +
 /// `Next(2)`; 4952 draws `Next(40)` then `NextVector2Circular(4,4)` +
 /// `NewDustPerfect(43)`. 5322 and the glowsticks draw nothing.
+///
+/// C0052 — C# order (`Player.cs:43224` → `:43256` → `:43259`):
+/// `itemAnimation--` runs first, `AnimatePlayerAndGetItemFrame` recomputes
+/// `itemLocation` from the post-decrement `itemAnimation`, and only then
+/// `ItemCheck_EmitHeldItemLight` reads `itemLocation` and tests
+/// `itemAnimation > 0` (`:50515-50518`). `update_editing` has already run
+/// the decrement when it calls this function, but `frame_inputs.swing_*`
+/// is still the tick-head snapshot (the frame pipeline re-syncs it only
+/// AFTER `update_editing`, `app/frame/world.rs::resync_frame_inputs_swing`).
+/// Re-sync it here so the `swinging` gate, the useStyle-1 anchor
+/// ([`swing_item_location`]) and the mount-54 nudge
+/// ([`item_position_offset_from_mount`], also reached via
+/// `Player::hand_position` in the 3542 arm) all read the post-decrement
+/// `app.swing`/`app.swing_max`.
 pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     use crate::app::RngKey::UpdatePlayers;
     use tr_core::particles::{Color, DUST_SENTINEL};
+
+    crate::world_sim::player::resync_frame_inputs_swing(app);
 
     let held = app.inventory[app.selected];
     let kind = if held.count > 0 { held.kind } else { 0 };
@@ -537,9 +578,19 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     let swinging = p.frame_inputs.swing_active;
     let petting = p.petting.is_petting;
     let happy_fun = p.torch_god.happy_fun_torch_time;
-    // Cosmetic only: the dust position feeds the `NewDust` screen cull; the
-    // frame width itself does not change any RNG draw.
-    let frame_w = crate::registry::get(kind).map_or(20, |d| d.width) as f32;
+    // `Player.cs:43786` (`heldItemFrame = Item.GetDrawHitbox(sItem.type,
+    // this)`) → `:51098` (`heldItemFrame.Width * 0.5f + 2f`): the anchor
+    // reads the live `Item_<id>` frame width (the same `lookups.item_icon`
+    // width the draw layer hands `held_item_lights`, `draw.rs:3165-3167`),
+    // not the legacy `Item.width` registry column (Item_8 14 vs 10, Item_105
+    // 12 vs 8, Item_282 16 vs 12). Fall back to the legacy width when the
+    // sheet is absent (headless/test rigs with empty lookups). Cosmetic only:
+    // the dust position feeds the `NewDust` screen cull; the frame width
+    // itself does not change any RNG draw.
+    let frame_w = app.lookups.item_icon(kind).map_or_else(
+        || crate::registry::get(kind).map_or(20, |d| d.width) as f32,
+        |(_, w, _)| w,
+    );
     let loc = held_item_location(p, kind, frame_w);
     let pos = item_position_offset_from_mount(p, kind);
     let (cx, cy) = p.center();
@@ -1254,6 +1305,7 @@ pub(crate) fn player_lights(
     out.extend(magiluminescence_lights(p, world));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
     out.extend(mount_light(p, world, player_name));
+    out.extend(mount_effect_lights(p, world, params));
     out.extend(golf_cart_lights(p, world));
     out.extend(mount_aim_lights(p));
     if let Some((x, y, rgb)) = p.hover_light {
@@ -1333,6 +1385,156 @@ fn mount_light(
         ));
     }
     None
+}
+
+/// `Player.MountFishronSpecial` (`Player.cs:4031-4045`): recomputed because
+/// the cached mount flag has no getter (the update-equips tick stamps it at
+/// `player.rs:27035-27037`). The wind probe reads only the
+/// `WorldGen.InAPlaceWithWind` geometry (`blows_at_height` + tiles), not the
+/// wind speed, so a stand-in `Wind` with the world's surface and remix flag
+/// answers the same.
+fn mount_fishron_special(p: &Player, world: &tr_core::world::World) -> bool {
+    if p.hp >= p.stat_life_max2 / 2
+        && (!p.wet || p.lava_wet || p.honey_wet)
+        && !p.dripping
+        && !(p.mount_fishron_special_counter > 0.0)
+    {
+        if !world.raining {
+            return false;
+        }
+        let mut wind = tr_core::wind::Wind::new(0);
+        wind.world_surface = world.world_surface;
+        wind.remix_world = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        let x0 = (p.x as i32) >> 4;
+        let y0 = (p.y as i32) >> 4;
+        let x1 = ((p.x + p.width) as i32) >> 4;
+        let y1 = ((p.y + p.height) as i32) >> 4;
+        wind.in_a_place_with_wind(world, x0, y0, 1 + x1 - x0, 1 + y1 - y0)
+    } else {
+        true
+    }
+}
+
+/// `Mount.UpdateEffects`'s per-type `AddLight` arms (`Mount.cs:4866-5187`):
+/// Witch Broom (23), Cute Fishron (12, only while `MountFishronSpecial`),
+/// Mech Minecart (11) and Shroom Minecart (24). RNG-free (the Witch Broom
+/// sparkle/trail dust is `mount_dust`'s lane). Rows 8/45/49/61 and the
+/// Basilisk (14) stay in [`mount_light`].
+fn mount_effect_lights(
+    p: &Player,
+    world: &tr_core::world::World,
+    params: &LightParams,
+) -> Vec<(i32, i32, [f32; 3])> {
+    let mut out = Vec::new();
+    if !p.mount.is_active() {
+        return out;
+    }
+    let kind = p.mount.kind();
+    let (cx, cy) = p.center();
+    // `Lighting.AddLight(Vector2, ...)` (`Lighting.cs:139-147`) truncates
+    // `(int)(position.X / 16f)` per axis.
+    let vec_light = |out: &mut Vec<(i32, i32, [f32; 3])>, x: f32, y: f32, rgb: [f32; 3]| {
+        out.push(((x / TILE_PX) as i32, (y / TILE_PX) as i32, rgb));
+    };
+    match kind {
+        23 => {
+            // `Mount.cs:4877-4882`: the trinket point through
+            // `RotatedRelativePoint`, rgb `(1, 0.75, 0.5) * 0.85`.
+            let rot = crate::mount_dust::witch_broom_trinket_rotation(
+                p.vx,
+                p.misc_counter,
+                p.wind_for_visuals,
+                p.wind_in_place,
+            );
+            let offset = crate::mount_dust::witch_broom_trinket_origin_offset(p.facing);
+            let a = rot + std::f32::consts::FRAC_PI_2;
+            let pos = Vec2::new(cx, cy) + offset + Vec2::new(a.cos(), a.sin()) * 11.0;
+            let pos = p.rotated_relative_point(pos, 0);
+            vec_light(&mut out, pos.x, pos.y, [0.85, 0.6375, 0.425]);
+        }
+        12 => {
+            // `Mount.cs:5046-5059`: only while `MountFishronSpecial`.
+            if !mount_fishron_special(p, world) {
+                return out;
+            }
+            // `Colors.CurrentLiquidColor.ToVector3() * 0.4f`; the light lane
+            // has no `Main.liquidAlpha` array, so the steady-state style
+            // colour (`params.water_style`, styles 0..10) stands in.
+            let mut alpha = [0.0f32; 15];
+            let ws = params.water_style as usize;
+            if ws < 11 {
+                alpha[ws] = 1.0;
+            }
+            let c = crate::render::player_layers::current_liquid_color(&alpha);
+            let rgb = [
+                c[0] as f32 / 255.0 * 0.4,
+                c[1] as f32 / 255.0 * 0.4,
+                c[2] as f32 / 255.0 * 0.4,
+            ];
+            let dir = p.facing as f32;
+            let px = cx + dir * 20.0 + p.vx * 10.0;
+            let py = cy + p.vy * 10.0;
+            // `ToTileCoordinates()` (`Utils.cs:1891-1894`): `(int)v >> 4`.
+            let (tx, ty) = ((px as i32) >> 4, (py as i32) >> 4);
+            if !tr_core::edit::solid_tile(world, tx, ty) {
+                out.push((tx, ty, rgb));
+            } else {
+                // `AddLight(Center + UnitX * direction * 20, ...)` — the
+                // Vector2 overload truncates instead of shifting.
+                vec_light(&mut out, cx + dir * 20.0, cy, rgb);
+            }
+        }
+        11 => {
+            // `Mount.cs:5080-5098`: server (netMode 2) skips the lights.
+            if params.net_mode == 2 {
+                return out;
+            }
+            let run_speed = p.mount.run_speed();
+            let num8 = if run_speed != 0.0 {
+                1.0 + p.vx.abs() / run_speed * 2.5
+            } else {
+                1.0
+            };
+            let rgb = [0.4 * num8, 0.12 * num8, 0.15 * num8];
+            let half_w = p.width * 0.5;
+            let half_h = p.height * 0.5;
+            vec_light(&mut out, cx, cy, rgb); // Center
+            vec_light(&mut out, p.x + half_w, p.y, rgb); // Top
+            vec_light(&mut out, p.x + half_w, p.y + p.height, rgb); // Bottom
+            vec_light(&mut out, p.x, p.y + half_h, rgb); // Left
+            vec_light(&mut out, p.x + p.width, p.y + half_h, rgb); // Right
+        }
+        24 => {
+            // `Mount.cs:5183-5186`: `v3_1 = (0.1, 0.3, 1) * 0.4`, then two
+            // `PlotTileLine(..., 40f, CastLightOpen)` rays.
+            let env = crate::tile_lights::CastLightEnv {
+                rgb: [0.1 * 0.4, 0.3 * 0.4, 1.0 * 0.4],
+                origin: Vec2::ZERO,
+                range: 0.0,
+            };
+            let (mcx, mcy) = p.mounted_center();
+            let lines = [
+                ((mcx, mcy), (mcx + p.vx * 6.0, mcy + p.vy * 6.0)),
+                (
+                    (p.x, p.y + p.height * 0.5),
+                    (p.x + p.width, p.y + p.height * 0.5),
+                ),
+            ];
+            for (start, end) in lines {
+                if start == end {
+                    continue;
+                }
+                crate::storm_lightning::plot_tile_line(
+                    (start.0 as f64, start.1 as f64),
+                    (end.0 as f64, end.1 as f64),
+                    40.0,
+                    &mut |tx, ty| crate::tile_lights::cast_light_open(world, tx, ty, &env, &mut out),
+                );
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 /// `Mount.AimAbility`'s eye-glow / muzzle lights (`Mount.cs:5460-5481`
@@ -2517,5 +2719,515 @@ mod tests {
         rope.player.as_mut().unwrap().pulley = true;
         lawn_mower_stealth_dust(&mut rope);
         assert!(active_dusts(&rope).is_empty());
+    }
+
+    /// C0052 — `Player.cs:43224` (`itemAnimation--`) → `:43256`
+    /// (`AnimatePlayerAndGetItemFrame`) → `:43259`
+    /// (`ItemCheck_EmitHeldItemLight`) + `:50515-50518` / `:50573-50576` /
+    /// `:50621-50624`: the dust gate and the held-item anchor must read the
+    /// post-decrement `app.swing`, never the tick-head `frame_inputs.swing_*`
+    /// snapshot (`resync_frame_inputs_swing` only runs after
+    /// `update_editing`). Every dust-drawing arm (torch 8 → 30/7, candles
+    /// 105/713 → 20/7, Water Candle 148 → 10/7):
+    /// * a live swing with a stale INACTIVE snapshot takes the 7 gate and the
+    ///   swing anchor (the old code took the idle gate and the rest anchor);
+    /// * a swing whose stale snapshot is one tick ahead takes the
+    ///   post-decrement anchor;
+    /// * the tick that decremented to zero with a stale ACTIVE 1-tick
+    ///   snapshot takes the idle gate and the rest anchor (the old code took
+    ///   Next(7) and the swing anchor).
+    #[test]
+    fn a5_c0052_held_dust_gate_and_anchor_use_post_decrement_swing() {
+        const TICK: f32 = 1.0 / 60.0;
+        // (kind, idle Next max, dust dx, dust dy) — the dir > 0 offsets of
+        // `:50548` / `:50601` / `:50649`.
+        for (kind, idle_max, dx, dy) in [
+            (8u16, 30, 6.0f32, -14.0f32),
+            (105, 20, 4.0, -20.0),
+            (148, 10, 4.0, -20.0),
+        ] {
+            let frame_w = crate::registry::get(kind).map_or(20, |d| d.width) as f32;
+            // (a) live swing (15-tick animation, post-decrement 14 ticks) with
+            // the stale tick-head frame_inputs (inactive, zero).
+            let swing_seed = (0..100_000)
+                .find(|&s| {
+                    tr_core::UnifiedRandom::new(s).next_max(7) == 0
+                        && tr_core::UnifiedRandom::new(s).next_max(idle_max) != 0
+                })
+                .expect("a seed with a 7-gate hit and an idle-gate miss");
+            let mut app = dust_rig(kind, swing_seed);
+            app.swing_max = 15.0 * TICK;
+            app.swing = 14.0 * TICK;
+            {
+                // The tick-head snapshot is stale (inactive).
+                let p = app.player.as_mut().unwrap();
+                assert!(!p.frame_inputs.swing_active);
+            }
+            held_item_dust_draws(&mut app);
+            let dust = active_dusts(&app);
+            assert_eq!(
+                dust.len(),
+                1,
+                "kind {kind}: post-decrement swing must use the Next(7) gate"
+            );
+            {
+                let p = app.player.as_ref().unwrap();
+                assert!(
+                    p.frame_inputs.swing_active,
+                    "kind {kind}: the swing fields are re-synced from app.swing"
+                );
+                assert_eq!(p.frame_inputs.swing_anim, 14.0 * TICK);
+                assert_eq!(p.frame_inputs.swing_anim_max, 15.0 * TICK);
+                let loc = swing_item_location(p, kind, frame_w);
+                // `Dust.NewDust(pos, 4, 4, ...)` stores `pos + 4` on each axis
+                // (`Dust.cs:221-222`; `next_max(0) == 0`).
+                let nudge = Vec2::new(4.0, 4.0);
+                let want = loc + Vec2::new(dx, dy) + nudge;
+                assert!(
+                    (dust[0].position - want).length() < 1e-3,
+                    "kind {kind}: swing anchor {:?} vs {:?}",
+                    dust[0].position,
+                    want
+                );
+                let rest = rest_item_location(p, kind, frame_w) + Vec2::new(dx, dy);
+                assert!(
+                    (dust[0].position - rest).length() > 1.0,
+                    "kind {kind}: the swing anchor is not the rest anchor"
+                );
+            }
+
+            // (b) post-decrement zero (the decrement landed on 0 this tick)
+            // with a stale ACTIVE 1-tick snapshot: idle gate + rest anchor.
+            let rest_seed = (0..100_000)
+                .find(|&s| tr_core::UnifiedRandom::new(s).next_max(idle_max) == 0)
+                .expect("a seed with an idle-gate hit");
+            let mut app = dust_rig(kind, rest_seed);
+            app.swing_max = 15.0 * TICK;
+            app.swing = 0.0;
+            {
+                let p = app.player.as_mut().unwrap();
+                p.frame_inputs.swing_active = true;
+                p.frame_inputs.swing_anim = TICK;
+                p.frame_inputs.swing_anim_max = 15.0 * TICK;
+            }
+            held_item_dust_draws(&mut app);
+            let dust = active_dusts(&app);
+            assert_eq!(
+                dust.len(),
+                1,
+                "kind {kind}: post-decrement zero must use the idle Next({idle_max}) gate"
+            );
+            let p = app.player.as_ref().unwrap();
+            assert!(
+                !p.frame_inputs.swing_active,
+                "kind {kind}: the ended swing is re-synced inactive"
+            );
+            // `NewDust(pos, 4, 4)` stores `pos + (4, 4)`.
+            let want = rest_item_location(p, kind, frame_w) + Vec2::new(dx, dy) + Vec2::new(4.0, 4.0);
+            assert!(
+                (dust[0].position - want).length() < 1e-3,
+                "kind {kind}: rest anchor {:?} vs {:?}",
+                dust[0].position,
+                want
+            );
+        }
+
+        // (c) off-by-one `anim` crossing the useStyle-1 third boundary
+        // (`:51423`/`:51454`/`:51506`): max 15, post-decrement anim 9 is the
+        // MIDDLE third; the stale snapshot's anim 10 is the START third.
+        let seed = (0..100_000)
+            .find(|&s| {
+                tr_core::UnifiedRandom::new(s).next_max(7) == 0
+                    && tr_core::UnifiedRandom::new(s).next_max(30) != 0
+            })
+            .expect("a seed with a 7-gate hit and an idle-gate miss");
+        let mut app = dust_rig(8, seed);
+        app.swing_max = 15.0 * TICK;
+        app.swing = 9.0 * TICK;
+        {
+            let p = app.player.as_mut().unwrap();
+            p.frame_inputs.swing_active = true;
+            p.frame_inputs.swing_anim = 10.0 * TICK;
+            p.frame_inputs.swing_anim_max = 15.0 * TICK;
+        }
+        held_item_dust_draws(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 1);
+        // Middle third (frame_w 10): loc = (160 + 10 + (5 - 10), 176 + 10) =
+        // (165, 186) → torch dust (171, 172) + `NewDust(4,4)` (4, 4) = (175, 176).
+        // The stale anim 10 would take the start third: loc =
+        // (160 + 10 - (5 - 6), 186) = (171, 186) → dust (177, 172) + (4, 4).
+        let want = Vec2::new(175.0, 176.0);
+        assert!(
+            (dust[0].position - want).length() < 1e-3,
+            "post-decrement middle-third anchor {:?} vs {:?}",
+            dust[0].position,
+            want
+        );
+    }
+
+    /// C0052 — 4952 (Nightglow / Fairy Queen) anchor: `Player.cs:43256` →
+    /// `:52070-52083`: while `itemAnimation > 0` the dust draws from the
+    /// useStyle-14 anchor (`Center.X + 6·dir`, `position.Y + 40 − 8 +
+    /// mountOffset + headgear`) plus `(8·dir, -10)` (`:50873`), not the
+    /// holdStyle-6 rest anchor (`:51268-51270`). A stale inactive snapshot
+    /// must not push a mid-swing tick onto the rest anchor, and a stale
+    /// active 1-tick snapshot on the post-decrement zero tick must land on
+    /// the rest anchor.
+    #[test]
+    fn a5_c0052_fairy_queen_dust_anchor_uses_post_decrement_swing() {
+        const TICK: f32 = 1.0 / 60.0;
+        let seed = dust_gate_seed(40);
+        let mut app = dust_rig(4952, seed);
+        app.swing_max = 36.0 * TICK;
+        app.swing = 35.0 * TICK; // post-decrement swing; stale snapshot inactive
+        held_item_dust_draws(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 1, "the Next(40) gate hit spawns one dust");
+        let p = app.player.as_ref().unwrap();
+        let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
+        let mount_offset = p.height_offset_hitbox_center();
+        let use_loc = Vec2::new(
+            p.x + p.width * 0.5 + 6.0,
+            p.y + 40.0 - 8.0 + mount_offset + headgear,
+        );
+        let queen = use_loc + Vec2::new(8.0, -10.0);
+        let rest_loc = Vec2::new(
+            p.x + p.width * 0.5 + 8.0,
+            p.y + 40.0 - 2.0 + mount_offset + headgear,
+        );
+        let rest_queen = rest_loc + Vec2::new(8.0, -10.0);
+        let mut r = tr_core::UnifiedRandom::new(seed);
+        assert_eq!(r.next_max(40), 0);
+        let vec5 = next_vec_circular(&mut r, 4.0, 4.0);
+        let want = queen + vec5;
+        assert!(
+            (dust[0].position - want).length() < 1e-3,
+            "useStyle-14 anchor {:?} vs {:?}",
+            dust[0].position,
+            want
+        );
+        assert!(
+            (dust[0].position - (rest_queen + vec5)).length() > 1.0,
+            "the stale snapshot would have landed on the holdStyle-6 rest anchor"
+        );
+
+        // Post-decrement zero with a stale active 1-tick snapshot: rest anchor.
+        let mut app = dust_rig(4952, seed);
+        app.swing_max = 36.0 * TICK;
+        app.swing = 0.0;
+        {
+            let p = app.player.as_mut().unwrap();
+            p.frame_inputs.swing_active = true;
+            p.frame_inputs.swing_anim = TICK;
+            p.frame_inputs.swing_anim_max = 36.0 * TICK;
+        }
+        held_item_dust_draws(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 1);
+        let p = app.player.as_ref().unwrap();
+        let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
+        let mount_offset = p.height_offset_hitbox_center();
+        let rest_loc = Vec2::new(
+            p.x + p.width * 0.5 + 8.0,
+            p.y + 40.0 - 2.0 + mount_offset + headgear,
+        );
+        let rest_queen = rest_loc + Vec2::new(8.0, -10.0);
+        let mut r = tr_core::UnifiedRandom::new(seed);
+        assert_eq!(r.next_max(40), 0);
+        let vec5 = next_vec_circular(&mut r, 4.0, 4.0);
+        let want = rest_queen + vec5;
+        assert!(
+            (dust[0].position - want).length() < 1e-3,
+            "rest anchor {:?} vs {:?}",
+            dust[0].position,
+            want
+        );
+    }
+
+    /// AUDIT-5 C0347 — `Mount.UpdateEffects`'s per-type `AddLight` arms
+    /// (`Mount.cs:4877-4882` Witch Broom 23, `:5046-5059` Cute Fishron 12
+    /// only while `MountFishronSpecial`, `:5080-5098` Mech Minecart 11,
+    /// `:5183-5186` Shroom Minecart 24).
+    #[test]
+    fn a5_c0347_mount_effect_lights_cover_broom_carts_and_fishron() {
+        let mut w = World::new("t".into(), 64, 800);
+        let lp = params();
+        let close = |a: [f32; 3], b: [f32; 3]| {
+            (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5 && (a[2] - b[2]).abs() < 1e-5
+        };
+        let mut p = player();
+        assert!(mount_effect_lights(&p, &w, &lp).is_empty(), "no mount → no light");
+
+        // Case 23: Witch Broom trinket light at the rotated-relative point.
+        p.set_mount(23, false);
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        p.misc_counter = 17;
+        p.wind_for_visuals = 0.3;
+        p.wind_in_place = true;
+        let lights = mount_effect_lights(&p, &w, &lp);
+        assert_eq!(lights.len(), 1, "broom: one trinket light");
+        let rot = crate::mount_dust::witch_broom_trinket_rotation(
+            p.vx,
+            p.misc_counter,
+            p.wind_for_visuals,
+            p.wind_in_place,
+        );
+        let off = crate::mount_dust::witch_broom_trinket_origin_offset(p.facing);
+        let a = rot + std::f32::consts::FRAC_PI_2;
+        let (cx, cy) = p.center();
+        let pos = p.rotated_relative_point(
+            Vec2::new(cx, cy) + off + Vec2::new(a.cos(), a.sin()) * 11.0,
+            0,
+        );
+        assert_eq!(
+            (lights[0].0, lights[0].1),
+            ((pos.x / TILE_PX) as i32, (pos.y / TILE_PX) as i32),
+            "broom: Vector2 AddLight truncates the rotated point"
+        );
+        assert!(close(lights[0].2, [0.85, 0.6375, 0.425]));
+
+        // Case 11: Mech Minecart's five lights around the player box.
+        p.set_mount(11, false);
+        p.x = 160.0;
+        p.y = 176.0;
+        p.vx = 6.5;
+        p.vy = 0.0;
+        let lights = mount_effect_lights(&p, &w, &lp);
+        assert_eq!(lights.len(), 5, "mech cart: Center/Top/Bottom/Left/Right");
+        let num8 = 1.0 + p.vx.abs() / p.mount.run_speed() * 2.5;
+        let want = [0.4 * num8, 0.12 * num8, 0.15 * num8];
+        let (cx, cy) = p.center();
+        let anchors = [
+            (cx, cy),
+            (p.x + p.width * 0.5, p.y),
+            (p.x + p.width * 0.5, p.y + p.height),
+            (p.x, cy),
+            (p.x + p.width, cy),
+        ];
+        for (got, (ax, ay)) in lights.iter().zip(anchors) {
+            assert_eq!(
+                (got.0, got.1),
+                ((ax / TILE_PX) as i32, (ay / TILE_PX) as i32)
+            );
+            assert!(close(got.2, want));
+        }
+        let mut server = params();
+        server.net_mode = 2;
+        assert!(
+            mount_effect_lights(&p, &w, &server).is_empty(),
+            "netMode 2 skips the minecart lights (Mount.cs:5089-5092)"
+        );
+
+        // Case 24: Shroom Minecart's two PlotTileLine rays light open tiles.
+        p.set_mount(24, false);
+        p.x = 160.0;
+        p.y = 176.0;
+        p.vx = 4.0;
+        p.vy = -2.0;
+        let lights = mount_effect_lights(&p, &w, &lp);
+        assert!(!lights.is_empty(), "shroom cart lights open tiles");
+        assert!(lights.iter().all(|(_, _, c)| close(*c, [0.04, 0.12, 0.4])));
+        let (mcx, mcy) = p.mounted_center();
+        assert!(
+            lights
+                .iter()
+                .any(|&(x, y, _)| (x, y) == ((mcx as i32) >> 4, (mcy as i32) >> 4)),
+            "the MountedCenter line starts at the mounted centre tile"
+        );
+
+        // Case 12: Cute Fishron only while MountFishronSpecial.
+        p.set_mount(12, false);
+        p.x = 160.0;
+        p.y = 176.0;
+        p.vx = 3.0;
+        p.vy = 0.0;
+        p.facing = 1;
+        p.hp = 100;
+        p.stat_life_max2 = 200;
+        p.wet = false;
+        p.lava_wet = false;
+        p.honey_wet = false;
+        p.dripping = false;
+        p.mount_fishron_special_counter = 0.0;
+        assert!(
+            mount_effect_lights(&p, &w, &lp).is_empty(),
+            "not special (full life, dry, no rain) → no Fishron light"
+        );
+        p.mount_fishron_special_counter = 60.0;
+        let lights = mount_effect_lights(&p, &w, &lp);
+        assert_eq!(lights.len(), 1, "special Fishron light");
+        let (cx, cy) = p.center();
+        let px = cx + 20.0 + p.vx * 10.0;
+        let py = cy + p.vy * 10.0;
+        let want_rgb = [9.0 / 255.0 * 0.4, 61.0 / 255.0 * 0.4, 191.0 / 255.0 * 0.4];
+        assert_eq!(
+            (lights[0].0, lights[0].1),
+            ((px as i32) >> 4, (py as i32) >> 4),
+            "open lead tile via ToTileCoordinates"
+        );
+        assert!(close(lights[0].2, want_rgb), "water style 0 colour * 0.4");
+        // Solid lead tile falls back to Center + direction * 20 through the
+        // Vector2 overload (truncating division, no velocity offset).
+        let (tx, ty) = ((px as i32) >> 4, (py as i32) >> 4);
+        {
+            let t = w.tile_mut(tx, ty).unwrap();
+            t.kind = 1;
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let lights = mount_effect_lights(&p, &w, &lp);
+        assert_eq!(lights.len(), 1, "solid lead fallback light");
+        let fx = cx + 20.0;
+        assert_eq!(
+            (lights[0].0, lights[0].1),
+            ((fx / TILE_PX) as i32, (cy / TILE_PX) as i32),
+            "solid branch: Center + UnitX * direction * 20"
+        );
+        assert!(close(lights[0].2, want_rgb));
+    }
+
+    /// AUDIT-5 C0864 — `Player.cs:52206-52208`: on mount 54 (Scutlix) with
+    /// holdStyle-2 item 186 (Breathing Reed) mid-swing, the offset is
+    /// `(-4,0).RotatedBy((pos - Center).ToRotation(), Vector2.Zero)`, not the
+    /// old horizontal `(-4*dir, 0)`. `ItemCheck_EmitHeldItemLight` calls
+    /// `ApplyItemPositionOffsetFromMount` with `pos = Vector2.Zero`
+    /// (`:50434-50435`), so the rotation angle is `(-Center).ToRotation()`.
+    #[test]
+    fn a5_c0864_mount54_breathing_reed_offset_rotates_about_center() {
+        assert_eq!(crate::item::hold_style(186), 2, "Breathing Reed holdStyle 2");
+        assert_eq!(crate::item::use_style(186), 1, "Breathing Reed useStyle 1");
+        let mut p = player();
+        assert!(p.set_mount(54, false), "mount 54 is the Velociraptor");
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_active = true;
+        let (cx, cy) = p.center();
+        let angle = ((-cy).atan2(-cx)) as f64;
+        let want = crate::bow_launch::rotated_by(Vec2::new(-4.0, 0.0), angle);
+        let got = item_position_offset_from_mount(&p, 186);
+        assert!(
+            (got - want).length() < 1e-4,
+            "mount-54 item-186 swing offset: got {got:?}, want {want:?}"
+        );
+        assert!(
+            (got - Vec2::new(-4.0, 0.0)).length() > 1.0,
+            "the offset must not be the old unrotated (-4, 0)"
+        );
+        // At rest (no swing) the holdStyle-2 fallback keeps `(6, 0) * Directions`.
+        p.frame_inputs.swing_active = false;
+        let rest = item_position_offset_from_mount(&p, 186);
+        assert_eq!(rest, Vec2::new(6.0, 0.0), "holdStyle-2 rest offset * Directions");
+    }
+
+    /// AUDIT-5 C0865 — same arm with a non-zero `pos` (the `HandPosition`
+    /// shape, `Player.cs:4199-4200`): the angle comes from `pos - Center`.
+    #[test]
+    fn a5_c0865_mount54_item186_offset_uses_pos_minus_center() {
+        let mut p = player();
+        assert!(p.set_mount(54, false));
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_active = true;
+        let (cx, cy) = p.center();
+        let pos = Vec2::new(100.0, 60.0);
+        let angle = ((pos.y - cy).atan2(pos.x - cx)) as f64;
+        let want = crate::bow_launch::rotated_by(Vec2::new(-4.0, 0.0), angle);
+        let got = item_position_offset_from_mount_at(&p, 186, pos);
+        assert!(
+            (got - want).length() < 1e-4,
+            "pos-relative mount-54 item-186 offset: got {got:?}, want {want:?}"
+        );
+        // `pos = Vector2.Zero` is the held-item light/dust call site.
+        assert_eq!(
+            item_position_offset_from_mount_at(&p, 186, Vec2::ZERO),
+            item_position_offset_from_mount(&p, 186)
+        );
+    }
+
+    /// AUDIT-5 C0866 — C# does NOT multiply the item-186 arm by `Directions`:
+    /// facing left gives the same rotated vector as facing right.
+    #[test]
+    fn a5_c0866_mount54_item186_offset_is_not_mirrored_by_facing() {
+        let mut p = player();
+        assert!(p.set_mount(54, false));
+        p.x = 160.0;
+        p.y = 176.0;
+        p.frame_inputs.swing_active = true;
+        let (cx, cy) = p.center();
+        let angle = ((-cy).atan2(-cx)) as f64;
+        let want = crate::bow_launch::rotated_by(Vec2::new(-4.0, 0.0), angle);
+        p.facing = 1;
+        let right = item_position_offset_from_mount(&p, 186);
+        p.facing = -1;
+        let left = item_position_offset_from_mount(&p, 186);
+        assert!((right - want).length() < 1e-4, "facing right: {right:?} vs {want:?}");
+        assert!((left - want).length() < 1e-4, "facing left: {left:?} vs {want:?}");
+        assert!((left - right).length() < 1e-6, "facing must not mirror the 186 arm");
+        // Other holdStyle-2 items DO keep `(6, 0) * Directions` (946 Umbrella,
+        // useStyle 3, holdStyle 2).
+        assert_eq!(crate::item::hold_style(946), 2);
+        assert_eq!(item_position_offset_from_mount(&p, 946), Vec2::new(-6.0, 0.0));
+        p.facing = 1;
+        assert_eq!(item_position_offset_from_mount(&p, 946), Vec2::new(6.0, 0.0));
+    }
+
+    /// AUDIT-5 C0867 — `Utils.NextVector2Circular` (`Utils.cs:1288-1296`) →
+    /// `NextVector2Unit` (`:1283-1286`) → `ToRotationVector2`
+    /// (`Utils.cs:1733-1736`): `(float)Math.Cos(f)`, `(float)Math.Sin(f)` in
+    /// double cast to f32, not glam's f32 `from_angle`.
+    #[test]
+    fn a5_c0867_next_vec_circular_uses_f64_trig_cast_to_f32() {
+        for (seed, hw, hh) in [(1i32, 4.0f32, 4.0f32), (0x4952, 1.0, 1.0), (77, 4.0, 4.0)] {
+            let mut r = tr_core::UnifiedRandom::new(seed);
+            let got = next_vec_circular(&mut r, hw, hh);
+            let mut r2 = tr_core::UnifiedRandom::new(seed);
+            let angle = (r2.next_float() * std::f32::consts::TAU) as f64;
+            let (sin, cos) = angle.sin_cos();
+            let want =
+                Vec2::new(cos as f32, sin as f32) * Vec2::new(hw, hh) * r2.next_float();
+            assert_eq!(got, want, "seed {seed}: f64 sin/cos cast to f32");
+        }
+    }
+
+    /// AUDIT-5 C0868 — `Player.cs:43786` + `:51098`: the held-item dust anchor
+    /// uses `heldItemFrame.Width` (the `Item_<id>` icon frame width), not the
+    /// legacy `Item.width` column. Item 8's legacy width is 10 while its
+    /// sprite frame is 14.
+    #[test]
+    fn a5_c0868_held_item_dust_anchor_uses_icon_frame_width() {
+        let seed = dust_gate_seed(30);
+        let mut app = dust_rig(8, seed);
+        assert_eq!(
+            crate::registry::get(8).map(|d| d.width),
+            Some(10),
+            "legacy Item.width for torch 8"
+        );
+        app.lookups.item_icons.insert(
+            8,
+            tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 14,
+                height: 16,
+                plain_frame: (0, 0),
+            },
+        );
+        held_item_dust_draws(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 1, "one torch dust on the Next(30) == 0 hit");
+        // rest anchor: x = 160 + 10 + (14/2 + 2) = 179, y = 176 + 24 = 200;
+        // torch dust (+6, -14) and `Dust.NewDust(4, 4, ...)` stores pos + (4, 4).
+        let want = Vec2::new(179.0 + 6.0 + 4.0, 200.0 - 14.0 + 4.0);
+        assert!(
+            (dust[0].position - want).length() < 1e-3,
+            "icon-width glyph anchor: {:?} vs {want:?}",
+            dust[0].position
+        );
     }
 }

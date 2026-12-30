@@ -23,17 +23,31 @@ use tr_core::World;
 /// growth tick on the `UpdateWorldGen` stream (the C# `Main.rand` swap,
 /// `Main.cs:18082`).
 fn spawn_storm_lightning_tick(app: &mut App) {
+    // `:72668-72676`: the seed/weather gates are cheap and run BEFORE the
+    // expensive `AnyDanger` NPC scan, player roster and 1000-slot bolt scan
+    // (AUDIT-5 C0566).
+    let no_lightning = app
+        .world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING);
+    let more_lightning = app
+        .world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING);
+    if no_lightning && !more_lightning {
+        return;
+    }
+    let flag = more_lightning && !no_lightning;
+    let storming = app.wind.storming;
+    let raining = app.rain.is_it_raining();
+    if !storming && (!flag || !raining) {
+        return;
+    }
     let inputs = crate::storm_lightning::StormInputs {
-        no_lightning: app
-            .world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING),
-        more_lightning: app
-            .world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING),
-        storming: app.wind.storming,
-        raining: app.rain.is_it_raining(),
+        no_lightning,
+        more_lightning,
+        storming,
+        raining,
         cloud_alpha: app.rain.cloud_alpha(),
         // `NPC.AnyDanger()` (`NPC.cs:81218-81262`, the default
         // `quickBossNPCCheck: false` walk): the countdown/invasion/moon/DD2
@@ -150,11 +164,11 @@ fn storm_strike_players(app: &App) -> Vec<crate::storm_lightning::StrikePlayer> 
 
 /// `WorldGen.StartHardmode`'s runner half (`WorldGen.cs:31879`,
 /// `initializeHardMode`): the
-/// hardmode switch runs `initializeHardMode` — here on the phase's
-/// `UpdateWorldGen` stream (the C#'s `genRand` draws ride whatever
-/// `Main.rand` is active at the trigger; the port's forced path runs inside
-/// the growth phase). Extracted so tests can pin the stream identity without
-/// the `TR_HARDMODE` env pin. W4-g69 retire sweep: the evil flavour is
+/// hardmode switch runs `initializeHardMode` — usually the caller's active
+/// stream. The production WoF-death call (`NPC.cs:80442`) runs inside
+/// `Main.SwapRandom("UpdateNPCs")` (`Main.cs:18047`), so `start_hardmode`
+/// draws `UpdateNpcs` (AUDIT-5 C0565); the growth-phase forced/env path
+/// (`update_growth`) draws `UpdateWorldGen`. W4-g69 retire sweep: the evil flavour is
 /// `world.crimson` read inside `initialize_hard_mode` (the C# `GERunner`
 /// reads the `WorldGen.crimson` static, `WorldGen.cs:77308`) — the old
 /// seed-high-bit `corruption` re-derivation (the `roll_crimson` stand-in)
@@ -188,7 +202,9 @@ pub(crate) fn start_hardmode_force(app: &mut App, force: bool) -> bool {
         return false;
     }
     app.world.hard_mode = true;
-    run_hardmode_init(&mut app.world, app.rngs.stream(RngKey::UpdateWorldGen));
+    // A05-C0565: `NPC.cs:80442` runs inside `SwapRandom("UpdateNPCs")`
+    // (`Main.cs:18047`), so C# `Main.rand`/`genRand` is the UpdateNPCs stream.
+    run_hardmode_init(&mut app.world, app.rngs.stream(RngKey::UpdateNpcs));
     // A09-0204 / `WorldGen.cs:32021`: `ChatHelper.BroadcastChatMessage(
     // NetworkText.FromKey(Lang.misc[15].Key), ChatColors.World)` — keyed
     // host fan-out.
@@ -499,7 +515,11 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // `Tile.checkingLiquid` for `WorldGen.PlaceTile`'s flower gate
         // (`WorldGen.cs:60051`): snapshot the liquid system's transient
         // checking bits (the liquid pass does not tick during this walk).
-        world.checking_liquid = app.liquids.checking_snapshot();
+        if app.liquids.active_len() == 0 && app.liquids.buffered_len() == 0 {
+            world.checking_liquid.clear();
+        } else {
+            world.checking_liquid = app.liquids.checking_snapshot();
+        }
         // c27578 — the Journey spawn-rate slider state for the tombstone 85
         // ghost roll (`WorldGen.cs:44156-44171`).
         world.journey_spawn_rate = (world.game_mode == 3).then(|| {
@@ -663,8 +683,10 @@ fn spawn_falling_objects(
                     crate::projectile::BOULDER
                 };
                 // `Projectile.NewProjectile` centres the 31×31 box
-                // (`Projectile.cs:10943-10944`).
-                let _ = projectiles.spawn_with_data_ai_owned(
+                // (`Projectile.cs:10943-10944`). `NewProjectileModifiers.
+                // RainHazard` (`:72491-72498`, `NewProjectileModifiers.cs:
+                // 10-13`) sets `netImportant = true` (AUDIT-5 C0567).
+                if let Some(slot) = projectiles.spawn_with_data_ai_owned(
                     kind,
                     local_id,
                     pos.x - 15.5,
@@ -675,7 +697,9 @@ fn spawn_falling_objects(
                     10.0,
                     0.0,
                     -1.0,
-                );
+                ) {
+                    projectiles.slots_mut()[slot].net_important = true;
+                }
             }
         }
     }
@@ -696,8 +720,9 @@ fn spawn_falling_objects(
                 let (sin, cos) = (sin as f32, cos as f32);
                 let vx = spin.x * cos - spin.y * sin;
                 let vy = spin.x * sin + spin.y * cos;
-                // 1049 is 19×19 (`Projectile.cs` box).
-                let _ = projectiles.spawn_with_data_ai_owned(
+                // 1049 is 19×19 (`Projectile.cs` box). `RainHazard`
+                // (`:72519-72522`) sets `netImportant = true` (AUDIT-5 C0567).
+                if let Some(slot) = projectiles.spawn_with_data_ai_owned(
                     crate::projectile::METEOR_STORM_METEOR,
                     local_id,
                     pos.x - 9.5,
@@ -708,7 +733,9 @@ fn spawn_falling_objects(
                     10.0,
                     0.0,
                     -1.0,
-                );
+                ) {
+                    projectiles.slots_mut()[slot].net_important = true;
+                }
             }
         }
     }
@@ -1065,25 +1092,27 @@ mod tests {
         }
     }
 
-    /// DW-1.1: the production hardmode entry — `start_hardmode` (the WoF-death
-    /// path, `WorldGen.cs:31701-31719`) — consumes exactly the phase's
-    /// `UpdateWorldGen` stream: the flag flips first, the transform draws the
-    /// stream, and the repeat call is the C# early return (`:31703`) drawing
-    /// nothing.
+    /// DW-1.1 / A05-C0565: the production hardmode entry — `start_hardmode`
+    /// (the WoF-death path inside `SwapRandom("UpdateNPCs")`,
+    /// `WorldGen.cs:31701-31719`, `NPC.cs:80442`, `Main.cs:18047`) — consumes
+    /// exactly the `UpdateNpcs` stream: the flag flips first, the transform
+    /// draws that stream (UpdateWorldGen stays untouched), and the repeat call
+    /// is the C# early return (`:31703`) drawing nothing.
     #[test]
-    fn test_dw_1_1_hardmode_init_draws_the_update_worldgen_stream() {
+    fn test_dw_1_1_hardmode_init_draws_the_update_npcs_stream() {
         let mut app = fresh_app();
         // The evil flavour rides `world.crimson` (the ctor default false = the
         // corruption world) and the flag starts down (a pre-WoF world), so the
         // test no longer sets it itself.
         assert!(!app.world.hard_mode, "a pre-WoF world");
+        let pristine = UnifiedRandom::new(app.world.seed as i32);
         assert!(super::start_hardmode(&mut app), "the first call transforms");
         assert!(app.world.hard_mode, "the init ran and flipped the flag");
         // The `:31703` early return: a repeat call is a no-op and draws none.
-        let after_first = app.rngs.stream(RngKey::UpdateWorldGen).clone();
+        let after_first = app.rngs.stream(RngKey::UpdateNpcs).clone();
         assert!(!super::start_hardmode(&mut app), "the repeat call is a no-op");
         assert_eq!(
-            *app.rngs.stream(RngKey::UpdateWorldGen),
+            *app.rngs.stream(RngKey::UpdateNpcs),
             after_first,
             "the early return draws nothing"
         );
@@ -1094,11 +1123,37 @@ mod tests {
         let mut twin_world = big_world();
         tr_core::spread::initialize_hard_mode(&mut twin_world, &mut twin);
         assert_eq!(
-            *app.rngs.stream(RngKey::UpdateWorldGen),
+            *app.rngs.stream(RngKey::UpdateNpcs),
             twin,
-            "hardmode init = exactly the UpdateWorldGen stream's prefix"
+            "hardmode init = exactly the UpdateNpcs stream's prefix"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateWorldGen),
+            pristine,
+            "the WoF-death hardmode init does not draw UpdateWorldGen"
         );
         assert_eq!(app.world.tiles, twin_world.tiles, "same ore seeded");
+    }
+
+    /// A05-C0565 — `start_hardmode_force` (the WoF-death entry) draws the
+    /// active `UpdateNpcs` stream only; the growth-phase forced/env path in
+    /// `update_growth` stays on `UpdateWorldGen`.
+    #[test]
+    fn a5_c0565_start_hardmode_draws_update_npcs_stream() {
+        let mut app = fresh_app();
+        let worldgen_before = app.rngs.stream(RngKey::UpdateWorldGen).clone();
+        let npcs_before = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        assert!(super::start_hardmode_force(&mut app, false));
+        assert_ne!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            npcs_before,
+            "initializeHardMode draws from UpdateNpcs"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateWorldGen),
+            worldgen_before,
+            "UpdateWorldGen is untouched by the WoF path"
+        );
     }
 
     /// DW-1.4 (determinism pair): two fresh same-seed runs of the growth
@@ -1413,6 +1468,104 @@ mod tests {
         // INSIDE the convert arm, after the wobble roll) — both runs consume
         // the identical stream prefix.
         assert_eq!(rng, rng2, "the flavour changes no draw");
+    }
+
+    /// A05-C0566 — the cheap `noLightning`/`moreLightning`/storming/raining
+    /// gates run before the expensive `AnyDanger` scan, player roster and
+    /// 1000-slot bolt scan inside `spawn_storm_lightning_tick`.
+    #[test]
+    fn a5_c0566_storm_lightning_gates_precede_expensive_prep() {
+        let src = include_str!("growth.rs");
+        let start = src.find("fn spawn_storm_lightning_tick").expect("function");
+        let rest = &src[start..];
+        let body = &rest[..rest.find("\n/// A05-0066").expect("next item")];
+        let gate = body.find("if no_lightning && !more_lightning").expect("seed gate");
+        let weather = body.find("if !storming && (!flag || !raining)").expect("weather gate");
+        let danger = body.find("any_danger:").expect("AnyDanger scan");
+        let roster = body.find("storm_strike_players(app)").expect("player roster");
+        assert!(gate < danger && gate < roster, "seed gate runs before prep");
+        assert!(weather < danger && weather < roster, "weather gate runs before prep");
+    }
+
+    /// A05-C0567 — the boulder (99/1013) and spinning-hazard (1049) spawns
+    /// carry `NewProjectileModifiers.RainHazard`'s `netImportant = true`
+    /// (`WorldGen.cs:72491-72498,72519-72522`).
+    #[test]
+    fn a5_c0567_falling_hazard_projectiles_are_net_important() {
+        use super::spawn_falling_objects;
+        use tr_core::seeds::SeedFlags;
+        // Boulder rain: Drunk + FTW + storm, hourly window open (`% 80 >= 45`).
+        let mut found_boulder = false;
+        for seed in 0..10_000i32 {
+            let mut world = big_world();
+            world.world_surface = 100.0;
+            world.day_time = true;
+            world.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::FOR_THE_WORTHY);
+            let mut pool = crate::projectile::ProjectilePool::default();
+            let mut items = Vec::new();
+            let mut rng = UnifiedRandom::new(seed);
+            spawn_falling_objects(
+                &mut world,
+                &mut pool,
+                &mut items,
+                None,
+                0,
+                1,
+                false,
+                true,
+                0.0,
+                false,
+                false,
+                50.0,
+                &mut rng,
+            );
+            if let Some(p) = pool
+                .slots()
+                .iter()
+                .find(|p| p.active && (p.kind == crate::projectile::BOULDER || p.kind == crate::projectile::BOUNCY_BOULDER))
+            {
+                assert!(p.net_important, "boulder kind {} RainHazard netImportant", p.kind);
+                found_boulder = true;
+                break;
+            }
+        }
+        assert!(found_boulder, "a seed spawns a boulder");
+        // Spinning hazard 1049: Don't Starve + FTW + storm.
+        let mut found_hazard = false;
+        for seed in 0..10_000i32 {
+            let mut world = big_world();
+            world.world_surface = 100.0;
+            world.day_time = true;
+            world.seeds = SeedFlags::from(SeedFlags::DONT_STARVE | SeedFlags::FOR_THE_WORTHY);
+            let mut pool = crate::projectile::ProjectilePool::default();
+            let mut items = Vec::new();
+            let mut rng = UnifiedRandom::new(seed);
+            spawn_falling_objects(
+                &mut world,
+                &mut pool,
+                &mut items,
+                None,
+                0,
+                1,
+                false,
+                true,
+                0.0,
+                false,
+                false,
+                50.0,
+                &mut rng,
+            );
+            if let Some(p) = pool
+                .slots()
+                .iter()
+                .find(|p| p.active && p.kind == crate::projectile::METEOR_STORM_METEOR)
+            {
+                assert!(p.net_important, "spinning hazard 1049 RainHazard netImportant");
+                found_hazard = true;
+                break;
+            }
+        }
+        assert!(found_hazard, "a seed spawns the 1049 hazard");
     }
 }
 

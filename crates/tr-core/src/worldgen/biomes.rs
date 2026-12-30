@@ -32,7 +32,7 @@ use crate::tile::{
     LiquidKind, Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE,
 };
 use crate::tile_light::FastRandom;
-use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::TILE_SOLID_TOP;
 use crate::world::World;
 
 pub(crate) const TILE_MUD: u16 = 59;
@@ -1924,8 +1924,12 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
+    // C0652: `WorldGen.SolidTile` reads live `Main.tileSolid[type]`
+    // (`WorldGen.cs:70880`); Marble/Granite run after DesertBiome, whose
+    // `Main.tileSolid[484] = false` (`:12548`) makes the Rolling Cactus
+    // non-solid — `world.tile_solid_live` carries that slot.
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -1939,7 +1943,10 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// `Modifiers.cs:561-571`).
 pub(crate) fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
-        t.active() && TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind) && !t.inactive()
+        // C0652: live `Main.tileSolid[type]` (`WorldGen.cs:70880`), so the
+        // DesertBiome `tileSolid[484] = false` poke (`:12548`) reaches the
+        // Marble `IsGroupSolid` census and the slope smoothing.
+        t.active() && world.tile_solid_live(t.kind) && !TILE_SOLID_TOP.has(t.kind) && !t.inactive()
     })
 }
 
@@ -4409,5 +4416,39 @@ mod tests {
                 "seed {seed}: stored wall variant is the pass-rolled one"
             );
         }
+    }
+
+    /// C0652 — `solid_tile`/`solid_or_sloped` read live `Main.tileSolid[type]`
+    /// (`WorldGen.cs:70880`): after the DesertBiome `tileSolid[484] = false`
+    /// poke (`:12548`) and the Reset `tileSolid[659] = false` (`:11511`),
+    /// active Rolling Cactus 484 / ShimmerBlock 659 read non-solid for the
+    /// Marble/Granite passes while dirt stays solid and inactive tiles stay
+    /// empty.
+    #[test]
+    fn a5_c0652_marble_granite_solidity_reads_live_tile_solid() {
+        let mut w = World::new("biomes-live".into(), 20, 20);
+        for (x, kind) in [(5, 484u16), (6, 659u16), (7, 1u16)] {
+            let i = w.index(x, 10);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        // Boot table: both 484 and 659 are solid before the pokes.
+        assert!(solid_tile(&w, 5, 10));
+        assert!(solid_or_sloped(&w, 5, 10));
+        assert!(solid_tile(&w, 6, 10));
+        w.tile_solid_484 = false;
+        w.tile_solid_659 = false;
+        assert!(!solid_tile(&w, 5, 10), "live tileSolid[484] = false");
+        assert!(!solid_or_sloped(&w, 5, 10), "live tileSolid[484] = false");
+        assert!(!solid_tile(&w, 6, 10), "live tileSolid[659] = false");
+        assert!(!solid_or_sloped(&w, 6, 10), "live tileSolid[659] = false");
+        assert!(solid_tile(&w, 7, 10), "dirt is still solid");
+        assert!(solid_or_sloped(&w, 7, 10), "dirt is still solid");
+        // An inactive 484 stays non-solid even with the boot slot restored.
+        w.tile_solid_484 = true;
+        let i = w.index(5, 11);
+        w.tiles[i].kind = 484;
+        assert!(!solid_tile(&w, 5, 11));
+        assert!(!solid_or_sloped(&w, 5, 11));
     }
 }

@@ -263,20 +263,33 @@ pub(crate) fn try_to_hover(
         }
         // `FancyClassicPlayerResourcesDisplaySet.TryToHover`: life first, then
         // mana (the second `Draw*MouseOver` sees `Main.mouseText` already set).
+        // C0535: reuse the layout this frame's `draw` already latched; only a
+        // cache miss (no preceding draw with matching state) rebuilds it.
         ResourceSet::New | ResourceSet::NewWithText => {
-            let sprites = fancy_classic_sprites(
+            let key = fancy_draw_key(
                 player,
                 screen.x,
                 lookups,
                 pulse.cursor_scale,
                 matches!(set, ResourceSet::NewWithText),
             );
-            if sprites_hover(&sprites.life, mouse) {
-                Some(ResourceHover::Life)
-            } else if sprites_hover(&sprites.mana, mouse) {
-                Some(ResourceHover::Mana)
+            if let Some(hit) = cached_sprites_hover(key, mouse) {
+                hit
             } else {
-                None
+                let sprites = fancy_classic_sprites(
+                    player,
+                    screen.x,
+                    lookups,
+                    pulse.cursor_scale,
+                    matches!(set, ResourceSet::NewWithText),
+                );
+                if sprites_hover(&sprites.life, mouse) {
+                    Some(ResourceHover::Life)
+                } else if sprites_hover(&sprites.mana, mouse) {
+                    Some(ResourceHover::Mana)
+                } else {
+                    None
+                }
             }
         }
         // `HorizontalBarsPlayerResourcesDisplaySet.TryToHover`: the same
@@ -284,13 +297,18 @@ pub(crate) fn try_to_hover(
         ResourceSet::HorizontalBars
         | ResourceSet::HorizontalBarsWithText
         | ResourceSet::HorizontalBarsWithFullText => {
-            let sprites = horizontal_bars_sprites(player, screen.x, lookups, set.text_style());
-            if sprites_hover(&sprites.life, mouse) {
-                Some(ResourceHover::Life)
-            } else if sprites_hover(&sprites.mana, mouse) {
-                Some(ResourceHover::Mana)
+            let key = horizontal_draw_key(player, screen.x, lookups, set.text_style());
+            if let Some(hit) = cached_sprites_hover(key, mouse) {
+                hit
             } else {
-                None
+                let sprites = horizontal_bars_sprites(player, screen.x, lookups, set.text_style());
+                if sprites_hover(&sprites.life, mouse) {
+                    Some(ResourceHover::Life)
+                } else if sprites_hover(&sprites.mana, mouse) {
+                    Some(ResourceHover::Mana)
+                } else {
+                    None
+                }
             }
         }
     };
@@ -814,10 +832,13 @@ fn lerp_value(from: f32, to: f32, t: f32) -> f32 {
 /// One screen quad emitted by the `ResourceDrawSettings.Draw` walk
 /// (`ResourceDrawSettings.cs:27-53`): the drawn sprite and the `rectangle2`
 /// hover box that pass tests against `Main.MouseScreen.ToPoint()`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ResourceSetSprite {
     /// Atlas name (`UI/PlayerResourceSets/...`).
     pub sheet: &'static str,
+    /// Resolved sheet rect (cached once so drawing needs no per-quad
+    /// `resource_sets` HashMap lookup).
+    pub rect: tr_render::SheetRect,
     /// Top-left of the drawn quad (`position - origin * drawScale`).
     pub pos: [f32; 2],
     /// Drawn size (`sourceRect.Size() * drawScale`).
@@ -836,12 +857,104 @@ pub(crate) struct ResourceSetSprites {
     pub mana: Vec<ResourceSetSprite>,
 }
 
-/// Pixel size of a `UI/PlayerResourceSets/...` sheet (None when unpacked).
-fn resource_sheet_size(lookups: &assets::Lookups, name: &str) -> Option<(f32, f32)> {
-    lookups
-        .resource_sets
-        .get(name)
-        .map(|r| (r.width as f32, r.height as f32))
+/// Resolved `UI/PlayerResourceSets/...` sheet rect (None when unpacked).
+fn resource_sheet_rect(lookups: &assets::Lookups, name: &str) -> Option<tr_render::SheetRect> {
+    lookups.resource_sets.get(name).copied()
+}
+
+/// C0535 — key of the sprite layout `draw` just produced. The C# latches
+/// `_hoverLife`/`_hoverMana` inside `ResourceDrawSettings.Draw`
+/// (`FancyClassicPlayerResourcesDisplaySet.cs:314-324`); the port's `draw`
+/// has no mouse, so it keeps the one layout per frame here and `try_to_hover`
+/// tests that layout's hover boxes instead of rebuilding it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResourceDrawKey {
+    set: ResourceSet,
+    screen_w: u32,
+    cursor_scale: u32,
+    max_hp: i32,
+    stat_life_max2: i32,
+    hp: i32,
+    mana: i32,
+    mana_max: i32,
+    lookups: usize,
+}
+
+fn fancy_draw_key(
+    p: &Player,
+    screen_w: f32,
+    lookups: &assets::Lookups,
+    cursor_scale: f32,
+    draw_text: bool,
+) -> ResourceDrawKey {
+    ResourceDrawKey {
+        set: if draw_text {
+            ResourceSet::NewWithText
+        } else {
+            ResourceSet::New
+        },
+        screen_w: screen_w.to_bits(),
+        cursor_scale: cursor_scale.to_bits(),
+        max_hp: p.max_hp,
+        stat_life_max2: p.stat_life_max2,
+        hp: p.hp,
+        mana: p.mana,
+        mana_max: p.mana_max,
+        lookups: lookups as *const assets::Lookups as usize,
+    }
+}
+
+fn horizontal_draw_key(
+    p: &Player,
+    screen_w: f32,
+    lookups: &assets::Lookups,
+    style: u8,
+) -> ResourceDrawKey {
+    ResourceDrawKey {
+        set: match style {
+            2 => ResourceSet::HorizontalBarsWithFullText,
+            1 => ResourceSet::HorizontalBarsWithText,
+            _ => ResourceSet::HorizontalBars,
+        },
+        screen_w: screen_w.to_bits(),
+        cursor_scale: 0,
+        max_hp: p.max_hp,
+        stat_life_max2: p.stat_life_max2,
+        hp: p.hp,
+        mana: p.mana,
+        mana_max: p.mana_max,
+        lookups: lookups as *const assets::Lookups as usize,
+    }
+}
+
+thread_local! {
+    static RESOURCE_DRAW_CACHE: std::cell::RefCell<Option<(ResourceDrawKey, ResourceSetSprites)>> =
+        std::cell::RefCell::new(None);
+}
+
+fn store_drawn_sprites(key: ResourceDrawKey, sprites: ResourceSetSprites) {
+    RESOURCE_DRAW_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some((key, sprites));
+    });
+}
+
+/// `Some(Some(hover))`/`Some(None)` on a key hit (no rebuild), `None` on a
+/// miss (caller falls back to building the layout once).
+fn cached_sprites_hover(key: ResourceDrawKey, mouse: Vec2) -> Option<Option<ResourceHover>> {
+    RESOURCE_DRAW_CACHE.with(|cell| {
+        let cell = cell.borrow();
+        let (cached_key, sprites) = cell.as_ref()?;
+        if *cached_key != key {
+            return None;
+        }
+        Some(if sprites_hover(&sprites.life, mouse) {
+            Some(ResourceHover::Life)
+        } else if sprites_hover(&sprites.mana, mouse) {
+            Some(ResourceHover::Mana)
+        } else {
+            None
+        })
+    })
 }
 
 /// `ResourceDrawSettings.Draw`'s `rectangle2.Contains(Main.MouseScreen.ToPoint())`
@@ -881,12 +994,14 @@ fn push_heart_panels(
             } else {
                 (FC_HEART_LEFT, [0.0, 0.0])
             };
-        let Some((w, h)) = resource_sheet_size(lookups, sheet) else {
+        let Some(rect) = resource_sheet_rect(lookups, sheet) else {
             return;
         };
+        let (w, h) = (rect.width as f32, rect.height as f32);
         let pos = [anchor[0] + offset[0], anchor[1] + offset[1]];
         out.push(ResourceSetSprite {
             sheet,
+            rect,
             pos,
             size: [w, h],
             src: [0, 0, w as i32, h as i32],
@@ -915,9 +1030,10 @@ fn push_heart_fills(
         } else {
             FC_HEART_FILL
         };
-        let Some((w, h)) = resource_sheet_size(lookups, sheet) else {
+        let Some(rect) = resource_sheet_rect(lookups, sheet) else {
             return;
         };
+        let (w, h) = (rect.width as f32, rect.height as f32);
         let num = lerp_value(
             l.life_per_heart * idx as f32,
             l.life_per_heart * (idx + 1) as f32,
@@ -931,6 +1047,7 @@ fn push_heart_fills(
         let origin = [w * 0.5, h * 0.5];
         out.push(ResourceSetSprite {
             sheet,
+            rect,
             pos: [anchor[0] - origin[0] * scale, anchor[1] - origin[1] * scale],
             size: [w * scale, h * scale],
             src: [0, 0, w as i32, h as i32],
@@ -965,11 +1082,13 @@ fn push_star_panels(
         } else {
             FC_STAR_TOP
         };
-        let Some((w, h)) = resource_sheet_size(lookups, sheet) else {
+        let Some(rect) = resource_sheet_rect(lookups, sheet) else {
             return;
         };
+        let (w, h) = (rect.width as f32, rect.height as f32);
         out.push(ResourceSetSprite {
             sheet,
+            rect,
             pos: anchor,
             size: [w, h],
             src: [0, 0, w as i32, h as i32],
@@ -987,9 +1106,10 @@ fn push_star_fills(
     vector: [f32; 2],
     cursor_scale: f32,
 ) {
-    let Some((w, h)) = resource_sheet_size(lookups, FC_STAR_FILL) else {
+    let Some(rect) = resource_sheet_rect(lookups, FC_STAR_FILL) else {
         return;
     };
+    let (w, h) = (rect.width as f32, rect.height as f32);
     // `TopLeftAnchor = vector + (15, 16)` (`:196`).
     let mut anchor = [vector[0] + 15.0, vector[1] + 16.0];
     for idx in 0..l.star_count {
@@ -1006,6 +1126,7 @@ fn push_star_fills(
         let origin = [w * 0.5, h * 0.5];
         out.push(ResourceSetSprite {
             sheet: FC_STAR_FILL,
+            rect,
             pos: [anchor[0] - origin[0] * scale, anchor[1] - origin[1] * scale],
             size: [w * scale, h * scale],
             src: [0, 0, w as i32, h as i32],
@@ -1095,27 +1216,41 @@ pub(crate) fn fill_bar_by_values(
     (num3, [num3, 0, sprite_w - num3, sprite_h])
 }
 
+#[derive(Clone, Copy)]
+struct HorizontalSheet {
+    rect: tr_render::SheetRect,
+    size: (f32, f32),
+}
+
 struct HorizontalSizes {
-    left: (f32, f32),
-    hp_mid: (f32, f32),
-    hp_right: (f32, f32),
-    mp_mid: (f32, f32),
-    mp_right: (f32, f32),
-    hp_fill: (f32, f32),
-    honey: (f32, f32),
-    mp_fill: (f32, f32),
+    left: HorizontalSheet,
+    hp_mid: HorizontalSheet,
+    hp_right: HorizontalSheet,
+    mp_mid: HorizontalSheet,
+    mp_right: HorizontalSheet,
+    hp_fill: HorizontalSheet,
+    honey: HorizontalSheet,
+    mp_fill: HorizontalSheet,
+}
+
+fn horizontal_sheet(lookups: &assets::Lookups, name: &str) -> Option<HorizontalSheet> {
+    let rect = resource_sheet_rect(lookups, name)?;
+    Some(HorizontalSheet {
+        rect,
+        size: (rect.width as f32, rect.height as f32),
+    })
 }
 
 fn horizontal_sizes(lookups: &assets::Lookups) -> Option<HorizontalSizes> {
     Some(HorizontalSizes {
-        left: resource_sheet_size(lookups, HB_PANEL_LEFT)?,
-        hp_mid: resource_sheet_size(lookups, HB_HP_PANEL_MIDDLE)?,
-        hp_right: resource_sheet_size(lookups, HB_HP_PANEL_RIGHT)?,
-        mp_mid: resource_sheet_size(lookups, HB_MP_PANEL_MIDDLE)?,
-        mp_right: resource_sheet_size(lookups, HB_MP_PANEL_RIGHT)?,
-        hp_fill: resource_sheet_size(lookups, HB_HP_FILL)?,
-        honey: resource_sheet_size(lookups, HB_HP_FILL_HONEY)?,
-        mp_fill: resource_sheet_size(lookups, HB_MP_FILL)?,
+        left: horizontal_sheet(lookups, HB_PANEL_LEFT)?,
+        hp_mid: horizontal_sheet(lookups, HB_HP_PANEL_MIDDLE)?,
+        hp_right: horizontal_sheet(lookups, HB_HP_PANEL_RIGHT)?,
+        mp_mid: horizontal_sheet(lookups, HB_MP_PANEL_MIDDLE)?,
+        mp_right: horizontal_sheet(lookups, HB_MP_PANEL_RIGHT)?,
+        hp_fill: horizontal_sheet(lookups, HB_HP_FILL)?,
+        honey: horizontal_sheet(lookups, HB_HP_FILL_HONEY)?,
+        mp_fill: horizontal_sheet(lookups, HB_MP_FILL)?,
     })
 }
 
@@ -1143,24 +1278,25 @@ pub(crate) fn horizontal_bars_sprites(
     };
     // Life panel (`:102-114`): `vector.X += (_maxSegmentCount - _hpSegmentsCount) * _panelMiddleHP.Width()`.
     let life_vector = [
-        num3 + (l.max_segment_count - l.hp_segments) as f32 * s.hp_mid.0,
+        num3 + (l.max_segment_count - l.hp_segments) as f32 * s.hp_mid.size.0,
         num2,
     ];
     let mut anchor = life_vector;
     let hp_panel_count = l.hp_segments + 2;
     for idx in 0..hp_panel_count {
         // `LifePanelDrawer` (`HorizontalBarsPlayerResourcesDisplaySet.cs:188-203`).
-        let (sheet, offset, (w, h)): (&'static str, [f32; 2], (f32, f32)) =
+        let (sheet, rect, offset, (w, h)): (&'static str, tr_render::SheetRect, [f32; 2], (f32, f32)) =
             if idx == hp_panel_count - 1 {
-                (HB_HP_PANEL_RIGHT, [-16.0, -10.0], s.hp_right)
+                (HB_HP_PANEL_RIGHT, s.hp_right.rect, [-16.0, -10.0], s.hp_right.size)
             } else if idx != 0 {
-                (HB_HP_PANEL_MIDDLE, [0.0, 0.0], s.hp_mid)
+                (HB_HP_PANEL_MIDDLE, s.hp_mid.rect, [0.0, 0.0], s.hp_mid.size)
             } else {
-                (HB_PANEL_LEFT, [0.0, 0.0], s.left)
+                (HB_PANEL_LEFT, s.left.rect, [0.0, 0.0], s.left.size)
             };
         let pos = [anchor[0] + offset[0], anchor[1] + offset[1]];
         out.life.push(ResourceSetSprite {
             sheet,
+            rect,
             pos,
             size: [w, h],
             src: [0, 0, w as i32, h as i32],
@@ -1172,16 +1308,17 @@ pub(crate) fn horizontal_bars_sprites(
     let mut anchor = [life_vector[0] + 6.0, life_vector[1] + 6.0];
     for idx in 0..l.hp_segments {
         // `LifeFillingDrawer`: the honey fill covers `index >= hpSegments - hpFruitCount`.
-        let (sheet, (w, h)) = if idx >= l.hp_segments - l.hp_fruit_count {
-            (HB_HP_FILL_HONEY, s.honey)
+        let (sheet, rect, (w, h)) = if idx >= l.hp_segments - l.hp_fruit_count {
+            (HB_HP_FILL_HONEY, s.honey.rect, s.honey.size)
         } else {
-            (HB_HP_FILL, s.hp_fill)
+            (HB_HP_FILL, s.hp_fill.rect, s.hp_fill.size)
         };
         let (off_x, src) =
             fill_bar_by_values(idx, w as i32, h as i32, l.hp_segments, l.hp_percent);
         let pos = [anchor[0] + off_x as f32, anchor[1]];
         out.life.push(ResourceSetSprite {
             sheet,
+            rect,
             pos,
             size: [src[2] as f32, src[3] as f32],
             src,
@@ -1189,29 +1326,30 @@ pub(crate) fn horizontal_bars_sprites(
             hover: [src[0] + pos[0] as i32, src[1] + pos[1] as i32, src[2], src[3]],
         });
         // `OffsetPerDraw = new Vector2(_hpFill.Width(), 0)`, percentile Zero.
-        anchor[0] += s.hp_fill.0;
+        anchor[0] += s.hp_fill.size.0;
     }
     // Mana (`:127-149`): `vector2 = (num3 - 10, num2 + 24)`, shifted by the
     // spent mana segments' middle width.
     let mana_vector = [
-        num3 - 10.0 + (l.max_segment_count - l.mp_segments) as f32 * s.mp_mid.0,
+        num3 - 10.0 + (l.max_segment_count - l.mp_segments) as f32 * s.mp_mid.size.0,
         num2 + 24.0,
     ];
     let mut anchor = mana_vector;
     let mp_panel_count = l.mp_segments + 2;
     for idx in 0..mp_panel_count {
         // `ManaPanelDrawer` (`HorizontalBarsPlayerResourcesDisplaySet.cs:205-220`).
-        let (sheet, offset, (w, h)): (&'static str, [f32; 2], (f32, f32)) =
+        let (sheet, rect, offset, (w, h)): (&'static str, tr_render::SheetRect, [f32; 2], (f32, f32)) =
             if idx == mp_panel_count - 1 {
-                (HB_MP_PANEL_RIGHT, [-16.0, -6.0], s.mp_right)
+                (HB_MP_PANEL_RIGHT, s.mp_right.rect, [-16.0, -6.0], s.mp_right.size)
             } else if idx != 0 {
-                (HB_MP_PANEL_MIDDLE, [0.0, 0.0], s.mp_mid)
+                (HB_MP_PANEL_MIDDLE, s.mp_mid.rect, [0.0, 0.0], s.mp_mid.size)
             } else {
-                (HB_PANEL_LEFT, [0.0, 0.0], s.left)
+                (HB_PANEL_LEFT, s.left.rect, [0.0, 0.0], s.left.size)
             };
         let pos = [anchor[0] + offset[0], anchor[1] + offset[1]];
         out.mana.push(ResourceSetSprite {
             sheet,
+            rect,
             pos,
             size: [w, h],
             src: [0, 0, w as i32, h as i32],
@@ -1223,12 +1361,13 @@ pub(crate) fn horizontal_bars_sprites(
     let mut anchor = [mana_vector[0] + 6.0, mana_vector[1] + 6.0];
     for idx in 0..l.mp_segments {
         // `ManaFillingDrawer` (`:250-254`): always `_mpFill`.
-        let (w, h) = s.mp_fill;
+        let (w, h) = s.mp_fill.size;
         let (off_x, src) =
             fill_bar_by_values(idx, w as i32, h as i32, l.mp_segments, l.mp_percent);
         let pos = [anchor[0] + off_x as f32, anchor[1]];
         out.mana.push(ResourceSetSprite {
             sheet: HB_MP_FILL,
+            rect: s.mp_fill.rect,
             pos,
             size: [src[2] as f32, src[3] as f32],
             src,
@@ -1248,11 +1387,8 @@ fn draw_resource_sprites(
     sprites: &[ResourceSetSprite],
 ) {
     for s in sprites {
-        let Some(rect) = lookups.resource_sets.get(s.sheet) else {
-            continue;
-        };
         let uv = lookups.health_bar_uv(
-            rect,
+            &s.rect,
             s.src[0],
             s.src[1],
             s.src[2].max(0) as u32,
@@ -1335,9 +1471,11 @@ fn draw_fancy_classic(
         // lands the text centre at `(screenWidth - 170, 0)` (`:117-122`, `:169`).
         draw_life_value_text(r, lookups, screen.x - 170.0, 0.0, p, color);
     }
+    let key = fancy_draw_key(p, screen.x, lookups, pulse.cursor_scale, draw_text);
     let sprites = fancy_classic_sprites(p, screen.x, lookups, pulse.cursor_scale, draw_text);
     draw_resource_sprites(r, lookups, &sprites.life);
     draw_resource_sprites(r, lookups, &sprites.mana);
+    store_drawn_sprites(key, sprites);
 }
 
 /// `HorizontalBarsPlayerResourcesDisplaySet.Draw` (`:84-150`): the style's
@@ -1363,9 +1501,11 @@ fn draw_horizontal_bars(
     } else if style == 1 {
         draw_life_value_text(r, lookups, num3 + 130.0, 2.0, p, color);
     }
+    let key = horizontal_draw_key(p, screen.x, lookups, style);
     let sprites = horizontal_bars_sprites(p, screen.x, lookups, style);
     draw_resource_sprites(r, lookups, &sprites.life);
     draw_resource_sprites(r, lookups, &sprites.mana);
+    store_drawn_sprites(key, sprites);
 }
 
 #[cfg(test)]
@@ -1751,6 +1891,94 @@ mod tests {
         // No sheets -> the whole set stays undrawn.
         let empty = assets::Lookups::default();
         assert!(horizontal_bars_sprites(&p, 1600.0, &empty, 0).life.is_empty());
+    }
+
+    /// C0535 — `draw` latches the resource-set layout once and `try_to_hover`
+    /// reads its hover boxes from the cache keyed by set/player/screen instead
+    /// of rebuilding `fancy_classic_sprites`/`horizontal_bars_sprites`; the
+    /// resolved sheet rect rides each sprite so drawing needs no per-quad
+    /// `resource_sets` HashMap lookup.
+    #[test]
+    fn a5_c0535_resource_hover_reuses_drawn_layout() {
+        let lookups = resource_set_lookups(&[
+            (FC_HEART_LEFT, 24, 22),
+            (FC_HEART_MIDDLE, 20, 22),
+            (FC_HEART_RIGHT, 28, 22),
+            (FC_HEART_RIGHT_FANCY, 30, 26),
+            (FC_HEART_SINGLE_FANCY, 34, 28),
+            (FC_HEART_FILL, 22, 20),
+            (FC_HEART_FILL_HONEY, 22, 20),
+            (FC_STAR_TOP, 18, 16),
+            (FC_STAR_MIDDLE, 18, 14),
+            (FC_STAR_BOTTOM, 18, 18),
+            (FC_STAR_SINGLE, 20, 20),
+            (FC_STAR_FILL, 16, 16),
+        ]);
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let mut p = Player::spawn(&world);
+        p.max_hp = 100;
+        p.stat_life_max2 = 100;
+        p.hp = 73;
+        p.mana = 40;
+        p.mana_max = 60;
+        let key = fancy_draw_key(&p, 1600.0, &lookups, 1.0, false);
+        let sprites = fancy_classic_sprites(&p, 1600.0, &lookups, 1.0, false);
+        assert_eq!(sprites.life[0].rect.width, 24);
+        assert_eq!(sprites.mana[0].rect.width, 18);
+        let life_hover = sprites.life[0].hover;
+        let mana_hover = sprites.mana[0].hover;
+        store_drawn_sprites(key, sprites);
+        let life_pt = Vec2::new(life_hover[0] as f32, life_hover[1] as f32);
+        let mana_pt = Vec2::new(mana_hover[0] as f32, mana_hover[1] as f32);
+        assert_eq!(
+            cached_sprites_hover(key, life_pt),
+            Some(Some(ResourceHover::Life))
+        );
+        assert_eq!(
+            cached_sprites_hover(key, mana_pt),
+            Some(Some(ResourceHover::Mana))
+        );
+        assert_eq!(cached_sprites_hover(key, Vec2::new(0.0, 0.0)), Some(None));
+        // A different cursor scale / screen / player state misses the cache.
+        let other_key = fancy_draw_key(&p, 1600.0, &lookups, 1.5, false);
+        assert_eq!(cached_sprites_hover(other_key, life_pt), None);
+        p.hp = 40;
+        let changed = fancy_draw_key(&p, 1600.0, &lookups, 1.0, false);
+        assert_eq!(cached_sprites_hover(changed, life_pt), None);
+
+        // Same latch for the HorizontalBars set.
+        let h_lookups = resource_set_lookups(&[
+            (HB_PANEL_LEFT, 8, 32),
+            (HB_HP_PANEL_MIDDLE, 8, 32),
+            (HB_HP_PANEL_RIGHT, 24, 42),
+            (HB_MP_PANEL_MIDDLE, 8, 24),
+            (HB_MP_PANEL_RIGHT, 24, 30),
+            (HB_HP_FILL, 8, 20),
+            (HB_HP_FILL_HONEY, 8, 20),
+            (HB_MP_FILL, 8, 12),
+        ]);
+        let h_key = horizontal_draw_key(&p, 1600.0, &h_lookups, 0);
+        let mut h_sprites = horizontal_bars_sprites(&p, 1600.0, &h_lookups, 0);
+        h_sprites.life.truncate(1);
+        h_sprites.mana.clear();
+        let h_hover = h_sprites.life[0].hover;
+        store_drawn_sprites(h_key, h_sprites);
+        assert_eq!(
+            cached_sprites_hover(
+                h_key,
+                Vec2::new(h_hover[0] as f32, h_hover[1] as f32)
+            ),
+            Some(Some(ResourceHover::Life))
+        );
+        RESOURCE_DRAW_CACHE.with(|c| *c.borrow_mut() = None);
+
+        // The draw pass reads the sprite's stored rect, not a HashMap lookup.
+        let src = include_str!("resources.rs").replace("\r\n", "\n");
+        let start = src.find("fn draw_resource_sprites(").expect("draw_resource_sprites");
+        let end = src[start..].find("\n}\n").expect("end") + start;
+        let body = &src[start..end];
+        assert!(body.contains("&s.rect"), "{body}");
+        assert!(!body.contains("resource_sets.get"), "{body}");
     }
 }
 

@@ -86,6 +86,15 @@ impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
     }
 }
 
+std::thread_local! {
+    /// AUDIT-5 C1022: reusable placeholder `World`/`LiquidSystem` swapped
+    /// into `App` while the liquid pass borrows the real ones. Constructed
+    /// once per thread instead of on every 60 Hz tick.
+    static LIQUID_PLACEHOLDERS: std::cell::RefCell<
+        Option<(tr_core::World, tr_core::liquid::LiquidSystem)>,
+    > = std::cell::RefCell::new(None);
+}
+
 /// Fixed 60 Hz liquid stepping; the `WorldGen.UpdateWorld` driver
 /// (`WorldGen.cs:72294-72302`) runs `Liquid.UpdateLiquid` every second tick
 /// via `Liquid.skipCount` — the counter rides `LiquidSystem` itself (the C#
@@ -116,17 +125,17 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
         // `UpdateLiquid` stream (the C# `Main.SwapRandom("UpdateLiquid")`
         // swap, `WorldGen.cs:72297`) and the liquid system are detached for
         // the pass so the inline sink can swap them back into `app` per kill.
-        let mut world = std::mem::replace(
-            &mut app.world,
-            tr_core::World::new(String::new(), 1, 1),
-        );
+        let (mut placeholder_world, mut placeholder_liquids) =
+            LIQUID_PLACEHOLDERS.with(|slot| slot.borrow_mut().take()).unwrap_or_else(|| {
+                let w = tr_core::World::new(String::new(), 1, 1);
+                let l = tr_core::liquid::LiquidSystem::new(&w);
+                (w, l)
+            });
+        let mut world = std::mem::replace(&mut app.world, placeholder_world);
         let key = crate::app::RngKey::UpdateLiquid;
         let mut stream =
             std::mem::replace(app.rngs.stream(key), tr_core::UnifiedRandom::new(0));
-        let mut liquids = std::mem::replace(
-            &mut app.liquids,
-            tr_core::liquid::LiquidSystem::new(&tr_core::World::new(String::new(), 1, 1)),
-        );
+        let mut liquids = std::mem::replace(&mut app.liquids, placeholder_liquids);
         let ran = {
             let mut sink = LiquidInlineSink { app: &mut *app };
             let mut sink_opt: Option<&mut dyn tr_core::liquid::LiquidSink> = Some(&mut sink);
@@ -143,11 +152,21 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
                 app.audio.play_liquid_change(kind, x, y, &mut stream);
             }
         }
-        app.liquids = liquids;
-        app.world = world;
+        placeholder_liquids = std::mem::replace(&mut app.liquids, liquids);
+        placeholder_world = std::mem::replace(&mut app.world, world);
         // Publish the fresh `Tile.checkingLiquid` bits (`LiquidSystem::checking`)
         // for `WorldGen.PlaceTile`'s flower gate (`WorldGen.cs:60051`).
-        app.world.checking_liquid = app.liquids.checking_snapshot();
+        // A05 / C0134: the checking bitmap only ever holds the active+buffer
+        // cells (`set_checking(true)` at `add_water`, cleared by `del_water` /
+        // the buffer promotion / `water_check` / `clear_pending_liquid`), so an
+        // empty system's whole-world bitmap scan is guaranteed empty. Skip the
+        // full-bitmap pass and clear the published vec in place; only scan
+        // when there is a live checking cell to publish.
+        if app.liquids.active_len() == 0 && app.liquids.buffered_len() == 0 {
+            app.world.checking_liquid.clear();
+        } else {
+            app.world.checking_liquid = app.liquids.checking_snapshot();
+        }
         *app.rngs.stream(key) = stream;
         // The retirement-tail herb/lily-pad/liquid-death kills
         // (`Liquid.cs:1591-1609`; `CheckAlch`/`CheckLilyPad`) and the
@@ -161,6 +180,9 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
         if !leftover.is_empty() {
             crate::world_sim::editing::resolve_liquid_edit_kills(app, leftover);
         }
+        LIQUID_PLACEHOLDERS.with(|slot| {
+            *slot.borrow_mut() = Some((placeholder_world, placeholder_liquids));
+        });
     });
     app.liquid_step = liquid_step;
     app.liquid_step.cap_backlog();
@@ -249,6 +271,66 @@ mod tests {
             app.waterfall.count(),
             0,
             "the front end never runs FindWaterfalls (Main.cs:63543)"
+        );
+    }
+
+    /// C1022 — the 60 Hz liquid tick reuses the thread-local placeholder
+    /// `World`/`LiquidSystem` (same backing buffers) instead of allocating new
+    /// ones via `World::new`/`LiquidSystem::new` on every tick.
+    #[test]
+    fn a5_c1022_liquid_tick_reuses_placeholder_world_and_system() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("liq".into(), 20, 20);
+        app.liquids = tr_core::liquid::LiquidSystem::new(&app.world);
+        let marker = app.world.width;
+        let snapshot = || {
+            LIQUID_PLACEHOLDERS.with(|slot| {
+                let slot = slot.borrow();
+                let (w, l) = slot.as_ref().expect("placeholder parked after tick");
+                (w.tiles.as_ptr() as usize, w.tiles.len(), l as *const _ as usize)
+            })
+        };
+        // First tick on this thread may construct the placeholders; the
+        // second tick must reuse the very same buffers.
+        update_liquids(&mut app, 1.0 / 60.0);
+        let first = snapshot();
+        assert_eq!(app.world.width, marker, "real world restored");
+        assert_eq!(app.world.tiles.len(), 20 * 20);
+        update_liquids(&mut app, 1.0 / 60.0);
+        assert_eq!(first, snapshot(), "placeholder buffers reused across ticks");
+        assert_eq!(app.world.width, marker);
+        assert_eq!(app.world.tiles.len(), 20 * 20);
+    }
+
+    /// C0134 — the idling 60 Hz liquid tick must not scan the whole checking
+    /// bitmap: with no active/buffer cells the published snapshot is cleared
+    /// in place (no stale bits survive), while a live active cell still
+    /// publishes its checking bit (`WorldGen.cs:60051` gate).
+    #[test]
+    fn a5_c0134_idle_liquid_tick_clears_snapshot_and_live_cell_publishes() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("liq".into(), 20, 20);
+        app.liquids = tr_core::liquid::LiquidSystem::new(&app.world);
+        let i = app.world.index(10, 10);
+        app.world.checking_liquid = vec![i as u32];
+        for _ in 0..3 {
+            update_liquids(&mut app, 1.0 / 60.0);
+        }
+        assert!(
+            app.world.checking_liquid.is_empty(),
+            "an empty active/buffer set clears the stale snapshot without a bitmap scan"
+        );
+        // A live liquid cell queues into `active` (bit set): the snapshot is
+        // still published on the next tick even before the pass runs.
+        app.world.tiles[i].liquid = 255;
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        app.liquids
+            .add_water(&mut app.world, &mut rng, 10, 10);
+        assert_eq!(app.liquids.active_len(), 1, "water cell queued");
+        update_liquids(&mut app, 1.0 / 60.0);
+        assert!(
+            app.world.checking_liquid.contains(&(i as u32)),
+            "a live active cell's checking bit is published"
         );
     }
 }

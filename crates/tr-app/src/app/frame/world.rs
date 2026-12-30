@@ -441,6 +441,18 @@ impl App {
             .unwrap_or(&self.npc_chat_text)
     }
 
+    /// A5-C0015 — `Main.cs:18253` / `:18328` / `:18354`: the `netMode == 2`
+    /// early-outs belong only to the dedicated server process. The port's
+    /// `NetRole::Host` folds that process together with the Host & Play
+    /// player's netMode-1 client (`Netplay.StartTcpClient`, `Main.cs:53415`)
+    /// into one `App`, so the host is a server only when it has no local
+    /// player (the same discriminator as `frame::listener_is_server`,
+    /// A09-0008).
+    #[inline]
+    fn server_only(&self) -> bool {
+        matches!(self.net, crate::app::NetRole::Host(_)) && self.player.is_none()
+    }
+
     /// S1-B-3 — the in-game pause gate (`Main.cs:17469-17476`). Yields the
     /// frame's `game_paused`.
     fn in_world_pause_gates(&mut self) -> bool {
@@ -456,10 +468,15 @@ impl App {
                 // reads (`Gore.cs:1292-1295`); mirror the frame's value onto
                 // the pool (J8-6) so every spawn call site keeps its shape.
                 self.gore.game_paused = paused;
-                // A05-0093 — `Main.netMode == 2` (`Gore.cs:1362-1365`): mirror
-                // the live role netMode (`bug_net::app_net_mode`) onto the pool
-                // so a host refuses `NewGore` before the slot scan and kicks.
-                let net_mode = crate::bug_net::app_net_mode(self);
+                // A05-0093 / A5-C0015 — `Main.netMode == 2` (`Gore.cs:1362-1365`):
+                // mirror the live role netMode (`bug_net::app_net_mode`) onto the
+                // pool so a dedicated server refuses `NewGore`. The Host & Play
+                // player is a netMode-1 client (`Main.cs:53415`), so only a
+                // headless host (`server_only()`) keeps the `2` pool gate.
+                let mut net_mode = crate::bug_net::app_net_mode(self);
+                if net_mode == 2 && !self.server_only() {
+                    net_mode = 1;
+                }
                 self.gore.net_mode = net_mode;
         paused
     }
@@ -985,7 +1002,7 @@ impl App {
     /// invisible-block sight value is refreshed by the draw/light pass
     /// (`ShouldShowInvisibleBlocksAndWalls`), and `WallDrawing.Update`
     /// (`:41-47`) only caches that same value.
-    fn tiles_renderer_phase(&mut self) {
+    fn tiles_renderer_phase(&mut self, dt: f32) {
         self.wind.sway_enabled = self.settings.tiles_sway && !crate::env::no_wind();
         let speed = self.wind.speed_current;
         let step = &mut self.sunflower_wind_step;
@@ -995,9 +1012,10 @@ impl App {
             &mut self.sunflower_wind_counter,
             &mut self.vine_wind_counter,
         );
-        // One advance per world step (each `do_update_in_world` tick), like
-        // `TileDrawing.Update` called once per `Main.Update`.
-        step.tick(1.0 / 60.0, |_| {
+        // A5-C0190: one advance per 60 Hz world step on the shared frame-`dt`
+        // accumulator (capped 0.25 s), like every other world phase — not a
+        // hardcoded 1/60 per rendered frame.
+        step.tick(dt.min(0.25), |_| {
             tr_core::wind::advance_tree_counter(tree, speed);
             tr_core::wind::advance_counter(grass, speed);
             tr_core::wind::advance_sunflower_counter(sunflower, speed);
@@ -1083,40 +1101,55 @@ impl App {
             // local player plus the `remote_players` peers (membership =
             // `active`, sync `dead`/`hitbox()`) are snapshotted in slot order
             // at the UpdateGores position, before the mutable borrows.
-            let mut slots: Vec<(u32, crate::gore_seam::GorePlayerRect)> =
-                Vec::with_capacity(1 + self.remote_players.len());
-            if let Some(p) = self.player.as_ref().filter(|p| !p.dead) {
-                slots.push((
-                    self.local_id,
-                    crate::gore_seam::GorePlayerRect {
-                        x: p.x,
-                        y: p.y,
-                        width: p.width,
-                        height: p.height,
-                        vx: p.vx,
-                        vy: p.vy,
-                    },
-                ));
-            }
-            for (&id, peer) in self.remote_players.iter() {
-                if id == self.local_id || peer.dead {
-                    continue;
+            // C0689: the C# only reads `Main.player[]` inside an active gore's
+            // collision probe (`UpdateWorld_Gores` walks the 600-slot pool
+            // and `Gore.Update` returns early on `!active`, `Main.cs:18251-18274`,
+            // `Gore.cs:805-817`). With no active gore the walk is a no-op, so
+            // skip the snapshot's two heap Vecs + slot sort + remote_players
+            // walk (pass an empty slice, which no probe can read).
+            let players: Vec<crate::gore_seam::GorePlayerRect> = if self
+                .gore
+                .slots()
+                .iter()
+                .any(|g| g.active)
+            {
+                let mut slots: Vec<(u32, crate::gore_seam::GorePlayerRect)> =
+                    Vec::with_capacity(1 + self.remote_players.len());
+                if let Some(p) = self.player.as_ref().filter(|p| !p.dead) {
+                    slots.push((
+                        self.local_id,
+                        crate::gore_seam::GorePlayerRect {
+                            x: p.x,
+                            y: p.y,
+                            width: p.width,
+                            height: p.height,
+                            vx: p.vx,
+                            vy: p.vy,
+                        },
+                    ));
                 }
-                let (x, y, w, h) = peer.hitbox();
-                slots.push((
-                    id,
-                    crate::gore_seam::GorePlayerRect {
-                        x: x as f32,
-                        y: y as f32,
-                        width: w as f32,
-                        height: h as f32,
-                        vx: peer.vx,
-                        vy: peer.vy,
-                    },
-                ));
-            }
-            slots.sort_by_key(|(id, _)| *id);
-            let players: Vec<_> = slots.into_iter().map(|(_, r)| r).collect();
+                for (&id, peer) in self.remote_players.iter() {
+                    if id == self.local_id || peer.dead {
+                        continue;
+                    }
+                    let (x, y, w, h) = peer.hitbox();
+                    slots.push((
+                        id,
+                        crate::gore_seam::GorePlayerRect {
+                            x: x as f32,
+                            y: y as f32,
+                            width: w as f32,
+                            height: h as f32,
+                            vx: peer.vx,
+                            vy: peer.vy,
+                        },
+                    ));
+                }
+                slots.sort_by_key(|(id, _)| *id);
+                slots.into_iter().map(|(_, r)| r).collect()
+            } else {
+                Vec::new()
+            };
             // W4-d79 PITCH SEAL — the case-39 Drip seam: the pool draws
             // the `Next(2)` style argument and the façade's pitch draw on
             // the SAME `UpdateGores` stream, at the C# statement position
@@ -1157,7 +1190,7 @@ impl App {
     /// dust pool rides this per-frame slot — the W4-d50 wiring dispatches the
     /// per-type physics chain (`tr_core::dust_physics::type_chain`) as the
     /// shared loop's hook (`minecart::tick`).
-    fn dust_phase(&mut self, _dt: f32) {
+    fn dust_phase(&mut self, dt: f32) {
     // `Main.UpdateWorld_Dust` (`Main.cs:18326`, called at `:18063-18066`):
     // the minecart sparks ride this per-frame slot (the same slot the
     // rain/sand dust get in `world_sim::scene_scan::update_scene`).
@@ -1203,37 +1236,60 @@ impl App {
         light_style.brightness = 1.0;
     }
     let light_brightness = light_style.brightness;
-    // c0164 (AUDITS3) — the C# calls `Dust.UpdateDust` once per
-    // `DoUpdateInWorld_Inner` tick (`Main.cs:18063-18066`), and the outer
-    // `in_world_step_gate` already selects exactly those ticks. Feed the
-    // inner accumulator its own fixed 1/60 step instead of the frame `dt`,
-    // so a harness/bench `dt` far from 1/60 neither skips the pass (dt <
-    // 1/60) nor runs it several times inside one traced `dust` phase (dt >
-    // 1/60). The accumulator moves out so the closure can borrow the rest of
-    // `App` (the same `mem::replace` dance `player.rs` uses for `player_step`):
-    // the body touches `self.dust` and `self.rngs`.
+    // A5-C0190 — every world phase advances on the SAME frame-`dt` 60 Hz
+    // accumulator (`FixedStepper`, capped at 0.25 s like wiring/growth/TE):
+    // the earlier c0164 hardcoded 1/60 step ran dust/time/animate_tiles once
+    // per rendered frame (30/s at 30 FPS, 144/s at 144 FPS) while the
+    // dt-driven phases (players, NPCs, liquids, wiring, growth, TE,
+    // waterfalls) caught up to 60/s, desynchronising the world from its own
+    // clock/dust. The accumulator moves out so the closure can borrow the
+    // rest of `App` (the same `mem::replace` dance `player.rs` uses for
+    // `player_step`): the body touches `self.dust` and `self.rngs`.
     // `Dust.cs:2405-2409` — the type-272 `customData is NPC` follower reads
     // `npc.position - npc.oldPosition` at the dust pass (`npcs_phase` already
     // ran): snapshot every `Main.npc` slot's displacement for this tick.
-    let npc_deltas: Vec<Vec2> = self
-        .npcs
-        .iter()
-        .map(|n| Vec2::new(n.x - n.old_x, n.y - n.old_y))
-        .collect();
+    // C0690: C# reads these snapshots only inside an active dust's follower
+    // arm, so build each one only when an active dust actually carries the
+    // matching tag (type 272 / 31 for the NPC walk, 86-92/286/240/263/264/325
+    // for the projectile walk, `Dust.cs:576-591`, `:597-604`, `:630-648`,
+    // `:1352-1371`, `:2400-2409`). An idle pool pays neither the NPC walk nor
+    // the ~1000-slot projectile walk with its ~8 KB `Option<Vec2>` buffer.
+    let needs_npc_deltas = self.dust.slots().iter().any(|d| {
+        d.active
+            && d.custom_npc.is_some()
+            && matches!(d.dust_type, 31 | 272)
+    });
+    let npc_deltas: Vec<Vec2> = if needs_npc_deltas {
+        self.npcs
+            .iter()
+            .map(|n| Vec2::new(n.x - n.old_x, n.y - n.old_y))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // `Dust.cs:583-590` — the gem-dust 86-92/286 `customData is Projectile`
     // follower reads `projectile.position - projectile.oldPosition` while the
-    // projectile is active (the 618 tether tag, `Projectile.cs:35466`).
-    let projectile_deltas: Vec<Option<Vec2>> = self
-        .projectiles
-        .slots()
-        .iter()
-        .map(|p| p.active.then(|| p.pos - p.old_position))
-        .collect();
+    // projectile is active (the 618 tether tag, `Projectile.cs:35466`); the
+    // 325/240/263/264 arms read the same displacement.
+    let needs_projectile_deltas = self.dust.slots().iter().any(|d| {
+        d.active
+            && d.custom_projectile.is_some()
+            && matches!(d.dust_type, 86..=92 | 240 | 263 | 264 | 286 | 325)
+    });
+    let projectile_deltas: Vec<Option<Vec2>> = if needs_projectile_deltas {
+        self.projectiles
+            .slots()
+            .iter()
+            .map(|p| p.active.then(|| p.pos - p.old_position))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut dust_step = std::mem::replace(
         &mut self.dust_step,
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
     );
-    dust_step.tick(1.0 / 60.0, |_| {
+    dust_step.tick(dt.min(0.25), |_| {
         let dust = &mut self.dust;
         let rng = self.rngs.stream(crate::app::RngKey::UpdateDust);
         crate::minecart::tick_lit(
@@ -1259,7 +1315,7 @@ impl App {
 
     /// `Main.UpdateWorld_Time` (`Main.cs:18363`, called at `:18075-18077`) —
     /// the clock's own named stream carries the dawn/dusk event rolls.
-    pub(super) fn time_phase(&mut self, _dt: f32) {
+    pub(super) fn time_phase(&mut self, dt: f32) {
     // `Main.UpdateWorld_Time` (`Main.cs:18363`, called at `:18075-18077`) —
     // `Main.UpdateTime` runs after the entity half, never before it.
     self.phase("time");
@@ -1272,21 +1328,15 @@ impl App {
     // event block, the credits roll, the time add with its boundary rolls and
     // the post-add Moon-Lord/tax statements) rides a 60 Hz `FixedStepper`
     // instead of the raw frame `dt`.
-    // c0164 (AUDITS3): the outer `in_world_step_gate` already selects the C#
-    // `DoUpdateInWorld` ticks, so feed the accumulator its own fixed 1/60
-    // step: on a harness/bench `dt` far from 1/60 the old `step.tick(dt)`
-    // skipped the whole `time` phase or ran it several times per traced
-    // phase. One forced 1/60 step keeps exactly one `UpdateTime` per tick.
+    // A5-C0190: the phase feeds its 60 Hz `FixedStepper` the SAME frame `dt`
+    // the other world phases (player/NPC/liquid/wiring/growth/TE/waterfall)
+    // accumulate, capped at 0.25 s — `Main.UpdateWorld_Time` runs once per
+    // accepted world tick and the accumulator keeps every phase on the one
+    // 60 Hz clock instead of hardcoding a step per rendered frame.
     // `Main.UpdateTimeRate` (`Main.cs:6482`, called from `UpdateTime` at
     // `:66797`) computes `Main.dayRate` at the top of `UpdateTime`, BEFORE the
     // day/night boundary clears a dial's fast-forward flag; the tax pump
-    // (`:66833-66841`) reads that pre-boundary value. Capture the FULL rate
-    // here — the Journey `ModifyTimeRate`/ `FreezeTime` fold included, exactly
-    // `Main.dayRate` (F3) — ahead of `advance_time_with_events`'s boundary
-    // cross, otherwise a fast-forward crossing tick clears the flag first and
-    // the pump would add 1 instead of 60 (B9).
-    let tax_day_rate = crate::world_sim::weather::weather_day_rate(self);
-    let is_host = matches!(self.net, crate::app::NetRole::Host(_));
+    // (`:66833-66841`) runs inside `update_world_time` with that fresh rate.
     // `FixedStepper::tick` borrows `self.time_step` for the call while the
     // tick body needs the whole `App`; move the accumulator out and restore
     // it below — the documented `player_step` pattern
@@ -1295,7 +1345,7 @@ impl App {
         &mut self.time_step,
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
     );
-    step.tick(1.0 / 60.0, |s| {
+    step.tick(dt.min(0.25), |s| {
         // A05-0010 — `Main.cs:66984`'s `if (dayTime)` reads the post-add,
         // PRE-boundary day flag: capture it ahead of `advance_time_with_events`
         // (and of `update_world_time`, which does not touch the clock flag),
@@ -1309,22 +1359,9 @@ impl App {
         // the creative freeze holds `Main.time` (dayRate 0), so the tick
         // sits OUTSIDE the port's rate gate (W4-g51 id-140).
         self.world.tick_credits_roll();
-        // a20-s10-3 — `Main.cs:66825-66841`: `NPC.MoonLordCountdown--` (with
-        // the 398 `SpawnOnPlayer` on the last tick) and the tax pump run
-        // after the event block and BEFORE the `UpdateTime_StartDay` /
-        // `_StartNight` boundary functions (`:67206`/`:67051`). Neither reads
-        // the clock (the countdown is its own counter; the pump takes the
-        // pre-boundary `Main.dayRate` snapshot), so they sit here, ahead of
-        // the time add and the boundary rolls, instead of after the whole
-        // advance. The tax pump is `netMode != 2` (`:66833`), i.e. a
-        // multiplayer host never runs it.
-        crate::world_sim::lunar::update_moon_lord_countdown(self);
-        crate::world_sim::clock::update_taxes_for(
-            &mut self.world,
-            tax_day_rate,
-            is_host,
-            false,
-        );
+        // `NPC.MoonLordCountdown--` and the tax pump now run inside
+        // `update_world_time` after the event/mystic block (`Main.cs:66825-
+        // 66841`), ahead of the time add and the boundary rolls.
         if !crate::env::day_pinned() {
             // `FreezeTime`/`ModifyTimeRate` (`CreativePowers.cs:861-1000`/
             // `:1441`): the powers' multiplier folds into the clock tick
@@ -1427,7 +1464,7 @@ impl App {
     /// the same stream the ambience scheduler draws; the
     /// `WorldGen.isGeneratingOrLoadingWorld` gate is false in the frame
     /// loop (the port's worldgen completes before it starts).
-    pub(super) fn animate_tiles_phase(&mut self, _dt: f32) {
+    pub(super) fn animate_tiles_phase(&mut self, dt: f32) {
         self.phase("animate_tiles");
         // `Main.DoUpdate_AnimateWalls` (`Main.cs:17424`, body
         // `:19611-19823`) runs right before `AnimateTiles` (`:17425`) once
@@ -1455,15 +1492,15 @@ impl App {
         // feeds the light scanner, so the second cloned-stream
         // `critter_cage_anim` walk is gone (it could gate on a DIFFERENT
         // proximity bool, `App::critter_cage`).
-        // c1860: `Main.AnimateTiles` runs once per `Main.Update` (60 Hz tick,
-        // `Main.cs:17425`); the outer world gate already selects those ticks,
-        // so feed the accumulator its own fixed 1/60 step (the c0164 contract
-        // of `dust_phase`/`time_phase`) instead of the raw frame `dt`.
+        // A5-C0190: `Main.AnimateTiles` runs once per `Main.Update` (60 Hz
+        // tick, `Main.cs:17425`); feed the accumulator the SAME frame `dt`
+        // as every other phase (capped 0.25 s) so this pre-gate animator
+        // stays on the shared 60 Hz clock at any frame rate.
         // `Animation.UpdateAll` (`Main.cs:17328`): flush/tick the temporary
         // tile-animation registry on the same 60 Hz step.
         let temporary_animations = &mut self.temporary_animations;
         let world = &self.world;
-        step.tick(1.0 / 60.0, |_| {
+        step.tick(dt.min(0.25), |_| {
             animator.animate_tiles(wind, rng, false);
             cages.animate_critter_cages(rng);
             temporary_animations.update_all(world);
@@ -1574,8 +1611,13 @@ impl App {
     // c0110: the active `Main.player[]` list (local + `remote_players`)
     // `AmbienceServer.FindPlayerThatCanSeeBackgroundAmbience` picks from.
     let players = self.collect_ambience_players();
+    // A5-C0160 — `Main.netMode` for the `AmbientSky` activate/deactivate
+    // gates (`AmbientSky.cs:1383,1394,1533`): a listen host (2) never
+    // activates the Ambience sky.
+    let net_mode = crate::bug_net::role_net_mode(&self.net);
     let ambience = &mut self.ambience;
     ambience.set_players(players);
+    ambience.set_net_mode(net_mode as i32);
     let ctx = crate::ambience::AmbienceCtx {
         world: &self.world,
         day_time: self.world.day_time,
@@ -1841,6 +1883,8 @@ impl App {
     // (`netMode != 1` gates only the scheduler in `ambience_phase`).
     if !self.game_paused {
         let mut amb = std::mem::take(&mut self.ambience);
+        // A5-C0160 — `Main.netMode` for the `AmbientSky` transition gates.
+        amb.set_net_mode(crate::bug_net::role_net_mode(&self.net) as i32);
         let ctx = self.ambience_ctx();
         amb.update_entities(dt, &ctx);
         self.ambience = amb;
@@ -1912,9 +1956,11 @@ impl App {
     /// editing/net pass after worldgen; now they sit at the C# slot.
     fn floating_text_phase(&mut self, screen: Vec2) {
         self.phase("floating_text");
-        // `:18354` — `if (netMode != 2) CombatText.UpdateCombatText();`: the
-        // host/server (netMode 2) never advances the texts.
-        if crate::bug_net::role_net_mode(&self.net) != 2 {
+        // `:18354` — `if (netMode != 2) { CombatText.UpdateCombatText(); PopupText.UpdateItemText(); }`:
+        // the dedicated server (netMode 2) never advances the texts; the
+        // Host & Play human is a netMode-1 client (`Main.cs:53415`) that
+        // owns the local player, so it does (A5-C0015).
+        if !self.server_only() {
             crate::combat_text::update_all(&mut self.combat_texts);
         }
         // `:18358` — `PopupText.UpdateItemText()` right after the combat-text
@@ -2586,24 +2632,26 @@ impl App {
             // F-08/F-14 run inside `update_npcs`'s head (spawn, then the
             // pressure-plate wake-up) before the AI cycle.
             self.npcs_phase(dt);
-            // c1892 — `Main.cs:18253-18256` / `:18328-18331` / `:18354`: the
-            // host (`netMode == 2`, `NetRole::Host`) early-outs — `UpdateWorld_Gores`
-            // and `UpdateWorld_Dust` return before any pool tick and
-            // `UpdateWorld_FloatingText` skips `CombatText.UpdateCombatText` /
-            // `PopupText.UpdateItemText`; only a client (or single-player)
-            // walks the visual pools.
-            let is_host = matches!(self.net, crate::app::NetRole::Host(_));
-            if !is_host {
+            // A5-C0015 — `Main.cs:18253-18256` / `:18328-18331` / `:18354`:
+            // the `netMode == 2` early-outs belong to the dedicated server
+            // only. `NetRole::Host` also carries the Host & Play human, whose
+            // process is a netMode-1 client (`Netplay.StartTcpClient`,
+            // `Main.cs:53415`) with the local player, so gate on `server_only()`
+            // (Host with no local player) instead of the role alone; only a
+            // dedicated server skips the visual pools, while a single player,
+            // a client and Host & Play all walk them.
+            let server_only = self.server_only();
+            if !server_only {
                 self.gores_phase();
             }
             self.projectiles_phase(dt);
             self.items_phase(dt);
-            if !is_host {
+            if !server_only {
                 self.dust_phase(dt);
             }
             // F-02: `UpdateWorld_FloatingText` (`Main.cs:18073`) after Dust,
             // before `UpdateWorld_Time` (`:18077`).
-            if !is_host {
+            if !server_only {
                 self.floating_text_phase(screen);
             }
             self.time_phase(dt);
@@ -2648,7 +2696,7 @@ impl App {
             // `Main.cs:18092-18093` — `TilesRenderer.Update()` +
             // `WallsRenderer.Update()`: the step-gated tail between the
             // ambient wind system and the camera walks (`:18094-18096`).
-            self.tiles_renderer_phase();
+            self.tiles_renderer_phase(dt);
             // `SceneState.cs:106`: the party-sky opacity walk is the
             // `SceneState.Update` producer, so it rides the world tick — ahead
             // of the tail's `update_scene` (which clears `skipTransitions`).
@@ -3318,45 +3366,65 @@ mod fix_f573_tests {
         slot.position
     }
 
-    /// c0164 — `UpdateWorld_Dust` (`Main.cs:18063-18066`) and `UpdateWorld_Time`
-    /// (`Main.cs:18075-18077` -> `:18363`) run once per `DoUpdateInWorld` tick,
-    /// and the outer `in_world_step_gate` already selects those ticks. The
-    /// inner `FixedStepper` must therefore advance exactly one 1/60 step per
-    /// phase call regardless of the frame `dt` (no skip on dt < 1/60, no
-    /// multi-step on dt > 1/60).
+    /// A5-C0190 — `DoUpdateInWorld_Inner` (`Main.cs:18024-18077`) runs dust and
+    /// time on the same clock as players/NPCs/liquids/wiring/growth/TE. The
+    /// earlier c0164 contract fed their inner `FixedStepper` a hardcoded 1/60
+    /// per rendered frame, so at FPS != 60 dust/time advanced 30/s or 144/s
+    /// while the dt-driven phases caught up to 60/s. Now all phases accumulate
+    /// the same frame `dt` (capped 0.25 s): a 0.1 s frame pays 6 steps, and a
+    /// sub-step frame banks into the accumulator instead of ticking.
     #[test]
-    fn fix_f573_dust_and_time_phases_tick_once_per_gated_world_step() {
+    fn a5_c0190_dust_and_time_phases_follow_the_shared_frame_dt_clock() {
         let mut app = in_world_app();
-        let start = seed_dust(&mut app);
-        app.dust_phase(0.001);
-        let d_small = app.dust.slots()[0].position.x - start.x;
         let start = seed_dust(&mut app);
         app.dust_phase(0.1);
         let d_large = app.dust.slots()[0].position.x - start.x;
+        // One 1/60 step moves the seeded dust 2.0 px before the physics
+        // damping; six such steps must match the single 0.1 s frame.
+        let mut six = in_world_app();
+        let s6 = seed_dust(&mut six);
+        for _ in 0..6 {
+            six.dust_phase(1.0 / 60.0);
+        }
+        let d_six = six.dust.slots()[0].position.x - s6.x;
         assert!(
-            (d_small - 2.0).abs() < 1e-4,
-            "dt < 1/60 still ticks dust once (dx {d_small})"
+            (d_large - d_six).abs() < 1e-3 && d_six > 2.0,
+            "0.1 s frame = 6 dust steps, not 1 (dx {d_large} vs 6x {d_six})"
         );
+
+        let mut small = in_world_app();
+        let s0 = seed_dust(&mut small);
+        small.dust_phase(0.001);
+        assert_eq!(
+            small.dust.slots()[0].position.x, s0.x,
+            "sub-step dt banks into the accumulator, no tick"
+        );
+        for _ in 0..31 {
+            small.dust_phase(0.001);
+        }
+        let moved = small.dust.slots()[0].position.x - s0.x;
         assert!(
-            (d_large - d_small).abs() < 1e-4,
-            "dt > 1/60 ticks dust once, not six times (dx {d_large} vs {d_small})"
+            (moved - 2.0).abs() < 1e-3,
+            "32 x 1 ms frames cross one 1/60 step (dx {moved})"
         );
 
         let mut t = in_world_app();
         t.world.time = 1000.0;
-        t.time_phase(0.001);
-        let dt_small = t.world.time - 1000.0;
-        t.world.time = 1000.0;
         t.time_phase(0.1);
         let dt_large = t.world.time - 1000.0;
+        let mut t1 = in_world_app();
+        t1.world.time = 1000.0;
+        t1.time_phase(1.0 / 60.0);
+        let dt_one = t1.world.time - 1000.0;
+        assert!(dt_one > 0.0, "one 1/60 frame advances the clock ({dt_one})");
         assert!(
-            dt_small > 0.0,
-            "dt < 1/60 still ticks the clock once ({dt_small})"
+            (dt_large - 6.0 * dt_one).abs() < 1e-3,
+            "0.1 s frame advances time 6 steps like the other phases ({dt_large} vs 6*{dt_one})"
         );
-        assert!(
-            (dt_large - dt_small).abs() < 1e-6,
-            "dt > 1/60 ticks the clock once, not six times ({dt_large} vs {dt_small})"
-        );
+        let mut t2 = in_world_app();
+        t2.world.time = 1000.0;
+        t2.time_phase(0.001);
+        assert_eq!(t2.world.time, 1000.0, "sub-step dt leaves the clock parked");
         crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
     }
 
@@ -3523,9 +3591,9 @@ mod fix_f573_tests {
     /// (`NetRole::Host(_)` = netMode 2), not the hardcoded `false` wrapper.
     #[test]
     fn p00060_time_phase_passes_the_host_flag_to_the_tax_pump() {
-        let src = include_str!("world.rs");
+        let src = include_str!("../../world_sim/weather.rs");
         let host = src
-            .find("let is_host = matches!(self.net, crate::app::NetRole::Host(_));")
+            .find("let is_host = matches!(app.net, crate::app::NetRole::Host(_));")
             .expect("host role capture");
         let call = src
             .find("clock::update_taxes_for(")
@@ -3533,11 +3601,11 @@ mod fix_f573_tests {
         assert!(host < call, "is_host captured ahead of the tax pump");
         let tail = &src[call..call + 180];
         assert!(
-            tail.contains("&mut self.world,")
-                && tail.contains("tax_day_rate,")
+            tail.contains("&mut app.world,")
+                && tail.contains("day_rate,")
                 && tail.contains("is_host,")
                 && tail.contains("false,"),
-            "time_phase calls update_taxes_for(world, tax_day_rate, is_host, false): {tail}"
+            "update_world_time calls update_taxes_for(world, day_rate, is_host, false): {tail}"
         );
     }
 
@@ -3585,18 +3653,34 @@ mod fix_f573_tests {
         );
     }
 
-    /// c1860 — `animate_tiles_phase` feeds its 60 Hz stepper a fixed 1/60 step
-    /// (the c0164 contract of dust/time), not the raw frame `dt`.
+    /// A5-C0190 — `animate_tiles_phase` feeds its 60 Hz stepper the shared
+    /// frame `dt` (capped 0.25 s like the sibling phases), not a hardcoded
+    /// 1/60 per rendered frame.
     #[test]
-    fn p00060_animate_tiles_feeds_a_fixed_60hz_step() {
+    fn a5_c0190_animate_tiles_feeds_the_shared_frame_dt_to_its_stepper() {
         let src = include_str!("world.rs");
         let phase = src
-            .find(["pub(super) fn animate_tiles_phase", "(&mut self, _dt: f32)"].concat().as_str())
+            .find(["pub(super) fn animate_tiles_phase", "(&mut self, dt: f32)"].concat().as_str())
             .expect("animate_tiles_phase");
         let tail = &src[phase..(phase + 4000).min(src.len())];
         assert!(
-            tail.contains("step.tick(1.0 / 60.0, |_| {"),
-            "animate_tiles_phase feeds its stepper 1/60, not dt"
+            tail.contains("step.tick(dt.min(0.25), |_| {"),
+            "animate_tiles_phase accumulates the frame dt, not a fixed 1/60"
+        );
+        for needle in [
+            "dust_step.tick(dt.min(0.25), |_| {",
+            "step.tick(dt.min(0.25), |s| {",
+            "self.tiles_renderer_phase(dt);",
+        ] {
+            assert!(
+                src.contains(needle),
+                "every world phase rides the shared frame-dt clock: missing {needle:?}"
+            );
+        }
+        let forbidden = ["step.tick(1.0 / ", "60.0, |_| {"].concat();
+        assert!(
+            !src.contains(forbidden.as_str()),
+            "no world phase hardcodes a 1/60 step per rendered frame"
         );
     }
 
@@ -4310,5 +4394,314 @@ mod a10_m603_tests {
             .find("self.camera_scene_tail(dt, screen);")
             .expect("camera_scene_tail call");
         assert!(sync_at < draw, "sync before the tail/draw");
+    }
+}
+
+/// fix7 ch-03 (A5-C0015) — `Main.cs:18253-18256` / `:18328-18331` /
+/// `:18354`: the `netMode == 2` early-outs of `UpdateWorld_Gores`,
+/// `UpdateWorld_Dust` and `UpdateWorld_FloatingText` belong to the dedicated
+/// server process. The Host & Play human runs a netMode-1 client
+/// (`Netplay.StartTcpClient`, `Main.cs:53415`) that owns the local player, so
+/// `NetRole::Host` must only be treated as a server when `player` is `None`.
+#[cfg(test)]
+mod a5_c0015_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::app::NetRole;
+    use crate::player::Player;
+    use glam::Vec2;
+
+    fn in_world_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        app.window_focused = true;
+        app
+    }
+
+    fn host(port: u16) -> NetRole {
+        NetRole::Host(crate::net::Server::start(port, String::new()).expect("server"))
+    }
+
+    fn seed_gore(app: &mut crate::app::App) {
+        let p = app.player.as_ref().map_or(app.camera, |p| Vec2::new(p.x, p.y));
+        *app.gore.slot_mut(0) = tr_core::gore::Gore {
+            position: p,
+            velocity: Vec2::new(1.0, 0.0),
+            gore_type: 1,
+            scale: 1.0,
+            alpha: 255,
+            active: true,
+            time_left: 100,
+            ..Default::default()
+        };
+    }
+
+    fn seed_dust(app: &mut crate::app::App) -> f32 {
+        let camera = app.camera;
+        let slot = &mut app.dust.slots_mut()[0];
+        *slot = tr_core::particles::Dust {
+            dust_index: 0,
+            position: camera,
+            velocity: Vec2::new(2.0, 0.0),
+            no_gravity: true,
+            scale: 1.0,
+            active: true,
+            dust_type: 9999,
+            alpha: 255,
+            first_frame: false,
+            ..Default::default()
+        };
+        slot.position.x
+    }
+
+    fn seed_combat_text(app: &mut crate::app::App) -> i32 {
+        let mut text = crate::combat_text::CombatText::default();
+        text.active = true;
+        text.lifetime = 10;
+        text.alpha = 1.0;
+        text.scale = 1.0;
+        app.combat_texts = vec![text];
+        10
+    }
+
+    fn run_world_step(app: &mut crate::app::App) -> Vec<&'static str> {
+        crate::app::frame::phase_trace::take();
+        let (sw, sh) = app.screen_size();
+        app.update_world_frame(1.0 / 60.0, Vec2::new(sw, sh));
+        crate::app::frame::phase_trace::take()
+    }
+
+    /// Host & Play (`NetRole::Host` + local player) is the netMode-1 client:
+    /// the gore pool, dust pool and combat text all tick, and the gore pool
+    /// keeps accepting `NewGore` (`gore.net_mode != 2`). A headless host
+    /// (`player == None`) stays the dedicated server: no visual pool walk,
+    /// `gore.net_mode == 2`.
+    #[test]
+    fn a5_c0015_host_and_play_ticks_visual_pools_but_dedicated_host_skips_them() {
+        // Host & Play: Host role + local player.
+        let mut app = in_world_app();
+        app.net = host(0);
+        assert!(!app.server_only(), "Host with the local player is not server-only");
+        seed_gore(&mut app);
+        seed_dust(&mut app);
+        let dust_x = app.dust.slots()[0].position.x;
+        let life = seed_combat_text(&mut app);
+        let trace = run_world_step(&mut app);
+        assert!(
+            trace.contains(&"gores") && trace.contains(&"dust") && trace.contains(&"floating_text"),
+            "Host & Play walks UpdateWorld_Gores/Dust/FloatingText: {trace:?}"
+        );
+        assert!(
+            app.gore.slot(0).updated,
+            "UpdateWorld_Gores ran on the Host & Play player process"
+        );
+        assert!(
+            app.dust.slots()[0].position.x > dust_x,
+            "UpdateWorld_Dust ran on the Host & Play player process"
+        );
+        assert_eq!(
+            app.combat_texts[0].lifetime,
+            life - 1,
+            "CombatText.UpdateCombatText ran on the Host & Play player process"
+        );
+        assert_eq!(
+            app.gore.net_mode, 1,
+            "Host & Play is Main.netMode == 1, so NewGore is not refused (`Gore.cs:1362-1365`)"
+        );
+
+        // Dedicated host: Host role with no local player.
+        let mut server = in_world_app();
+        server.player = None;
+        server.net = host(0);
+        assert!(server.server_only(), "Host without a local player is the dedicated server");
+        seed_gore(&mut server);
+        seed_dust(&mut server);
+        let dust_x = server.dust.slots()[0].position.x;
+        let life = seed_combat_text(&mut server);
+        let trace = run_world_step(&mut server);
+        assert!(
+            !trace.contains(&"gores") && !trace.contains(&"dust") && !trace.contains(&"floating_text"),
+            "the dedicated server early-outs UpdateWorld_Gores/Dust/FloatingText: {trace:?}"
+        );
+        assert!(!server.gore.slot(0).updated, "no gore pool tick on the dedicated server");
+        assert_eq!(
+            server.dust.slots()[0].position.x, dust_x,
+            "no dust pool tick on the dedicated server"
+        );
+        assert_eq!(
+            server.combat_texts[0].lifetime, life,
+            "no combat-text tick on the dedicated server"
+        );
+        assert_eq!(
+            server.gore.net_mode, 2,
+            "the dedicated server keeps the Main.netMode == 2 NewGore gate"
+        );
+    }
+
+    /// Source pin: `update_world_frame` gates the three visual pools on
+    /// `server_only()` (not the bare Host role), and `floating_text_phase`
+    /// uses the same dedicated-server discriminator for CombatText.
+    #[test]
+    fn a5_c0015_server_only_gate_replaces_the_role_gate() {
+        let src = include_str!("world.rs");
+        let u = src
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let u_end = src[u..]
+            .find("pub(super) fn draw_half_pre_snapshots")
+            .expect("draw_half_pre_snapshots")
+            + u;
+        let body = &src[u..u_end];
+        assert!(
+            body.contains("let server_only = self.server_only();"),
+            "update_world_frame uses the dedicated-server discriminator"
+        );
+        assert!(
+            !body.contains("let is_host = matches!(self.net, crate::app::NetRole::Host(_));"),
+            "the bare Host role must not skip the visual pools"
+        );
+        let ft = src
+            .find("fn floating_text_phase(&mut self, screen: Vec2)")
+            .expect("floating_text_phase");
+        let ft_body = &src[ft..ft + 1200.min(src.len() - ft)];
+        assert!(
+            ft_body.contains("if !self.server_only() {"),
+            "floating_text_phase gates CombatText on server_only()"
+        );
+        assert!(
+            !ft_body.contains("role_net_mode(&self.net) != 2"),
+            "the bare Host role must not skip CombatText in Host & Play"
+        );
+        let helper = src
+            .find("fn server_only(&self) -> bool")
+            .expect("server_only helper");
+        let helper_body = &src[helper..helper + 160.min(src.len() - helper)];
+        assert!(
+            helper_body.contains("NetRole::Host(_)) && self.player.is_none()"),
+            "server_only = Host role && no local player"
+        );
+        let bare_role_gate = ["crate::bug_net::role_net_mode(&self.net)", " != 2"].concat();
+        assert!(
+            !src.contains(bare_role_gate.as_str()),
+            "no bare-role netMode==2 gate remains in world.rs"
+        );
+    }
+}
+
+/// fix7 low-b04 (A5-C0689 / A5-C0690): the gores phase snapshots the
+/// player-rect list only when the gore pool has an active slot, and the dust
+/// phase builds the NPC / projectile displacement snapshots only when an
+/// active dust actually carries the matching `customData` tag.
+#[cfg(test)]
+mod a5_low_b04_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use glam::Vec2;
+
+    fn in_world_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        app
+    }
+
+    #[test]
+    fn a5_c0689_gores_phase_skips_player_snapshot_without_active_gores() {
+        let src = include_str!("world.rs");
+        let g = src.find("fn gores_phase(&mut self)").expect("gores_phase");
+        let g_end = src[g..]
+            .find("fn projectiles_phase")
+            .expect("projectiles_phase")
+            + g;
+        let body = &src[g..g_end];
+        let gate = body.find(".any(|g| g.active)").expect("active-gore gate");
+        let snap = body
+            .find("Vec::with_capacity(1 + self.remote_players.len())")
+            .expect("player snapshot");
+        assert!(
+            gate < snap,
+            "C0689: the active-gore gate must precede the player-rect snapshot"
+        );
+        assert!(
+            body[..gate].contains(".gore"),
+            "the gate reads the live gore pool"
+        );
+
+        // Behaviour: an idle pool stays a no-op, an active slot still updates.
+        let mut app = in_world_app();
+        app.gores_phase();
+        assert!(!app.gore.slot(0).updated, "idle gore pool untouched");
+        let p = app.player.as_ref().map_or(app.camera, |p| Vec2::new(p.x, p.y));
+        *app.gore.slot_mut(0) = tr_core::gore::Gore {
+            position: p,
+            velocity: Vec2::new(1.0, 0.0),
+            gore_type: 1,
+            scale: 1.0,
+            alpha: 255,
+            active: true,
+            time_left: 100,
+            ..Default::default()
+        };
+        app.gores_phase();
+        assert!(app.gore.slot(0).updated, "active gore still updates");
+        crate::app::frame::phase_trace::take();
+    }
+
+    #[test]
+    fn a5_c0690_dust_phase_builds_deltas_only_for_tagged_active_dust() {
+        let src = include_str!("world.rs");
+        let d = src
+            .find("fn dust_phase(&mut self, dt: f32)")
+            .expect("dust_phase");
+        let d_end = src[d..]
+            .find("pub(super) fn time_phase")
+            .expect("time_phase")
+            + d;
+        let body = &src[d..d_end];
+        let npc_gate = body.find("let needs_npc_deltas").expect("npc-delta gate");
+        let npc_walk = body.find("self.npcs").expect("npc walk");
+        assert!(npc_gate < npc_walk, "C0690: NPC snapshot is gated");
+        let proj_gate = body
+            .find("let needs_projectile_deltas")
+            .expect("projectile-delta gate");
+        let proj_walk = body.find("self.projectiles").expect("projectile walk");
+        assert!(proj_gate < proj_walk, "C0690: projectile snapshot is gated");
+
+        // Behaviour: an active type-272 tagged dust still follows the NPC's
+        // per-tick displacement (`Dust.cs:2405-2409`).
+        let run = |npc_x: f32, old_x: f32| -> Vec2 {
+            let mut app = in_world_app();
+            let mut npc = Npc::new(NpcKind::OldMan, npc_x, 300.0, 1, 0.0);
+            npc.old_x = old_x;
+            npc.old_y = 300.0;
+            app.npcs.push(npc);
+            let slot = &mut app.dust.slots_mut()[0];
+            *slot = tr_core::particles::Dust {
+                dust_index: 0,
+                position: Vec2::new(300.0, 300.0),
+                velocity: Vec2::new(1.0, 0.0),
+                no_gravity: true,
+                scale: 1.0,
+                active: true,
+                dust_type: 272,
+                alpha: 255,
+                custom_npc: Some(0),
+                ..Default::default()
+            };
+            app.dust_phase(1.0 / 60.0);
+            app.dust.slots()[0].position
+        };
+        let still = run(300.0, 300.0);
+        let moved = run(305.0, 300.0);
+        assert!(
+            (moved.x - still.x - 5.0).abs() < 1e-4,
+            "type-272 follower adds the NPC x displacement ({still:?} vs {moved:?})"
+        );
+        assert!(
+            (moved.y - still.y).abs() < 1e-4,
+            "y displacement is zero ({still:?} vs {moved:?})"
+        );
+        crate::app::frame::phase_trace::take();
     }
 }

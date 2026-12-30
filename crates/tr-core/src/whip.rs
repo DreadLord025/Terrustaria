@@ -164,6 +164,21 @@ pub struct WhipCurveInputs {
 /// `Projectile.FillWhipControlPoints` (`Projectile.cs:49133-49200`): the `segments + 1`
 /// control points of the whip's curve, in the C# append order (the arm position first).
 pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) -> Vec<Vec2> {
+    let mut control_points = Vec::with_capacity(settings.segments + 1);
+    fill_whip_control_points_into(i, settings, &mut control_points);
+    control_points
+}
+
+/// The buffer-reusing half of `Projectile.FillWhipControlPoints`: the C# caller passes a
+/// reusable `List<Vector2>` (`WhipPointsForCollision`, `Projectile.cs:15733-15736`) instead
+/// of allocating one per call. Clears `control_points` and appends the `segments + 1`
+/// points. C1103.
+pub fn fill_whip_control_points_into(
+    i: &WhipCurveInputs,
+    settings: &WhipSettings,
+    control_points: &mut Vec<Vec2>,
+) {
+    control_points.clear();
     // `num = (proj.ai[0] + frameOffset) / timeToFlyOut`; the CobWhip's remap
     // (`Projectile.cs:49141-49144`): `Utils.Remap(num, 0f, 1f, 0.3f, 0.95f)` is
     // the clamped overload (`Utils.cs:315-348`, default `clamped = true`).
@@ -203,7 +218,6 @@ pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) ->
         0.0 + std::f32::consts::PI / 2.0 + std::f32::consts::PI / 2.0 * i.sprite_direction as f32;
     let mut vector3 = vector;
     let mut num12 = 0.0 + std::f32::consts::PI / 2.0;
-    let mut control_points = Vec::with_capacity(settings.segments + 1);
     control_points.push(arm_position);
     let num13 = if i.get_actual_collision_points {
         1.0
@@ -235,7 +249,6 @@ pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) ->
         vector3 = vector5;
         vector2 = vector6;
     }
-    control_points
 }
 
 /// `Utils.ToRotationVector2(float)` (`Utils.cs:1733-1736`): the trig runs in
@@ -971,6 +984,30 @@ mod tests {
             (d - reach).abs() < reach,
             "first segment step {d} should be on the reach scale {reach}"
         );
+    }
+
+    #[test]
+    fn a5_c1103_fill_into_reuses_the_caller_buffer() {
+        // C1103: `FillWhipControlPoints` fills a caller-owned `List<Vector2>` in C#
+        // (`Projectile.cs:49133`, `WhipPointsForCollision` reused at `:15733-15736`).
+        // The `_into` form clears and refills the same allocation; the allocating
+        // wrapper stays bit-identical.
+        let settings = get_whip_settings(841, 30.0, 2.0, 0.0, false);
+        let inputs = curve_inputs(841, 30.0, 0);
+        let expected = fill_whip_control_points(&inputs, &settings);
+        let mut scratch = Vec::with_capacity(64);
+        fill_whip_control_points_into(&inputs, &settings, &mut scratch);
+        let ptr = scratch.as_ptr();
+        let cap = scratch.capacity();
+        assert_eq!(scratch, expected, "the reused buffer matches the wrapper");
+        // A second, different frame reuses the same allocation (no realloc).
+        let prev = curve_inputs(841, 30.0, -1);
+        let expected_prev = fill_whip_control_points(&prev, &settings);
+        fill_whip_control_points_into(&prev, &settings, &mut scratch);
+        assert_eq!(scratch, expected_prev, "the previous frame overwrites in place");
+        assert_eq!(scratch.as_ptr(), ptr, "no new allocation on reuse");
+        assert_eq!(scratch.capacity(), cap, "capacity is unchanged");
+        assert_eq!(scratch.len(), settings.segments + 1);
     }
 
     #[test]

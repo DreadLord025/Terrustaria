@@ -1367,6 +1367,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // A07-0069 — the Golem fists' (247/248, aiStyle 47) `Chain21` links
         // back to the Golem body (`Main.cs:23179-23218`).
         "Chain21",
+        // fix7 C0467 — display-doll chain sheets (`Main.cs:29785-30346`).
+        "Chain18",
+        "Chain22",
+        "Chain23",
+        "Chain40",
         // A09-0162 — the hook / chain-projectile sheets of `Main.DrawProj`'s
         // per-type chain arms (`Main.cs:29103-29971`; loaded by
         // `AssetInitializer.cs:884-942`): the Ivy Whip 32 (`Chain5`, packed
@@ -2014,6 +2019,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/GolfSwingBarFill",
         "UI/GolfBall_Arrow",
         "UI/GolfBall_Arrow_Shadow",
+        // C0716 - `TextureAssets.GolfBallOutline` (`Images/Misc/GolfBallOutline`,
+        // `AssetInitializer.cs:954`): the resting golf ball's aim outline.
+        "Misc/GolfBallOutline",
         // W4-g21 batch 5 hosts 71/72/73 — the hotbar-lock icon
         // (`TextureAssets.HbLock[0/1]`, `AssetInitializer.cs:780-781`), the
         // block-replacement icon (`TextureAssets.blockReplaceIcon[0]`,
@@ -3340,6 +3348,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_107",
         // `TextureAssets.EyeLaser` (`Images/Eye_Laser`, AssetInitializer.cs:874).
         "Eye_Laser",
+        // `TextureAssets.EyeLaserSmall` (`Images/Eye_Laser_Small`,
+        // AssetInitializer.cs:933): the Retanimini (proj 387) overlay.
+        "Eye_Laser_Small",
         // `TextureAssets.BoneArm` / `BoneArm3` (`Images/Arm_Bone`, `Arm_Bone_3`,
         // AssetInitializer.cs:934, :938).
         "Arm_Bone",
@@ -4224,6 +4235,8 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     // (`PlayerDrawLayers.cs:3072-3076`), resolved through the keyed
     // `glow_sheets` map by `Lookups::glow_frame_uv`.
     "Extra_285",
+    // fix7 C0930 — SolarCorite 418 rings (`TextureAssets.Extra[55]`).
+    "Extra_55",
     // `TextureAssets.GlowMask` ids the flame/glow branches use
     // (`TileDrawing.cs:2686-2825`, `:3463-3491`).
     "Glow_131",
@@ -4561,6 +4574,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "TreeFace",
     "IceQueen",
     "Eye_Laser",
+    "Eye_Laser_Small",
     "Probe",
     "Extra_1",
     "Extra_39",
@@ -4952,6 +4966,11 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 537] = [
 pub struct Lookups {
     /// Dense per-type tables: one slot per `TileID`, `None` if the sheet is absent.
     pub tiles: Vec<Option<TypeTex>>,
+    /// C0226 (AUDIT-5) — the pre-resolved sheet rect for each `tiles` slot
+    /// (`TextureAssets.Tile[type].Value`, the ready texture reference the C#
+    /// `TileDrawing` draw holds). `rect_uv` reads this instead of hashing the
+    /// sheet name per cell (`Atlas::sheet(&TypeTex.sheet)`).
+    pub tile_rects: Vec<Option<tr_render::SheetRect>>,
     pub walls: Vec<Option<WallTex>>,
     /// l8-assets L8-3 — tile/wall ids whose first draw found no packed sheet.
     /// The draw pass records them; [`crate::app::App::ensure_world_sheets`]
@@ -5314,6 +5333,12 @@ pub struct Lookups {
     /// resting-ball indicator (`Main.cs:44713-44727`).
     pub golf_ball_arrow: Option<tr_render::SheetRect>,
     pub golf_ball_arrow_shadow: Option<tr_render::SheetRect>,
+    /// C0225: `TextureAssets.EyeLaserSmall` (`Images/Eye_Laser_Small`,
+    /// `AssetInitializer.cs:933`): the Retanimini (projectile 387) eye overlay.
+    pub eye_laser_small: Option<tr_render::SheetRect>,
+    /// C0716: `TextureAssets.GolfBallOutline` (`Images/Misc/GolfBallOutline`,
+    /// `AssetInitializer.cs:954`): the resting golf ball aim outline.
+    pub golf_ball_outline: Option<tr_render::SheetRect>,
     /// `Images/Lock_0`/`Lock_1` (`TextureAssets.HbLock[0/1]`,
     /// `AssetInitializer.cs:780-781`): the hotbar-lock icon's locked/unlocked
     /// frames (`Main.DrawHotbarLockIcon`, `Main.cs:42488`, W4-g21 batch 5
@@ -5855,6 +5880,7 @@ impl Lookups {
         };
         let mut me = Self {
             tiles: vec![None; tr_core::tiledata::TILE_COUNT],
+            tile_rects: vec![None; tr_core::tiledata::TILE_COUNT],
             walls: vec![None; tr_core::tiledata::WALL_COUNT],
             foliage: vec![None; 32],
             clouds: vec![None; 42],
@@ -6111,6 +6137,8 @@ impl Lookups {
             golf_swing_bar_fill: atlas.sheet("UI/GolfSwingBarFill").copied(),
             golf_ball_arrow: atlas.sheet("UI/GolfBall_Arrow").copied(),
             golf_ball_arrow_shadow: atlas.sheet("UI/GolfBall_Arrow_Shadow").copied(),
+            eye_laser_small: atlas.sheet("Eye_Laser_Small").copied(),
+            golf_ball_outline: atlas.sheet("Misc/GolfBallOutline").copied(),
             cursor_capture: [4, 5].map(|i| atlas.sheet(&format!("UI/Cursor_{i}")).copied()),
             hb_lock: [0, 1].map(|i| atlas.sheet(&format!("Lock_{i}")).copied()),
             block_replace: atlas.sheet("UI/BlockReplace_0").copied(),
@@ -6530,6 +6558,11 @@ impl Lookups {
                     rows,
                     frames,
                 });
+            }
+            // C0226: cache the sheet rect beside the type so per-cell draws
+            // do not hash the sheet name through `atlas.sheet(&str)`.
+            if let Some(slot) = me.tile_rects.get_mut(kind as usize) {
+                *slot = Some(*rect);
             }
         }
         for (wall, name) in wall_names {
@@ -7030,18 +7063,25 @@ impl Lookups {
     /// sprites on a 22 px grid, so they cannot use the 16x16 block-frame table.
     pub fn rect_uv(
         &self,
-        atlas: &tr_render::Atlas,
+        _atlas: &tr_render::Atlas,
         kind: u16,
         fx: i16,
         fy: i16,
         w: u32,
         h: u32,
     ) -> Option<FrameTex> {
-        let tt = self.tiles.get(kind as usize)?.as_ref()?;
-        let rect = atlas.sheet(&tt.sheet)?;
+        let _tt = self.tiles.get(kind as usize)?.as_ref()?;
+        // C0226 (AUDIT-5): C# `DrawSingleTile` draws through the ready
+        // `TextureAssets.Tile[type].Value` reference, never a per-cell sheet
+        // lookup by name. Use the rect cached at `Lookups::build`.
+        let rect = self.tile_rects.get(kind as usize)?.as_ref()?;
         let uv = uv_rect(rect, self.atlas_size, fx as i32, fy as i32, w, h);
-        let opaque = atlas.rect_is_opaque(rect, fx.max(0) as u32, fy.max(0) as u32, w, h);
-        Some(FrameTex { uv, opaque })
+        // C0020 (AUDIT-5): C# `DrawSingleTile` only builds the source
+        // `Rectangle(tileFrameX + addFrX, tileFrameY + addFrY, tileWidth,
+        // tileHeight - halfBrickHeight)` (`TileDrawing.cs:1016`) — no pixel
+        // scan. `FrameTex.opaque` has no reader, so the UV-only result keeps
+        // `opaque: false` without walking the frame's pixels on every call.
+        Some(FrameTex { uv, opaque: false })
     }
 
     /// UV rectangle of a canopy (`top = true`) or branch sprite for a foliage style.
@@ -9367,6 +9407,106 @@ mod tests {
         // Part 14 is not aliased (it stays the inherited base empty slot).
         assert_eq!(crate::ui::char_creation::player_texture_source(10, 14), 0);
         assert_eq!(crate::ui::char_creation::player_texture_source(11, 14), 0);
+    }
+
+    /// C0020 (AUDIT-5): `Lookups::rect_uv` must not run `Atlas::rect_is_opaque`
+    /// per call — `FrameTex.opaque` has no reader and C# `DrawSingleTile`
+    /// (`TileDrawing.cs:1016`) only builds the source rectangle. The pixel scan
+    /// used to run for every non-16x16/addFr tile each frame through
+    /// `resolve_tile_frame`.
+    #[test]
+    fn a5_c0020_rect_uv_skips_opaque_scan() {
+        let src = include_str!("assets.rs").replace("\r\n", "\n");
+        let start = src
+            .find("    pub fn rect_uv(")
+            .expect("Lookups::rect_uv must exist");
+        let rest = &src[start..];
+        let end = rest.find("\n    }\n").expect("rect_uv body end");
+        let body = &rest[..end];
+        assert!(
+            !body.contains(".rect_is_opaque(") && !body.contains(".frame_is_opaque("),
+            "rect_uv must not pixel-scan the atlas per call: {body}"
+        );
+        assert!(body.contains("opaque: false"));
+    }
+
+    /// C0226 (AUDIT-5): `Lookups::rect_uv` reads the sheet rect cached at
+    /// `Lookups::build` (`tile_rects`) instead of hashing the sheet name
+    /// through `Atlas::sheet` on every non-16x16 / addFr tile cell.
+    #[test]
+    fn a5_c0226_rect_uv_uses_precomputed_sheet_rect() {
+        let atlas = tr_render::Atlas::build(vec![raw_image("Tiles_80", 270, 252)], 8192);
+        let mut lookups = Lookups::build(
+            &atlas,
+            [(80u16, "Tiles_80".to_string())].into_iter(),
+            std::iter::empty(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let rect = *atlas.sheet("Tiles_80").expect("Tiles_80 sheet");
+        let cached = lookups.tile_rects[80].expect("tile rect cached at build");
+        assert_eq!(
+            (cached.x, cached.y, cached.width, cached.height),
+            (rect.x, rect.y, rect.width, rect.height)
+        );
+        let before = lookups.rect_uv(&atlas, 80, 18, 36, 20, 20).expect("rect_uv");
+        // Poisoning the sheet name must not change the answer: the hot path
+        // no longer looks the sheet up by name.
+        lookups.tiles[80].as_mut().unwrap().sheet = "Missing_Sheet".into();
+        let after = lookups.rect_uv(&atlas, 80, 18, 36, 20, 20).expect("cached rect_uv");
+        assert_eq!(before.uv, after.uv);
+        assert_eq!(
+            before.uv,
+            uv_rect(&rect, lookups.atlas_size, 18, 36, 20, 20)
+        );
+        let src = include_str!("assets.rs").replace("\r\n", "\n");
+        let start = src.find("    pub fn rect_uv(").expect("Lookups::rect_uv");
+        let rest = &src[start..];
+        let end = rest.find("\n    }\n").expect("rect_uv body end");
+        assert!(
+            !rest[..end].contains("atlas.sheet("),
+            "rect_uv must use the cached SheetRect, not a per-call sheet-name lookup"
+        );
+    }
+
+    /// C0225 (AUDIT-5): `Images/Eye_Laser_Small` (`TextureAssets.EyeLaserSmall`,
+    /// `AssetInitializer.cs:933`) must be packed and bound for the Retanimini
+    /// (projectile 387) overlay. Packing + `Lookups` field live here; the draw
+    /// arm is CROSS_FILE in `projectile.rs` (`DrawProjDirect`).
+    #[test]
+    fn a5_c0225_eye_laser_small_packed_and_bound() {
+        assert!(
+            STATIC_SHEET_NAMES.contains(&"Eye_Laser_Small"),
+            "Eye_Laser_Small must be in the static pack list"
+        );
+        assert!(
+            GLOW_SHEET_NAMES.contains(&"Eye_Laser_Small"),
+            "Eye_Laser_Small must resolve through glow_sheets"
+        );
+        let src = include_str!("assets.rs").replace("\r\n", "\n");
+        assert!(src.contains("pub eye_laser_small: Option<tr_render::SheetRect>"));
+        assert!(src.contains("eye_laser_small: atlas.sheet(\"Eye_Laser_Small\").copied()"));
+    }
+
+    /// C0716 (AUDIT-5): `Images/Misc/GolfBallOutline`
+    /// (`TextureAssets.GolfBallOutline`, `AssetInitializer.cs:954`) must be
+    /// packed and bound for the resting golf ball's aim outline. Packing +
+    /// `Lookups` field live here; the draw arm is CROSS_FILE in
+    /// `projectile.rs` (`DrawProjDirect`).
+    #[test]
+    fn a5_c0716_golf_ball_outline_packed_and_bound() {
+        assert!(
+            STATIC_SHEET_NAMES.contains(&"Misc/GolfBallOutline"),
+            "Misc/GolfBallOutline must be in the static pack list"
+        );
+        let src = include_str!("assets.rs").replace("\r\n", "\n");
+        assert!(src.contains("pub golf_ball_outline: Option<tr_render::SheetRect>"));
+        assert!(src.contains(
+            "golf_ball_outline: atlas.sheet(\"Misc/GolfBallOutline\").copied()"
+        ));
     }
 }
 

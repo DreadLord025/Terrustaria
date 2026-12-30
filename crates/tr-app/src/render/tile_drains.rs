@@ -171,6 +171,16 @@ pub(crate) trait DrainCellLight {
         255
     }
 
+    /// `Lighting.GlobalBrightness` (`Lighting.cs:91`, `:109-116`): the
+    /// multiplier `Lighting.GetColor` applies to every channel
+    /// (`Lighting.cs:230-245`). Rides this seam like `mouse_text_color`; the
+    /// default is the non-blind live value (1.2), and a binder with the
+    /// local player's `blind` flag passes [`LightStyle::global_brightness`]
+    /// (1.0 while blind). C0954.
+    fn global_brightness(&self) -> f32 {
+        tr_core::lighting::GLOBAL_BRIGHTNESS
+    }
+
     /// The live `Main.raining` / `Main.cloudAlpha` pair the 83 herb-maturity
     /// probe reads (`WorldGen.IsAlchemyPlantHarvestable`, `WorldGen.cs:66793`/
     /// `:66805`): the live weather, NOT the save snapshot. The fused pass
@@ -595,7 +605,12 @@ fn has_draw_texture(tile: &tr_core::Tile) -> bool {
 /// `tileHeight - halfBrickHeight` (`:8556`), and 656/701 drop `addFrX`
 /// (`:6178`) where 637 keeps it (`:6188`) — hence the two rect flags on
 /// [`DrainGlow`]. `src_y_add = 0`: their `addFrY` is 0 (`:6175-6190`).
-fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<DrainGlow> {
+fn windy_grass_glow(
+    kind: u16,
+    base: [f32; 3],
+    global_brightness: f32,
+    mouse_text_color: u8,
+) -> Option<DrainGlow> {
     let color = match kind {
         // `new Color(255, 255, 255, 0) * (mouseTextColor / 255f)` (`:6179`):
         // XNA scales the RGB bytes by the float (truncating) and leaves A = 0.
@@ -608,14 +623,15 @@ fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<D
         // post-vision-changer `tileLight`. `Lighting.GetColor` truncates:
         // `(int)(color.X * GlobalBrightness * 255f)` clamped to 255
         // (`Lighting.cs:230-245`), the same truncation the live tile path uses
-        // (`tiles.rs:1731-1735`). The lerp then truncates on the byte write,
-        // like XNA.
+        // (`tiles.rs:1731-1735`, `quality_light::tile_light_bytes`). The lerp
+        // then truncates on the byte write, like XNA. C0954: GlobalBrightness
+        // must be applied before the byte truncation.
         637 => {
-            let lerp = |chan: f32| {
-                let b = (chan * 255.0).min(255.0) as u8;
+            let bytes = tr_render::quality_light::tile_light_bytes(base, global_brightness);
+            let lerp = |b: u8| {
                 (255.0 + (b as f32 - 255.0) * 0.75) as u8 as f32 / 255.0
             };
-            [lerp(base[0]), lerp(base[1]), lerp(base[2]), 1.0]
+            [lerp(bytes[0]), lerp(bytes[1]), lerp(bytes[2]), 1.0]
         }
         _ => return None,
     };
@@ -692,7 +708,8 @@ pub(crate) fn drain_grass(
         // `GetTileDrawData`'s glow record (`:6175-6190`) — the 656/701/637
         // wind-grass kinds; every other sway id leaves it None (`:8557`).
         let glow = if matches!(kind, 637 | 656 | 701) {
-            windy_grass_glow(kind, base, seam.mouse_text_color())
+            let brightness = seam.global_brightness();
+            windy_grass_glow(kind, base, brightness, seam.mouse_text_color())
         } else {
             None
         };
@@ -2684,19 +2701,19 @@ mod tests {
     /// (`:6188`). The plan carries the overrides (`a16-d02-3`).
     #[test]
     fn w4_g31_windy_grass_glow_source_rect() {
-        let g637 = windy_grass_glow(637, [0.0, 0.0, 0.0], 255).unwrap();
+        let g637 = windy_grass_glow(637, [0.0, 0.0, 0.0], 1.0, 255).unwrap();
         assert_eq!(g637.mask, crate::drawdata_cases_a::TILE_SHEET_GLOW);
         assert!(g637.full_height, "637's glowSourceRect is the full tileHeight");
         assert!(!g637.omit_add_fr_x, "637 keeps addFrX (:6188)");
         for kind in [656, 701] {
-            let g = windy_grass_glow(kind, [0.0, 0.0, 0.0], 255).unwrap();
+            let g = windy_grass_glow(kind, [0.0, 0.0, 0.0], 1.0, 255).unwrap();
             assert_eq!(g.mask, 329);
             assert!(g.full_height, "{kind}'s glowSourceRect is the full tileHeight");
             assert!(g.omit_add_fr_x, "{kind} reads the raw tileFrameX (:6178)");
             assert_eq!(g.src_y_add, 0);
         }
         // Only the three sway ids glow (`:6175-6190`).
-        assert!(windy_grass_glow(2, [0.0, 0.0, 0.0], 255).is_none());
+        assert!(windy_grass_glow(2, [0.0, 0.0, 0.0], 1.0, 255).is_none());
     }
 
     /// Witness: `Lighting.GetColor` truncates `(int)(color.X * 255f)` and
@@ -2706,7 +2723,7 @@ mod tests {
     /// -> 104 (`round` gave 105), lerp = 141.75 -> 141 (not 142).
     #[test]
     fn w4_g31_windy_grass_glow_637_truncates_the_light_byte() {
-        let g = windy_grass_glow(637, [0.41, 0.41, 0.41], 255).unwrap();
+        let g = windy_grass_glow(637, [0.41, 0.41, 0.41], 1.0, 255).unwrap();
         let expected = 141.0f32 / 255.0;
         for ch in 0..3 {
             assert!(
@@ -2716,8 +2733,53 @@ mod tests {
             );
         }
         // The clamp: a float above 1 clamps to 255 before the lerp -> white.
-        let g_hi = windy_grass_glow(637, [1.25, 1.25, 1.25], 255).unwrap();
+        let g_hi = windy_grass_glow(637, [1.25, 1.25, 1.25], 1.0, 255).unwrap();
         assert!((g_hi.color[0] - 1.0).abs() < 1e-5);
+    }
+
+    /// C0954 / `TileDrawing.cs:6189`, `Lighting.cs:230`: the 637 glow colour
+    /// is `Lerp(White, Lighting.GetColor(x,y), 0.75)`, whose bytes include
+    /// GlobalBrightness — the drain seam's `global_brightness` must feed
+    /// `tile_light_bytes` before the lerp (a raw 0.8 at brightness 0.8 is
+    /// byte 163 -> 186, not 204).
+    #[test]
+    fn a5_c0954_windy_grass_glow_applies_global_brightness() {
+        let g = windy_grass_glow(637, [0.8, 0.8, 0.8], 0.8, 255).unwrap();
+        let expected = 186.0f32 / 255.0;
+        for ch in 0..3 {
+            assert!(
+                (g.color[ch] - expected).abs() < 1e-5,
+                "channel {ch}: expected {expected} (byte 186), got {}",
+                g.color[ch]
+            );
+        }
+        // Default GlobalBrightness 1.2: (int)(0.5 * 1.2 * 255) = 153,
+        // Lerp(255, 153, 0.75) = 178.5 -> 178.
+        let g12 = windy_grass_glow(637, [0.5, 0.5, 0.5], 1.2, 255).unwrap();
+        let expected12 = 178.0f32 / 255.0;
+        for ch in 0..3 {
+            assert!(
+                (g12.color[ch] - expected12).abs() < 1e-5,
+                "channel {ch}: expected {expected12} (byte 178), got {}",
+                g12.color[ch]
+            );
+        }
+        // The seam default is the live 1.2 and drain_grass threads it in.
+        let src = include_str!("tile_drains.rs");
+        let src = src.replace("\r\n", "\n");
+        let grass = &src[src.find("pub(crate) fn drain_grass(").unwrap()..];
+        let grass = &grass[..grass.find("fn moss_glow_color(").unwrap()];
+        assert!(
+            grass.contains("seam.global_brightness()")
+                && grass.contains("windy_grass_glow(kind, base, brightness, seam.mouse_text_color())"),
+            "drain_grass must pass the seam's GlobalBrightness into the 637 glow"
+        );
+        let plain = PlainLight;
+        assert_eq!(
+            plain.global_brightness(),
+            tr_core::lighting::GLOBAL_BRIGHTNESS,
+            "default seam brightness is the live GlobalBrightness (1.2)"
+        );
     }
 
     /// Witness: the 493 golf-flag flip (`TileDrawing.cs:9174-9188`) — the

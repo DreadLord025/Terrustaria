@@ -252,8 +252,7 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
     }
     // `:60844-60898` — expert / type-586 upward re-hop (velocity.Y == 0f in
     // the C# = grounded here; the player box is the tracked target_rect).
-    let expert = matches!(world.game_mode, 1 | 2)
-        || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let expert = crate::npc::npc_expert_mode(world);
     if npc.on_ground && (expert || cs == 586) {
         let (rx, ry, rw, rh) = npc.target_rect;
         let (px, py, pw, ph) = (rx as f32, ry as f32, rw as f32, rh as f32);
@@ -773,13 +772,14 @@ pub fn run_ai3_ladder(
             .difficulty_damage
             .unwrap_or_else(|| npc.kind.contact_damage()),
         // `Main.expertMode` (`Main.cs:2899`: `Difficulty >= GameDifficultyLevel.Expert`)
-        // — `Main.Difficulty` (`:2905-2924`) maps GameMode 1→Expert, 2→Master
-        // and then does `if (getGoodWorld) num++`, so For The Worthy bumps a
-        // Classic world into Expert (the `:59052` 489 row's half) — plus
+        // — `Main.Difficulty` (`:2905-2924`) maps GameMode 1→Expert, 2→Master,
+        // the Journey slider override (`World::difficulty_override`) wins when
+        // present and then `if (getGoodWorld) num++`, so For The Worthy bumps a
+        // Classic world into Expert (the `:59052` 489 row's half). Shared with
+        // `npc::npc_expert_mode` so the override is honoured (C0305) — plus
         // `Main.remixWorld` (`World.seeds`' `SeedFlags::REMIX` bit), the other
         // world flag the 181/489 ladder rows read (`NPC.cs:57608-57612`, `:58372`).
-        expert: matches!(world.game_mode, 1 | 2)
-            || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+        expert: crate::npc::npc_expert_mode(world),
         remix: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
     };
     let Some(((vx, vy), fx)) = crate::npc_ai3_speeds::apply_ladder(&mut ctx) else {
@@ -1727,11 +1727,9 @@ fn eos_world_pair(id: i32, world: &World, max_speed: f32, accel: f32) -> (f32, f
     let mut max_speed = max_speed;
     let mut accel = accel;
     // `:50905-50908` — `if (type == 6 && Main.expertMode) num2 = 0.035f;`
-    // with the `Main.Difficulty` mapping above (`Main.cs:2905-2923`).
-    if id == 6
-        && (matches!(world.game_mode, 1 | 2)
-            || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY))
-    {
+    // with the `Main.Difficulty` mapping above (`Main.cs:2905-2923`, Journey
+    // slider override included via `npc::npc_expert_mode`, C0305).
+    if id == 6 && crate::npc::npc_expert_mode(world) {
         accel = 0.035;
     }
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
@@ -4048,6 +4046,27 @@ mod tests {
         let (dx, _, _, wet, flavored) = run(Some(LiquidKind::Shimmer));
         assert!(wet && flavored, "shimmer latch");
         assert!((dx - 2.0 * 0.375).abs() < 1e-4, "shimmer dx {dx}");
+    }
+
+    /// C0305 / `Main.cs:2899-2911` — the Journey enemy-difficulty override is
+    /// part of `Main.expertMode`, so the AI_003 gates (Eater of Souls 6 accel,
+    /// the 489 ladder row and the 586 re-hop) must read `npc_expert_mode`
+    /// instead of `game_mode | FOR_THE_WORTHY`.
+    #[test]
+    fn a5_c0305_journey_override_drives_ai3_expert_gates() {
+        let mut w = ground();
+        w.game_mode = 3; // Journey
+        w.difficulty_override = Some(2.0); // slider >= Expert
+        assert_eq!(eos_world_pair(6, &w, 4.0, 0.02), (4.0, 0.035));
+        w.difficulty_override = Some(1.0);
+        assert_eq!(eos_world_pair(6, &w, 4.0, 0.02), (4.0, 0.02));
+        // The ladder context carries the same truth.
+        let mut npc = Npc::new(NpcKind::Zombie, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
+        let _ = run_ai3_ladder(&mut npc, &w, 60.0 * 16.0, 119.0 * 16.0, 0.4, false);
+        let src = include_str!("npc_ai.rs");
+        let stale = ["matches!(world.game_mode, 1", " | 2)"].concat();
+        assert!(!src.contains(&stale), "stale expert gate");
+        assert!(src.matches("crate::npc::npc_expert_mode(world)").count() >= 3);
     }
 }
 

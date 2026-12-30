@@ -12,7 +12,10 @@
 //! The draw is a depth-sandwich member (`SkyManager.DrawToDepth`): balloons
 //! span depths 1.6..3.35 and ride the sky pass's per-depth boundaries
 //! (`draw_balloons_band`, threaded through `draw_sky`/`AmbiencePass` — the
-//! f40 `lantern_sky` shape, W4-c39 exec per research/114 §1e). The lantern
+//! f40 `lantern_sky` shape, W4-c39 exec per research/114 §1e). The same band
+//! dispatcher carries `MoonLordSky.Draw`'s full-screen black overlay
+//! (`draw_moon_lord_band`, C0023/C0024): the boss intensity from
+//! `SceneMetrics.MoonLordSkyIntensity` and the `MonolithMoonLord` fade. The lantern
 //! half was folded into f40's `render/lantern_sky.rs` at the merge
 //! (research/114 §1b), which is the port's single LanternSky; only its
 //! tint helpers remain here because the c39 witnesses pin them.
@@ -70,6 +73,11 @@ pub(crate) struct EventSkies {
     /// `Activate` pins `_fadeOpacity = 1` and `Deactivate` zeroes it
     /// (`MoonLordSky.cs:77-97`), so its cloud factor is a hard 0 while active.
     boss_moon_lord_active: bool,
+    /// `SceneMetrics.MoonLordSkyIntensity` (`SceneMetrics.cs:299-310`) of the
+    /// latest [`Self::manage_cloud_skies`] scan: the boss `MoonLordSky`'s
+    /// `GetIntensity()` (`MoonLordSky.cs:43-55`) at draw time, where the
+    /// `SceneMetrics` is not threaded (`draw_moon_lord_band`).
+    boss_moon_lord_intensity: f32,
 }
 
 impl Default for EventSkies {
@@ -93,6 +101,7 @@ impl EventSkies {
             cloud_active: [false; 9],
             cloud_fade: [0.0; 9],
             boss_moon_lord_active: false,
+            boss_moon_lord_intensity: 0.0,
         }
     }
 
@@ -295,6 +304,10 @@ impl EventSkies {
             .closest_npc_position
             .get(398)
             .is_some_and(|p| *p != [0.0, 0.0]);
+        // `MoonLordSky.cs:49-54`: the non-for-player intensity is
+        // `SceneMetrics.MoonLordSkyIntensity ?? 0f`. Cache it from the same
+        // scan for the draw band, which receives no `SceneMetrics`.
+        self.boss_moon_lord_intensity = metrics.moon_lord_sky_intensity().unwrap_or(0.0);
     }
 
     /// `SkyManager.Update` (`SkyManager.cs:24-46`)'s per-iteration walk over
@@ -365,6 +378,22 @@ impl EventSkies {
             moon_lord_monolith,
             moon_lord_boss,
         }
+    }
+
+    /// `MoonLordSky.GetIntensity` (`MoonLordSky.cs:43-55`) for the two Moon
+    /// Lord sky instances at draw time, `(MonolithMoonLord, MoonLord)`. The
+    /// for-player monolith arm is its `_fadeOpacity` (`cloud_fade[8]`); the
+    /// boss arm is the `SceneMetrics.MoonLordSkyIntensity` cached by the latest
+    /// [`Self::manage_cloud_skies`] scan (0 when the metric is absent). `None`
+    /// while the instance is outside `_activeSkies` (`_isActive` false and fade
+    /// <= 0.001, `MoonLordSky.cs:105-112`).
+    pub(crate) fn moon_lord_draw_intensities(&self) -> (Option<f32>, Option<f32>) {
+        let monolith =
+            (self.cloud_active[8] || self.cloud_fade[8] > 0.001).then_some(self.cloud_fade[8]);
+        let boss = self
+            .boss_moon_lord_active
+            .then_some(self.boss_moon_lord_intensity);
+        (monolith, boss)
     }
 
     /// `AnActiveSkyConflictsWithAmbience` (`AmbientSky.cs:1362-1369`):
@@ -528,9 +557,79 @@ fn balloon_in_screen(pos: Vec2, logical: Vec2) -> bool {
         || py >= -1000 + (logical.y as i32 + 1000))
 }
 
-/// `PartySky.Draw` (`PartySky.cs:171-245`): the depth-parallax balloons, the
-/// sky-colour tint and the 3x3 animated grid, drawn as ONE `DrawToDepth`
-/// band `[min_depth, max_depth)`. W4-c39 exec (research/114 §1e follow-up
+/// `MoonLordSky.Draw`'s depth-band gate (`MoonLordSky.cs:65`):
+/// `if (maxDepth >= 0f && minDepth < 0f)`. Every `DrawToDepth` boundary the
+/// sky pass emits is above depth 0, so in practice this is the
+/// `DrawRemainingDepth` flush (`[float.MinValue, _lastDepth]`,
+/// `SkyManager.cs:70-74`).
+fn moon_lord_band_active(min_depth: f32, max_depth: f32) -> bool {
+    max_depth >= 0.0 && min_depth < 0.0
+}
+
+/// `Color.Black * intensity` (`MoonLordSky.cs:68`): XNA's `Color * float`
+/// truncates every channel to a byte (clamped) — rgb stay 0 and
+/// `alpha = (int)(255 * intensity)`. `alpha == 0` is `Color.Transparent` and
+/// draws nothing.
+fn moon_lord_overlay_alpha(intensity: f32) -> u8 {
+    (255.0 * intensity.clamp(0.0, 1.0)) as i32 as u8
+}
+
+/// `MoonLordSky.Draw` (`MoonLordSky.cs:63-70`): in the band spanning depth 0
+/// draw `TextureAssets.BlackTile` over the logical screen with
+/// `Color.Black * GetIntensity()` for each active Moon Lord sky — the boss
+/// `MoonLord` (`SceneMetrics.MoonLordSkyIntensity`) and the for-player
+/// `MonolithMoonLord` (`_fadeOpacity`). The overlay rides the `event_skies`
+/// band dispatcher ([`draw_balloons_band`]), which the sky pass calls at
+/// every `SkyManager.DrawToDepth` boundary and at the `DrawRemainingDepth`
+/// flush (`render/sky.rs`, `render/bg.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_moon_lord_band(
+    r: &mut tr_render::SpriteRenderer,
+    skies: &EventSkies,
+    lookups: &crate::assets::Lookups,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    min_depth: f32,
+    max_depth: f32,
+) {
+    if !moon_lord_band_active(min_depth, max_depth) {
+        return;
+    }
+    let (monolith, boss) = skies.moon_lord_draw_intensities();
+    // `SkyManager.DrawDepthRange` (`SkyManager.cs:62-68`) walks `_activeSkies`
+    // in activation order (`SceneState.cs:109` boss, `:115` monolith); both
+    // draw the same black `BlackTile` quad, so paint each active one.
+    let uv = lookups.black_tile.as_ref().map_or_else(
+        || r.white_uv(),
+        |t| crate::assets::uv_rect(t, lookups.atlas_size, 0, 0, t.width, t.height),
+    );
+    for intensity in [boss, monolith].into_iter().flatten() {
+        let alpha = moon_lord_overlay_alpha(intensity);
+        if alpha == 0 {
+            continue; // `Color.Transparent` draws nothing
+        }
+        // `new Rectangle(0, 0, Main.screenWidth, Main.screenHeight)` in the
+        // background pass' logical px (`push_screen` lifts by zoom, the
+        // `draw_change_overlay` full-screen form).
+        crate::render::bg::push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [0.0, 0.0],
+            [screen.x, screen.y],
+            uv,
+            [0.0, 0.0, 0.0, alpha as f32 / 255.0],
+        );
+    }
+}
+
+/// The event skies' `SkyManager` band dispatcher: `MoonLordSky.Draw`
+/// ([`draw_moon_lord_band`], C0023/C0024) plus `PartySky.Draw`
+/// (`PartySky.cs:171-245`): the depth-parallax balloons, the sky-colour tint
+/// and the 3x3 animated grid, drawn as ONE `DrawToDepth` band
+/// `[min_depth, max_depth)`. W4-c39 exec (research/114 §1e follow-up
 /// 1): the balloons ride the SAME `SkyManager` depth tracker as the
 /// ambience (the f40 `lantern_sky` shape) — the `num`/`num2` index walk
 /// (`:185-198`) culls to the band, so the near balloons draw in front of
@@ -559,6 +658,12 @@ pub(crate) fn draw_balloons_band(
     min_depth: f32,
     max_depth: f32,
 ) {
+    // C0023/C0024: `MoonLordSky.Draw` (`MoonLordSky.cs:63-70`) rides this same
+    // `SkyManager.DrawDepthRange` band walk (called at every `DrawToDepth`
+    // boundary and at the `DrawRemainingDepth` flush): the band spanning depth
+    // 0 paints the full-screen black overlay. Runs before the party gate so
+    // the Moon Lord fight darkens the background with no party skies active.
+    draw_moon_lord_band(r, skies, lookups, camera, zoom, screen, min_depth, max_depth);
     // `:182`: the underground / menu / opacity gate. `Main.screenPosition.Y`
     // is the bg pass' logical view top-left (`origin.y`).
     if !skies.party_draw_visible(origin.y, surface_px, game_menu) {
@@ -1010,5 +1115,106 @@ mod tests {
         assert_eq!(snap.moon_lord_boss, None);
         assert_eq!(snap.moon_lord_monolith, Some(0.012), "fade tail still active");
         assert!((snap.pillar_fades[4] - 0.002).abs() < 1e-6, "fade tail still active");
+    }
+
+    /// C0023 — `MoonLordSky.Draw` (`MoonLordSky.cs:63-70`) paints the black
+    /// `BlackTile` quad only in the depth band `maxDepth >= 0f && minDepth < 0f`
+    /// with `Color.Black * GetIntensity()`: the boss intensity is
+    /// `SceneMetrics.MoonLordSkyIntensity` (`SceneMetrics.cs:299-310`), the
+    /// for-player `MonolithMoonLord` intensity is its `_fadeOpacity`.
+    #[test]
+    fn a5_c0023_moon_lord_overlay_uses_the_depth_zero_band_and_get_intensity() {
+        // Band gate `maxDepth >= 0f && minDepth < 0f` (strict on min, inclusive on max).
+        assert!(moon_lord_band_active(f32::NEG_INFINITY, 3.0), "DrawRemainingDepth crosses 0");
+        assert!(moon_lord_band_active(f32::NEG_INFINITY, f32::INFINITY), "full-range Draw");
+        assert!(moon_lord_band_active(-0.5, 0.0), "maxDepth == 0 passes");
+        assert!(!moon_lord_band_active(0.0, 3.0), "minDepth == 0 does not");
+        assert!(!moon_lord_band_active(-2.0, -0.5), "maxDepth < 0 does not");
+        assert!(!moon_lord_band_active(1.0, 3.0), "ordinary sky band does not");
+
+        // `Color.Black * intensity`: `(int)(255 * intensity)` alpha, rgb 0.
+        assert_eq!(moon_lord_overlay_alpha(1.0), 255);
+        assert_eq!(moon_lord_overlay_alpha(0.5), 127, "255*0.5=127.5 truncates");
+        assert_eq!(moon_lord_overlay_alpha(0.0), 0, "Color.Transparent draws nothing");
+        assert_eq!(moon_lord_overlay_alpha(0.012), 3, "255*0.012=3.06 truncates");
+
+        let mut m = tr_core::scene::SceneMetrics::new();
+        m.center = [0.0, 0.0];
+        let mut skies = EventSkies::new(7);
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert_eq!(skies.moon_lord_draw_intensities(), (None, None));
+
+        // Boss: 4500 px from the scan centre → 1 - SmoothStep(3000, 6000, 4500) = 0.5.
+        m.closest_npc_position[398] = [4500.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        let (monolith, boss) = skies.moon_lord_draw_intensities();
+        assert_eq!(monolith, None);
+        assert_eq!(boss, Some(0.5));
+        // Within 3000 px → 1.0; beyond 6000 px → 0.0 (alpha 0 draws nothing).
+        m.closest_npc_position[398] = [100.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert_eq!(skies.moon_lord_draw_intensities().1, Some(1.0));
+        m.closest_npc_position[398] = [9000.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert_eq!(skies.moon_lord_draw_intensities().1, Some(0.0));
+        assert_eq!(moon_lord_overlay_alpha(0.0), 0);
+
+        // MonolithMoonLord (`cloud_fade[8]`): `_fadeOpacity` from Activate's 0.002.
+        m.closest_npc_position[398] = [0.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert_eq!(skies.moon_lord_draw_intensities(), (None, None), "boss cleared");
+        skies.manage_cloud_skies(&m, [false, false, false, false, true]);
+        assert_eq!(skies.moon_lord_draw_intensities().0, Some(0.002), "Activate reset");
+        skies.update_cloud_skies();
+        let (monolith, boss) = skies.moon_lord_draw_intensities();
+        assert_eq!(monolith, Some(0.012));
+        assert_eq!(boss, None);
+        // Deactivated: the fade tail stays in `_activeSkies` while > 0.001.
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert_eq!(skies.moon_lord_draw_intensities().0, Some(0.012));
+        skies.cloud_fade[8] = 0.001;
+        assert_eq!(skies.moon_lord_draw_intensities().0, None);
+    }
+
+    /// C0024 — the `MoonLordSky.Draw` black overlay is wired into the sky draw
+    /// path: the event-skies band dispatcher (`draw_balloons_band`, called at
+    /// every `SkyManager.DrawToDepth` boundary and at the `DrawRemainingDepth`
+    /// flush in `render/sky.rs` / `render/bg.rs`) draws it before the party
+    /// gate, over the logical screen, with `BlackTile` and the byte-truncated
+    /// `Color.Black * intensity` alpha.
+    #[test]
+    fn a5_c0024_moon_lord_black_overlay_is_wired_into_the_sky_band_dispatcher() {
+        let src = include_str!("event_skies.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw_balloons_band(").expect("dispatcher");
+        let rest = &src[at..];
+        let body = &rest[..rest.find("\n}\n").expect("end of dispatcher")];
+        let overlay_call = [
+            "draw_moon_lord_",
+            "band(r, skies, lookups, camera, zoom, screen, min_depth, max_depth);",
+        ]
+        .concat();
+        let call_at = body.find(&overlay_call).expect("MoonLordSky.Draw band call");
+        let gate_at = body.find("skies.party_draw_visible(").expect("party gate");
+        assert!(call_at < gate_at, "overlay draws before the party gate early-return");
+        // `MoonLordSky.Draw` body: band gate, logical full screen, BlackTile, black alpha.
+        let ml_at = src
+            .find("pub(crate) fn draw_moon_lord_band(")
+            .expect("MoonLordSky.Draw port");
+        let rest = &src[ml_at..];
+        let ml = &rest[..rest.find("\n}\n").expect("end of draw_moon_lord_band")];
+        assert!(ml.contains("moon_lord_band_active(min_depth, max_depth)"));
+        assert!(ml.contains("skies.moon_lord_draw_intensities()"));
+        assert!(ml.contains("lookups.black_tile"));
+        assert!(ml.contains("crate::render::bg::push_screen("));
+        assert!(ml.contains("[0.0, 0.0, 0.0, alpha as f32 / 255.0]"));
+        assert!(ml.contains("[screen.x, screen.y]"), "full logical screen rect");
+        // Band gate mirrors `maxDepth >= 0f && minDepth < 0f` (`MoonLordSky.cs:65`).
+        let gate = [
+            "fn moon_lord_band_active(min_depth: f32, max_depth: f32) -> bool {\n",
+            "    max_depth >= 0.0 && min_depth < 0.0\n",
+            "}",
+        ]
+        .concat();
+        assert!(src.contains(&gate), "Draw depth gate verbatim");
     }
 }

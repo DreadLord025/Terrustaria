@@ -251,9 +251,11 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
         return cake_chat(ctx);
     }
     let flags = Flags::scan(ctx.npcs);
-    // `NPC.homeless` — the port's `Npc` keeps the home as `Option`, so
-    // "homeless" is "no home assigned" (`NPC.cs:6557`).
-    let homeless = npc.homeless || npc.home.is_none();
+    // `NPC.homeless` (`NPC.cs:6557`) is its own flag: a fresh/sentinel NPC
+    // with `home == None` and `homeless == false` is NOT homeless
+    // (happiness.rs A08-0068; `NPC.cs:95536`/`:95593`/`:95686` read only the
+    // field). Do not fold `home.is_none()` in (AUDIT-5 C0329).
+    let homeless = npc.homeless;
     let ty = npc.kind.cs_id();
     match npc.kind {
         NpcKind::Merchant => merchant(ctx, &flags),
@@ -1809,7 +1811,12 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the Party Girl answers the cake line");
-        assert!(text.contains("cake"), "the cake line: {text}");
+        assert!(
+            text == crate::lang::text("PartyGirlSpecialText.Cake1")
+                || text == crate::lang::text("PartyGirlSpecialText.Cake2")
+                || text == crate::lang::text("PartyGirlSpecialText.Cake3"),
+            "the cake line: {text}"
+        );
         assert!(!app.world_events.free_cake, "NPC.freeCake = false (`:60`)");
         assert!(!app.npcs[0].next_dialogue, "the row is consumed");
         assert!(
@@ -1851,17 +1858,20 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the cake dialogue answers");
-        // `flow_app`'s world-load `AmbienceServer` ctor already paid
-        // `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
-        // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`), so the
-        // text draw is the stream's second value.
+        // `flow_app` already paid the world-load `weatherCounter` draw
+        // (`WorldFile.cs:777`, A09-0072) and the `AmbienceServer` ctor
+        // `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`), and the cake
+        // gift's QuickSpawnItem fill plays the `GetItem` chime with its
+        // `Next(-10, 11)` pitch draw (C0595) BEFORE the text draw.
         let mut stream = tr_core::UnifiedRandom::new(0);
+        stream.next_range(3600, 18000); // the world-load weatherCounter arm
         stream.next_range(600, 7200); // the world-load ambience re-arm
+        stream.next_range(-10, 11); // the QuickSpawnItem GetItem pitch
         let n = stream.next_range(1, 4);
         assert_eq!(
             text,
             crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}")),
-            "the Next(1, 4) text draw rides the global stream after the world-load draw"
+            "the Next(1, 4) text draw rides the global stream after the world-load and pickup draws"
         );
         assert!(!app.world_events.free_cake, "`:51` clears the latch");
         assert_eq!(app.inventory[0].kind, 3750, "the hotbar forward pass");
@@ -2509,17 +2519,20 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the cake dialogue answers");
-        // `flow_app`'s world-load `AmbienceServer` ctor already paid
-        // `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
-        // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`), so the
-        // text draw is the stream's second value.
+        // `flow_app` already paid the world-load `weatherCounter` draw
+        // (`WorldFile.cs:777`, A09-0072) and the `AmbienceServer` ctor
+        // `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`), and the cake
+        // gift's QuickSpawnItem fill plays the `GetItem` chime with its
+        // `Next(-10, 11)` pitch draw (C0595) BEFORE the text draw.
         let mut stream = tr_core::UnifiedRandom::new(0);
+        stream.next_range(3600, 18000); // the world-load weatherCounter arm
         stream.next_range(600, 7200); // the world-load ambience re-arm
+        stream.next_range(-10, 11); // the QuickSpawnItem GetItem pitch
         let n = stream.next_range(1, 4);
         assert_eq!(
             text,
             crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}")),
-            "the Next(1, 4) text draw rides the global stream after the world-load draw"
+            "the Next(1, 4) text draw rides the global stream after the world-load and pickup draws"
         );
         assert!(!app.world_events.free_cake, "`:51` clears the latch");
         assert_eq!(app.inventory[0].kind, 3750, "the hotbar forward pass");
@@ -2959,6 +2972,43 @@ mod tests {
                 "{kind:?}: reverse index 0 = the LAST row"
             );
             assert_eq!(*log.borrow(), vec![rows], "{kind:?}: one Next(count), no events");
+        }
+    }
+
+    /// AUDIT-5 C0329 / `NPC.cs:6557`: homelessness is the `NPC.homeless`
+    /// field alone, not `home == None`. A fresh/sentinel NPC (home None,
+    /// homeless false) must take the housed Goblin/Wizard/Mechanic ladders,
+    /// not the homeless dialog lines (`:95536`/`:95593`/`:95686`); the flag
+    /// itself still selects those lines.
+    #[test]
+    fn a5_c0329_homeless_flag_is_not_home_none() {
+        init_lang();
+        let cases = [
+            (NpcKind::GoblinTinkerer, 132, 121),
+            (NpcKind::Wizard, 151, 138),
+            (NpcKind::Mechanic, 167, 157),
+        ];
+        for (kind, housed_line, homeless_line) in cases {
+            let fresh = npc(kind);
+            assert!(fresh.home.is_none() && !fresh.homeless, "sentinel state");
+            let npcs = [fresh];
+            let mut rng = draws(&[0]);
+            let mut ctx = context(&npcs, &mut rng);
+            assert_eq!(
+                get_chat(&npcs[0], &mut ctx),
+                crate::lang::dialog(housed_line),
+                "{kind:?}: home None + homeless false takes the housed ladder"
+            );
+            let mut h = npc(kind);
+            h.homeless = true;
+            let npcs_h = [h];
+            let mut rng_h = draws(&[0]);
+            let mut ctx_h = context(&npcs_h, &mut rng_h);
+            assert_eq!(
+                get_chat(&npcs_h[0], &mut ctx_h),
+                crate::lang::dialog(homeless_line),
+                "{kind:?}: the homeless flag still selects the homeless line"
+            );
         }
     }
 }

@@ -215,72 +215,10 @@ pub fn update_buff_frame(
     debuff_e.thorns = p.thorns; // the Dryad's Ward clamp is per-slot sequential
 
     let underworld = (world.height - 200) as f32; // Main.UnderworldLayer
-    // Snapshot the owned-projectile counts: the contexts borrow them, and the
-    // loop below mutates `p` (a live borrow of `p.owned_projectile_counts`
-    // would conflict). The recount ran at the seam (`update_projectile_caches`);
-    // the pet spawns this pass makes do not change the counts the arms read
-    // (the C# reads the same per-tick recount snapshot).
-    let owned_counts = p.owned_projectile_counts.to_vec();
-    let status_ctx = StatusEffectContext {
-        owned_projectile_counts: &owned_counts,
-        day_time: inputs.day_time,
-        // `wolfAcc` (`Player.cs:2330`): the Moon Charm / Moon Shell /
-        // Celestial Shell grant (`:15283-15290`/`:15235-15244`/`:15503-15512`,
-        // W4-f12 gap 3). The equip pass arms it before this frame; the
-        // `:25786` clear runs at the merman-derivation tail AFTER the buff
-        // scan, so the flag is live here (the Werewolf 28 gate reads it).
-        wolf_acc: p.wolf_acc,
-        merman: p.merman,
-        shimmer_wet: p.shimmer_wet,
-        x: p.x,
-        y: p.y,
-        width: p.width as i32,
-        height: p.height as i32,
-        underworld_layer: underworld,
-        solid3: inputs.solid3,
-    };
-
-    // Crystal Leaf (60) witness walk (`:11738-11748`) needs the slot-ordered
-    // `(active, owner, kind)` view of the 1000-slot pool; snapshot it only
-    // when 60 is on the bar (60 is not MISC_DISPATCHed, so the live path
-    // allocates nothing and the status module owns the real walk).
-    let crystal_pool: Vec<(bool, u8, u16)> = if p.buffs.buff_type.contains(&60) {
-        pool.slots()
-            .iter()
-            .map(|s| (s.active, s.owner, s.kind))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     // A01-0033 — the fairy arm's `head/body/legs` check (`Player.cs:11357`)
     // reads the DISPLAYED trio (`PlayerFrame`): social fallback + the
     // werewolf/merman/face overrides, not the raw functional slots.
     let (armor_head, armor_body, armor_legs) = displayed_armor(p);
-    let misc_ctx = MiscEffectContext {
-        owned_projectile_counts: &owned_counts,
-        projectiles: &crystal_pool,
-        day_time: inputs.day_time,
-        // The misc module's 28 arm is NOT dispatched (the status module owns
-        // it), so this flag is read by no dispatched arm — kept faithful to
-        // the live field for the module's own witnesses.
-        wolf_acc: p.wolf_acc,
-        merman: p.merman,
-        held_item_type: inputs.held_item_type,
-        armor_head,
-        armor_body,
-        armor_legs,
-        lava_wet: p.lava_wet,
-        shimmer_wet: p.shimmer_wet,
-        x: p.x,
-        y: p.y,
-        width: p.width as i32,
-        height: p.height as i32,
-        direction: p.facing,
-        vy: p.vy,
-        underworld_layer: underworld,
-        solid3: inputs.solid3,
-    };
     // This pass draws nothing (Rabid 148 is accessory-owned and skipped), so a
     // scratch stream is safe -- the misc module's only draw is that arm.
     let mut misc_rng = tr_core::UnifiedRandom::default();
@@ -442,10 +380,7 @@ pub fn update_buff_frame(
         }
 
         // Ids the live passes own -- the chain leaves the slot alone here.
-        if INLINE_OWNED.contains(&buff)
-            || ACCESSORY_OWNED.contains(&buff)
-            || SUMMON_OWNED.contains(&buff)
-        {
+        if owned_by_live_pass(buff) {
             j += 1;
             continue;
         }
@@ -537,8 +472,29 @@ pub fn update_buff_frame(
             }
         } else {
             // The status/misc blocks: per-slot accumulators (the arms delete /
-            // pin the CURRENT slot, so the fold runs immediately).
+            // pin the CURRENT slot, so the fold runs immediately). The contexts
+            // borrow `p.owned_projectile_counts` live for the duration of the
+            // arm call only (C# reads the array directly, no per-tick clone);
+            // the borrow ends before `apply_*_slot` mutates `p`.
             let mut status_e = StatusEffects::default();
+            let status_ctx = StatusEffectContext {
+                owned_projectile_counts: &p.owned_projectile_counts,
+                day_time: inputs.day_time,
+                // `wolfAcc` (`Player.cs:2330`): the Moon Charm / Moon Shell /
+                // Celestial Shell grant (`:15283-15290`/`:15235-15244`/`:15503-15512`,
+                // W4-f12 gap 3). The equip pass arms it before this frame; the
+                // `:25786` clear runs at the merman-derivation tail AFTER the buff
+                // scan, so the flag is live here (the Werewolf 28 gate reads it).
+                wolf_acc: p.wolf_acc,
+                merman: p.merman,
+                shimmer_wet: p.shimmer_wet,
+                x: p.x,
+                y: p.y,
+                width: p.width as i32,
+                height: p.height as i32,
+                underworld_layer: underworld,
+                solid3: inputs.solid3,
+            };
             if apply_status_effect_arm(&mut status_e, &status_ctx, buff, time) {
                 next = apply_status_slot(p, pool, &status_e, j);
             } else if MISC_DISPATCH.contains(&buff) {
@@ -546,8 +502,35 @@ pub fn update_buff_frame(
                 // pass do NOT own: the DoT flag arms + Wet (103). The misc
                 // module owns many other ids (pets/mounts/fed/flasks/Werewolf/
                 // Shimmering/Tipsy) that are already live elsewhere -- they are
-                // NOT dispatched here (no double grant).
+                // NOT dispatched here (no double grant). None of the dispatched
+                // arms reads `projectiles` (only the undispached Crystal Leaf
+                // 60 arm does; the status module owns its live pool walk), so
+                // the context gets an empty slice with no pool snapshot.
                 let mut misc_e = MiscEffects::default();
+                let misc_ctx = MiscEffectContext {
+                    owned_projectile_counts: &p.owned_projectile_counts,
+                    projectiles: &[],
+                    day_time: inputs.day_time,
+                    // The misc module's 28 arm is NOT dispatched (the status module owns
+                    // it), so this flag is read by no dispatched arm — kept faithful to
+                    // the live field for the module's own witnesses.
+                    wolf_acc: p.wolf_acc,
+                    merman: p.merman,
+                    held_item_type: inputs.held_item_type,
+                    armor_head,
+                    armor_body,
+                    armor_legs,
+                    lava_wet: p.lava_wet,
+                    shimmer_wet: p.shimmer_wet,
+                    x: p.x,
+                    y: p.y,
+                    width: p.width as i32,
+                    height: p.height as i32,
+                    direction: p.facing,
+                    vy: p.vy,
+                    underworld_layer: underworld,
+                    solid3: inputs.solid3,
+                };
                 if apply_misc_effect_arm(&mut misc_e, &misc_ctx, &mut misc_rng, buff, time) {
                     next = apply_misc_slot(p, pool, &misc_e, j);
                 }
@@ -581,6 +564,15 @@ pub fn update_buff_frame(
     if frame_e.luck_needs_sync {
         p.luck_needs_sync = true;
     }
+}
+
+/// The ids the live passes own (`INLINE_OWNED` / `ACCESSORY_OWNED` /
+/// `SUMMON_OWNED`, all kept sorted) via a binary search instead of three
+/// linear `contains` scans per buff slot.
+fn owned_by_live_pass(buff: i32) -> bool {
+    INLINE_OWNED.binary_search(&buff).is_ok()
+        || ACCESSORY_OWNED.binary_search(&buff).is_ok()
+        || SUMMON_OWNED.binary_search(&buff).is_ok()
 }
 
 fn is_orb_id(buff: i32) -> bool {
@@ -1869,5 +1861,51 @@ mod tests {
             "Rabid +0.2 lands at the 148 slot: got {}, want {csharp}",
             p.melee_damage
         );
+    }
+
+    /// C0725 — the frame pass no longer clones `owned_projectile_counts` into
+    /// a `Vec` every tick nor snapshots the projectile pool for Crystal Leaf
+    /// 60; the arms borrow the live array / the dedupe walks the live pool.
+    #[test]
+    fn a5_c0725_buff_frame_borrows_live_counts_and_skips_pool_snapshot() {
+        for arr in [INLINE_OWNED, ACCESSORY_OWNED, SUMMON_OWNED] {
+            assert!(
+                arr.windows(2).all(|w| w[0] < w[1]),
+                "ownership tables must stay sorted for binary_search"
+            );
+        }
+        for b in 0..=400 {
+            let linear = INLINE_OWNED.contains(&b)
+                || ACCESSORY_OWNED.contains(&b)
+                || SUMMON_OWNED.contains(&b);
+            assert_eq!(owned_by_live_pass(b), linear, "buff {b}");
+        }
+
+        // Crystal Leaf (60) still dedupes through the live pool walk.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        spawn_pet_at_center(&mut pool, 226, 100.0, 100.0);
+        spawn_pet_at_center(&mut pool, 226, 100.0, 100.0);
+        p.owned_projectile_counts[226] = 2;
+        p.buffs.add_buff(60, 600);
+        run(&mut p, &mut pool);
+        let alive = pool
+            .slots()
+            .iter()
+            .filter(|s| s.active && s.kind == 226)
+            .count();
+        assert_eq!(alive, 1, "Crystal Leaf keeps exactly one owned 226");
+
+        const SRC: &str = include_str!("buff_frame_wiring.rs");
+        let prod = SRC.split("#[cfg(test)]").next().expect("production half");
+        assert!(
+            !prod.contains("p.owned_projectile_counts.to_vec()"),
+            "no per-tick owned-count Vec clone"
+        );
+        assert!(
+            !prod.contains("let crystal_pool") && !prod.contains("projectiles: &crystal_pool"),
+            "no per-tick pool snapshot for buff 60"
+        );
+        assert!(prod.contains("owned_projectile_counts: &p.owned_projectile_counts"));
     }
 }

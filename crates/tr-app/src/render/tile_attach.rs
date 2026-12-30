@@ -141,6 +141,8 @@ pub(crate) struct ShadowInputs {
     /// Threaded from the caller; `0.0` only when the shadow is run from a
     /// context without it.
     pub master_color: f32,
+    /// `TileDrawing._shouldShowInvisibleBlocks` (`show_invisible_blocks`).
+    pub show_invisible: bool,
 }
 
 /// The shadow's seam impl: real binds for the pure halves, counters for
@@ -331,7 +333,7 @@ impl<'a> ShadowSeams<'a> {
             },
             ported: CountingPorted {
                 emit_effects: inputs.allow_emit_effects,
-                show_invisible: crate::env::show_invisible(),
+                show_invisible: inputs.show_invisible,
                 biome_sight: inputs.biome_sight,
                 remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
                 ..CountingPorted::default()
@@ -559,7 +561,7 @@ impl TilePassSeams for ShadowSeams<'_> {
             &mut self.rng,
             &mut self.light_seam,
             &mut self.ported,
-            crate::env::show_invisible(),
+            self.inputs.show_invisible,
             self.inputs.disco,
             // `Main.masterColor` — the live `App.master_color` the caller
             // threads through `ShadowInputs` (a16-ta1-1).
@@ -693,6 +695,7 @@ mod tests {
             find_treasure: false,
             ice_skates: false,
             fire_walk: false,
+            show_invisible: false,
         }
     }
 

@@ -76,6 +76,16 @@ pub(crate) struct TeleportDustEnv<'a, R: DustRng> {
     pub net_mode: i32,
 }
 
+/// `Main.dust[idx]` for the blind post-writes: on the server (`Main.netMode ==
+/// 2`) `Dust.NewDust` returns 6000 before its internals (`Dust.cs:94-97`) and
+/// `SoundEngine.PlaySound` refuses before its pitch draw
+/// (`LegacySoundPlayer.cs:386-389`), but the call-site `rand` draws and the
+/// `Main.dust[6000]` post-writes still run (C0515). A scratch pool has no
+/// sentinel slot, so the write is skipped there instead of panicking.
+fn slot_mut_opt(dust: &mut DustPool, idx: usize) -> Option<&mut tr_core::particles::Dust> {
+    dust.slots_mut().get_mut(idx)
+}
+
 /// `Main.TeleportEffect` (`Main.cs:13502-13737`) — the teleport-in /
 /// teleport-out burst family, all eleven C# arms. g61's body verbatim
 /// (research/116 §1: draw-equivalent with every other lane on the shared
@@ -93,6 +103,11 @@ pub(crate) fn teleport_effect<R: DustRng>(
     other_position: Vec2,
     water_style: i32,
 ) {
+    // C0515: `Dust.cs:94-97` (`netMode == 2` returns 6000) + `PlaySound`
+    // (`LegacySoundPlayer.cs:386-389`): the server pass draws only the
+    // call-site `Main.rand` values, never the NewDust internals or the cue
+    // pitch.
+    let server = env.net_mode == 2;
     match style {
         0 | 1 => {
             // `:13506-13545` — the wizard (0: type 159, Item6) and
@@ -102,28 +117,34 @@ pub(crate) fn teleport_effect<R: DustRng>(
             // the j<10 / j<5 +0.25 bumps.
             let dust_type = if style == 0 { 159 } else { 164 };
             let sound_style = if style == 0 { 6 } else { 8 };
-            (env.play_sound)(
-                2,
-                sound_style,
-                (rect.0 + rect.2 / 2) as f32,
-                (rect.1 + rect.3 / 2) as f32,
-            );
+            if !server {
+                (env.play_sound)(
+                    2,
+                    sound_style,
+                    (rect.0 + rect.2 / 2) as f32,
+                    (rect.1 + rect.3 / 2) as f32,
+                );
+            }
             let count = ((rect.2 * rect.3 / 5) as f32 * dust_count_mult) as i32;
             for j in 0..count {
-                let idx = env.dust.new_dust(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(rect.0 as f32, rect.1 as f32),
-                    rect.2,
-                    rect.3,
-                    dust_type,
-                    0.0,
-                    0.0,
-                    0,
-                    Color::default(),
-                    1.0,
-                );
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(rect.0 as f32, rect.1 as f32),
+                        rect.2,
+                        rect.3,
+                        dust_type,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.0,
+                    )
+                };
                 let mut scale = DustRng::next_range(env.rng, 20, 70) as f32 * 0.01;
                 if j < 10 {
                     scale += 0.25;
@@ -131,7 +152,9 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 if j < 5 {
                     scale += 0.25;
                 }
-                env.dust.slot_mut(idx).scale = scale;
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.scale = scale;
+                }
             }
         }
         2 => {
@@ -141,21 +164,27 @@ pub(crate) fn teleport_effect<R: DustRng>(
             // no tweak arm (the 59..=65 band starts above it).
             let count = (50.0f32 * dust_count_mult) as i32;
             for _ in 0..count {
-                let idx = env.dust.new_dust(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(rect.0 as f32, rect.1 as f32),
-                    rect.2,
-                    rect.3,
-                    58,
-                    0.0,
-                    0.0,
-                    150,
-                    Color::new(248, 248, 255, 255),
-                    1.2,
-                );
-                env.dust.slot_mut(idx).velocity *= 0.5;
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(rect.0 as f32, rect.1 as f32),
+                        rect.2,
+                        rect.3,
+                        58,
+                        0.0,
+                        0.0,
+                        150,
+                        Color::new(248, 248, 255, 255),
+                        1.2,
+                    )
+                };
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.velocity *= 0.5;
+                }
             }
         }
         3 => {
@@ -165,49 +194,63 @@ pub(crate) fn teleport_effect<R: DustRng>(
             // bumps, one `Next(2)==0` gate whose body draws
             // Next(75,100) fadeIn then Next(25,75) scale, and the
             // unconditional ×0.8 scale tail. Item6 first.
-            (env.play_sound)(
-                2,
-                6,
-                (rect.0 + rect.2 / 2) as f32,
-                (rect.1 + rect.3 / 2) as f32,
-            );
+            if !server {
+                (env.play_sound)(
+                    2,
+                    6,
+                    (rect.0 + rect.2 / 2) as f32,
+                    (rect.1 + rect.3 / 2) as f32,
+                );
+            }
             let count = (50.0f32 * dust_count_mult) as i32;
             for _ in 0..count {
-                let idx = env.dust.new_dust(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(rect.0 as f32, rect.1 as f32),
-                    rect.2,
-                    rect.3,
-                    180,
-                    0.0,
-                    0.0,
-                    0,
-                    Color::default(),
-                    1.0,
-                );
-                env.dust.slot_mut(idx).no_gravity = true;
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(rect.0 as f32, rect.1 as f32),
+                        rect.2,
+                        rect.3,
+                        180,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.0,
+                    )
+                };
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.no_gravity = true;
+                }
                 for _ in 0..5 {
                     if DustRng::next_max(env.rng, 3) == 0 {
-                        env.dust.slot_mut(idx).velocity *= 0.75;
+                        if let Some(d) = slot_mut_opt(env.dust, idx) {
+                            d.velocity *= 0.75;
+                        }
                     }
                 }
                 for _ in 0..2 {
                     if DustRng::next_max(env.rng, 3) == 0 {
-                        let d = env.dust.slot_mut(idx);
-                        d.velocity *= 2.0;
-                        d.scale *= 1.2;
+                        if let Some(d) = slot_mut_opt(env.dust, idx) {
+                            d.velocity *= 2.0;
+                            d.scale *= 1.2;
+                        }
                     }
                 }
                 if DustRng::next_max(env.rng, 2) == 0 {
                     let fade = DustRng::next_range(env.rng, 75, 100) as f32 * 0.01;
                     let scale = DustRng::next_range(env.rng, 25, 75) as f32 * 0.01;
-                    let d = env.dust.slot_mut(idx);
-                    d.fade_in = fade;
-                    d.scale = scale;
+                    if let Some(d) = slot_mut_opt(env.dust, idx) {
+                        d.fade_in = fade;
+                        d.scale = scale;
+                    }
                 }
-                env.dust.slot_mut(idx).scale *= 0.8;
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.scale *= 0.8;
+                }
             }
         }
         4 => {
@@ -272,36 +315,43 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 (35, (50.0f32 * dust_count_mult) as i32)
             };
             for _ in 0..count {
-                let idx = env.dust.new_dust_direct(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(rect.0 as f32, rect.1 as f32),
-                    rect.2,
-                    rect.3 + 24,
-                    dust_type,
-                    0.0,
-                    0.0,
-                    0,
-                    Color::default(),
-                    1.0,
-                );
-                let d = env.dust.slot_mut(idx);
-                d.velocity.y *= 0.0;
-                d.velocity.y -= 3.5;
-                d.velocity.x *= 1.5;
-                d.scale = 0.8;
-                d.alpha = 130;
-                d.no_gravity = true;
-                d.fade_in = 1.2;
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust_direct(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(rect.0 as f32, rect.1 as f32),
+                        rect.2,
+                        rect.3 + 24,
+                        dust_type,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.0,
+                    )
+                };
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.velocity.y *= 0.0;
+                    d.velocity.y -= 3.5;
+                    d.velocity.x *= 1.5;
+                    d.scale = 0.8;
+                    d.alpha = 130;
+                    d.no_gravity = true;
+                    d.fade_in = 1.2;
+                }
             }
-            // `Rectangle.Center` is INTEGER halves (X + Width/2).
-            let cx = (rect.0 + rect.2 / 2) as f32;
-            let cy = (rect.1 + rect.3 / 2) as f32;
-            if style == 5 {
-                (env.play_sound)(19, 0, cx, cy); // PlaySound(19, .., 0)
-            } else {
-                (env.play_sound)(2, 8, cx, cy);
+            if !server {
+                // `Rectangle.Center` is INTEGER halves (X + Width/2).
+                let cx = (rect.0 + rect.2 / 2) as f32;
+                let cy = (rect.1 + rect.3 / 2) as f32;
+                if style == 5 {
+                    (env.play_sound)(19, 0, cx, cy); // PlaySound(19, .., 0)
+                } else {
+                    (env.play_sound)(2, 8, cx, cy);
+                }
             }
         }
         9 => {
@@ -310,10 +360,12 @@ pub(crate) fn teleport_effect<R: DustRng>(
             // Item6 after, at the INFLATED integer centre.
             rect = (rect.0 - 15, rect.1 - 15, rect.2 + 30, rect.3 + 30);
             let count = (100.0f32 * dust_count_mult) as i32;
-            for _ in 0..count {
-                pylon_spawn_in_world_dust(env, extra_info, rect);
+            if !server {
+                for _ in 0..count {
+                    pylon_spawn_in_world_dust(env, extra_info, rect);
+                }
+                (env.play_sound)(2, 6, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32);
             }
-            (env.play_sound)(2, 6, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32);
         }
         10 => {
             // `:13653-13691` — the Rod-of-Harmony shimmer: Inflate,
@@ -335,20 +387,24 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 let scale = 0.4 + DustRng::next_float(env.rng);
                 let hue = 0.66 + DustRng::next_float(env.rng) * 0.24;
                 let rgb = crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
-                let idx = env.dust.new_dust_direct(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(rect.0 as f32, rect.1 as f32),
-                    rect.2,
-                    rect.3,
-                    267,
-                    0.0,
-                    0.0,
-                    127,
-                    Color::new(rgb[0], rgb[1], rgb[2], rgb[3]),
-                    1.0,
-                );
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust_direct(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(rect.0 as f32, rect.1 as f32),
+                        rect.2,
+                        rect.3,
+                        267,
+                        0.0,
+                        0.0,
+                        127,
+                        Color::new(rgb[0], rgb[1], rgb[2], rgb[3]),
+                        1.0,
+                    )
+                };
                 let mut rolled = DustRng::next_range(env.rng, 20, 70) as f32 * 0.01;
                 if n < 10 {
                     rolled += 0.25;
@@ -356,13 +412,16 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 if n < 5 {
                     rolled += 0.25;
                 }
-                env.dust.slot_mut(idx).scale = rolled;
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.scale = rolled;
+                }
                 if (n as f32) < (count as f32) * 0.8 {
                     let jitter = DustRng::next_float(env.rng);
-                    env.dust.slot_mut(idx).velocity += vector * 0.1 * jitter;
+                    if let Some(d) = slot_mut_opt(env.dust, idx) {
+                        d.velocity += vector * 0.1 * jitter;
+                    }
                 }
-                {
-                    let d = env.dust.slot_mut(idx);
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
                     d.no_gravity = true;
                     d.no_light = true;
                     d.scale = scale;
@@ -370,15 +429,20 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 }
                 // `:13681-13687` — the clone guard reads the SPAWNED
                 // slot's dustIndex (the sentinel refuses).
-                if env.dust.slot(idx).dust_index != tr_core::particles::DUST_SENTINEL {
+                if env.dust.slots().get(idx).is_some_and(|d| {
+                    d.dust_index != tr_core::particles::DUST_SENTINEL
+                }) {
                     let clone = env.dust.clone_dust(env.rng, env.dust_ctx, env.world, idx);
-                    let d = env.dust.slot_mut(clone);
-                    d.scale *= 0.65;
-                    d.fade_in *= 0.65;
-                    d.color = Color::WHITE;
+                    if let Some(d) = slot_mut_opt(env.dust, clone) {
+                        d.scale *= 0.65;
+                        d.fade_in *= 0.65;
+                        d.color = Color::WHITE;
+                    }
                 }
             }
-            (env.play_sound)(2, 8, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32);
+            if !server {
+                (env.play_sound)(2, 8, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32);
+            }
         }
         11 => {
             // `:13692-13719` — the mystic-frog / shellphone hop: 50
@@ -397,24 +461,29 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 };
                 let px = rect.0 as f32 + DustRng::next_float(env.rng) * rect.2 as f32;
                 let py = rect.1 as f32 + DustRng::next_float(env.rng) * rect.3 as f32;
-                let idx = env.dust.new_dust_perfect(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(px, py),
-                    267,
-                    None,
-                    0,
-                    Color::default(),
-                    1.0,
-                );
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust_perfect(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(px, py),
+                        267,
+                        None,
+                        0,
+                        Color::default(),
+                        1.0,
+                    )
+                };
                 let scale = 0.8 + DustRng::next_float(env.rng) * 0.6;
-                let d = env.dust.slot_mut(idx);
-                d.no_gravity = true;
-                d.color = color;
-                d.velocity *= 2.0;
-                d.scale = scale;
-                d.fade_in = 0.5;
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.no_gravity = true;
+                    d.color = color;
+                    d.velocity *= 2.0;
+                    d.scale = scale;
+                    d.fade_in = 0.5;
+                }
             }
         }
         13 => {
@@ -424,32 +493,39 @@ pub(crate) fn teleport_effect<R: DustRng>(
             // argument (drawn before the allocator), a 2×2 type-27
             // box (alpha 100), velocity ×1.75, the i%3==0 ×1.5 bump,
             // noLightEmittance + noGravity.
-            (env.play_sound)(2, 8, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32);
+            if !server {
+                (env.play_sound)(2, 8, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32);
+            }
             for i in 0..21 {
                 let px = rect.0 as f32 + DustRng::next_float(env.rng) * rect.2 as f32;
                 let py = rect.1 as f32 + DustRng::next_float(env.rng) * rect.3 as f32;
                 let scale_arg = DustRng::next_range(env.rng, 1, 3) as f32;
-                let idx = env.dust.new_dust(
-                    env.rng,
-                    env.dust_ctx,
-                    env.world,
-                    Vec2::new(px, py),
-                    2,
-                    2,
-                    27,
-                    0.0,
-                    0.0,
-                    100,
-                    Color::default(),
-                    scale_arg,
-                );
-                let d = env.dust.slot_mut(idx);
-                d.velocity *= 1.75;
-                if i % 3 == 0 {
-                    d.velocity *= 1.5;
+                let idx = if server {
+                    tr_core::particles::DUST_SENTINEL
+                } else {
+                    env.dust.new_dust(
+                        env.rng,
+                        env.dust_ctx,
+                        env.world,
+                        Vec2::new(px, py),
+                        2,
+                        2,
+                        27,
+                        0.0,
+                        0.0,
+                        100,
+                        Color::default(),
+                        scale_arg,
+                    )
+                };
+                if let Some(d) = slot_mut_opt(env.dust, idx) {
+                    d.velocity *= 1.75;
+                    if i % 3 == 0 {
+                        d.velocity *= 1.5;
+                    }
+                    d.no_light_emittance = true;
+                    d.no_gravity = true;
                 }
-                d.no_light_emittance = true;
-                d.no_gravity = true;
             }
         }
         _ => {
@@ -1272,6 +1348,151 @@ mod tests {
         assert_eq!(hsl(0.12, 1.0, 0.5, 66), [255, 184, 0, 66]);
         assert_eq!(hsl(0.5, 1.0, 0.5, 66), [0, 255, 255, 66]);
         assert_eq!(hsl(0.5, 1.0, 0.75, 0), [128, 255, 255, 0]);
+    }
+
+    /// Runs one `teleport_effect` on a host (`netMode == 2`) and returns the
+    /// recorded call-site draws, the sound cues, the live-slot count and the
+    /// pool size.
+    fn run_server(
+        style: i32,
+        seed: i32,
+        mult: f32,
+        extra: i32,
+    ) -> (Vec<Draw>, Vec<(i32, i32, f32, f32)>, usize, usize) {
+        let w = air();
+        let mut dust = DustPool::new();
+        let c = ctx();
+        let mut rng = RecordingRng::new(seed);
+        let mut sounds = Vec::new();
+        {
+            let mut env = TeleportDustEnv {
+                world: &w,
+                dust: &mut dust,
+                dust_ctx: &c,
+                rng: &mut rng,
+                play_sound: &mut |a, b, x, y| sounds.push((a, b, x, y)),
+                net_mode: 2,
+            };
+            teleport_effect(
+                &mut env,
+                (100, 100, 20, 40),
+                style,
+                extra,
+                mult,
+                Vec2::new(500.0, 300.0),
+                0,
+            );
+        }
+        let active = dust.slots().iter().filter(|d| d.active).count();
+        (rng.log, sounds, active, dust.slots().len())
+    }
+
+    /// C0515 (`Dust.cs:94-97`, `LegacySoundPlayer.cs:386-389`,
+    /// `Main.cs:13506-13735`): on the server every `Dust.NewDust*` returns
+    /// 6000 before its internal block and every `PlaySound` is refused before
+    /// its pitch draw, while the call-site `rand` draws still execute in C#
+    /// order and no dust enters the host pool.
+    #[test]
+    fn a5_c0515_server_pass_skips_dust_internals_and_cues() {
+        // Styles 0/1: only the call-site Next(20,70) per dust
+        // (`Main.cs:13514`/`:13532`); Item6/Item8 refused.
+        for style in [0, 1] {
+            let (log, sounds, active, nslots) = run_server(style, 29, 0.05, 0);
+            assert!(sounds.is_empty(), "style {style}: the cue is refused");
+            assert_eq!(active, 0, "style {style}: nothing spawns on the host");
+            assert_eq!(nslots, 6001);
+            // 20*40/5 = 160, ×0.05 = 8 dust.
+            assert_eq!(log, vec![Draw::Range(20, 70); 8]);
+        }
+        // Style 2: NewDust's block and no call-site draws at all.
+        let (log, sounds, active, _) = run_server(2, 31, 0.1, 0);
+        assert!(log.is_empty() && sounds.is_empty() && active == 0);
+
+        // Style 3: the Next(3)/Next(2) gate chain still runs; the NewDust
+        // block does not.
+        let mut expect = Vec::new();
+        let mut replay = UnifiedRandom::new(31);
+        for _ in 0..5 {
+            // 50 × 0.1 = 5 dust.
+            for _ in 0..5 {
+                expect.push(Draw::Max(3));
+                let _ = replay.next_max(3);
+            }
+            for _ in 0..2 {
+                expect.push(Draw::Max(3));
+                let _ = replay.next_max(3);
+            }
+            expect.push(Draw::Max(2));
+            if replay.next_max(2) == 0 {
+                expect.push(Draw::Range(75, 100));
+                expect.push(Draw::Range(25, 75));
+                let _ = replay.next_range(75, 100);
+                let _ = replay.next_range(25, 75);
+            }
+        }
+        let (log, sounds, active, _) = run_server(3, 31, 0.1, 0);
+        assert_eq!(log, expect, "style 3: call-site gate chain only");
+        assert!(sounds.is_empty() && active == 0);
+
+        // Style 4: zero draws, zero dust, refused sound.
+        let (log, sounds, active, _) = run_server(4, 37, 0.1, 3);
+        assert!(log.is_empty() && sounds.is_empty() && active == 0);
+
+        // Styles 5/7: NewDustDirect has no call-site rand; the post-loop cue
+        // (splash / Item8) is refused.
+        for style in [5, 7] {
+            let (log, sounds, active, _) = run_server(style, 41, 0.1, 0);
+            assert!(
+                log.is_empty() && sounds.is_empty() && active == 0,
+                "style {style}"
+            );
+        }
+        // Style 9: SpawnInWorldDust has no rand draw; Item6 refused.
+        let (log, sounds, active, _) = run_server(9, 41, 0.1, 6);
+        assert!(log.is_empty() && sounds.is_empty() && active == 0);
+
+        // Style 10: per dust the 3 NextFloats + the overwritten Next(20,70)
+        // + the lerp NextFloat; the NewDustDirect block and the clone are
+        // skipped (dustIndex == 6000).
+        let mut expect = Vec::new();
+        for n in 0..3 {
+            // 60 × 0.05 = 3 dust.
+            expect.push(Draw::Float);
+            expect.push(Draw::Float);
+            expect.push(Draw::Float);
+            expect.push(Draw::Range(20, 70));
+            if (n as f32) < 3.0 * 0.8 {
+                expect.push(Draw::Float);
+            }
+        }
+        let (log, sounds, active, _) = run_server(10, 43, 0.05, 0);
+        assert_eq!(log, expect);
+        assert!(sounds.is_empty() && active == 0);
+
+        // Style 11: Next(4) + the two rectangle NextFloats + the scale
+        // NextFloat; the NewDustPerfect 0×0 block is skipped.
+        let mut expect = Vec::new();
+        for _ in 0..50 {
+            expect.push(Draw::Max(4));
+            expect.push(Draw::Float);
+            expect.push(Draw::Float);
+            expect.push(Draw::Float);
+        }
+        let (log, sounds, active, _) = run_server(11, 53, 1.0, 0);
+        assert_eq!(log, expect);
+        assert!(sounds.is_empty() && active == 0);
+
+        // Style 13: two rectangle NextFloats + the scale-arg Next(1,3);
+        // Item8 refused.
+        let mut expect = Vec::new();
+        for _ in 0..21 {
+            expect.push(Draw::Float);
+            expect.push(Draw::Float);
+            expect.push(Draw::Range(1, 3));
+        }
+        let (log, sounds, active, _) = run_server(13, 59, 1.0, 0);
+        assert_eq!(log, expect);
+        assert!(sounds.is_empty() && active == 0);
     }
 }
 

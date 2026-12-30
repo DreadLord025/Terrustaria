@@ -197,22 +197,24 @@ fn collision_solid_tiles(
     false
 }
 
-/// `NPC.sWidth/sHeight` (`NPC.cs:6798-6800`) + `safeRangeX/Y`
-/// (`NPC.cs:936-937`: `(int)(sWidth/16 * 0.52)` = 62, 39).
-const SAFE_X: i32 = 62;
-const SAFE_Y: i32 = 39;
-
 /// The safe-range rectangle around a tile centre (`WorldGen.cs:5403`,
 /// `:5070`, `:5141`): `new Rectangle(tx*16 + 8 - sWidth/2 - safeRangeX,
 /// ty*16 + 8 - sHeight/2 - safeRangeY, sWidth + safeRangeX*2, sHeight +
-/// safeRangeY*2)`.
-fn safe_range_rect(tx: i32, ty: i32) -> (f32, f32, f32, f32) {
+/// safeRangeY*2)` with the `NPC.safeRangeX/Y` statics written by
+/// `GetSpawnArea` (`NPC.cs:936-960`; base 62/39, inflated by held 1254/1299
+/// or `player.scope`), read through [`crate::spawner::last_safe_range`].
+fn safe_range_rect_for(tx: i32, ty: i32, safe_x: i32, safe_y: i32) -> (f32, f32, f32, f32) {
     (
-        (tx * 16 + 8 - 960 - SAFE_X) as f32,
-        (ty * 16 + 8 - 600 - SAFE_Y) as f32,
-        (1920 + SAFE_X * 2) as f32,
-        (1200 + SAFE_Y * 2) as f32,
+        (tx * 16 + 8 - 960 - safe_x) as f32,
+        (ty * 16 + 8 - 600 - safe_y) as f32,
+        (1920 + safe_x * 2) as f32,
+        (1200 + safe_y * 2) as f32,
     )
+}
+
+fn safe_range_rect(tx: i32, ty: i32) -> (f32, f32, f32, f32) {
+    let (safe_x, safe_y) = crate::spawner::last_safe_range();
+    safe_range_rect_for(tx, ty, safe_x, safe_y)
 }
 
 /// `Rectangle.Intersects` against every active player's hitbox
@@ -2231,5 +2233,37 @@ mod tests {
             "SpawnTownNPC naming on FTW: Next(3) before the two GuideNames draws"
         );
         assert!(!rngs.is_created(crate::app::RngKey::UpdateTime));
+    }
+
+    /// A5-C0968 / `WorldGen.cs:5403` (also `:5070`, `:5141`): the town-NPC
+    /// safe-range rect reads the live `NPC.safeRangeX/Y` statics (`spawner::
+    /// last_safe_range`), not hardcoded base 62/39 — a Sniper/Binoculars/scope
+    /// player widens the veto box.
+    #[test]
+    fn a5_c0968_safe_range_rect_uses_live_safe_range() {
+        // Base pair (62, 39) around tile (65, 106).
+        let base = safe_range_rect_for(65, 106, 62, 39);
+        assert_eq!(
+            base,
+            (
+                (65 * 16 + 8 - 960 - 62) as f32,
+                (106 * 16 + 8 - 600 - 39) as f32,
+                (1920 + 62 * 2) as f32,
+                (1200 + 39 * 2) as f32,
+            )
+        );
+        // Inflated pair (Sniper alone: 62+40=102, 39+25=64): wider by 40/25
+        // per side, left/top shifted and width/height grown by twice that.
+        let wide = safe_range_rect_for(65, 106, 102, 64);
+        assert_eq!(wide.0, base.0 - 40.0);
+        assert_eq!(wide.1, base.1 - 25.0);
+        assert_eq!(wide.2, base.2 + 80.0);
+        assert_eq!(wide.3, base.3 + 50.0);
+        // The live wrapper reads the static pair (`spawner::last_safe_range`).
+        let src = include_str!("town_spawn.rs").replace("\r\n", "\n");
+        let start = src.find("fn safe_range_rect(").expect("safe_range_rect present");
+        let body = &src[start..start + src[start..].find("\n}\n").expect("fn end")];
+        assert!(body.contains("crate::spawner::last_safe_range()"));
+        assert!(body.contains("safe_range_rect_for(tx, ty,"));
     }
 }

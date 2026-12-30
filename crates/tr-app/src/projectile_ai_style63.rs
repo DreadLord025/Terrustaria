@@ -116,26 +116,12 @@ fn kill(p: &mut Projectile) {
 /// single-player fold: the dispatch simulates only owner-matched slots,
 /// so the wiring caller passes the local player's presence).
 ///
-/// The per-tick `gfxOffY` decay (`:16750-16774`) runs FIRST here: the C#
-/// applies it in `Update` before `this.AI()` (`:16785`), so it must see the
-/// pre-AI velocity and precede the arm's `Collision.StepUp` (`:29793`),
-/// which is what lifts `gfxOffY`. It therefore also runs on the
-/// owner-inactive kill tick, exactly as the C# does.
+/// The per-tick `gfxOffY` decay (`:16750-16774`) is NOT repeated here: the
+/// pool already runs it for every active slot ahead of the AI dispatch
+/// (`projectile.rs`, the C# `Update` position — A05 C0414), so the arm only
+/// keeps the `Collision.StepUp` write below. Running it here too would decay
+/// the StepUp lift twice per sub-step.
 pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active: bool) {
-    // `:16750-16774` — the StepUp draw-lift decay (pre-AI, pre-StepUp).
-    let num = 1.0 + p.vel.x.abs() / 3.0;
-    if p.gfx_off_y > 0.0 {
-        p.gfx_off_y -= num * p.step_speed;
-        if p.gfx_off_y < 0.0 {
-            p.gfx_off_y = 0.0;
-        }
-    } else if p.gfx_off_y < 0.0 {
-        p.gfx_off_y += num * p.step_speed;
-        if p.gfx_off_y > 0.0 {
-            p.gfx_off_y = 0.0;
-        }
-    }
-    p.gfx_off_y = p.gfx_off_y.clamp(-16.0, 16.0);
     // `:29733-29737` — the owner-inactive kill (direct, not Kill()).
     if !owner_active {
         p.active = false;
@@ -350,9 +336,14 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
         // `Next(3)` (`:17964`) then the type-379 bounce (`:18470-18480`) on
         // `velocity`; `UpdatePosition` (`:20460-20463`) integrates the
         // PRE-bounce `wetVelocity` (`disp`).
+        // A05 C0415: `:17690-17705` flags the move on ANY slope position OR
+        // velocity change (`vector.X/Y != vector5.X/Y`, `velocity != vector5.Z/W`),
+        // so a position-only slope snap must still draw `Next(3)` and reach
+        // the 379 bounce. `wet_velocity_mut_flagged` returns that slope bit.
         let last_velocity = p.vel;
-        let disp = crate::projectile_wet::wet_velocity_mut(p, world);
-        if p.vel != last_velocity {
+        let (disp, slope_snapped) =
+            crate::projectile_wet::wet_velocity_mut_flagged(p, world);
+        if slope_snapped || p.vel != last_velocity {
             let _ = rng.next_range(0, 3);
             bounce_velocity(&mut p.vel, last_velocity);
         }
@@ -360,7 +351,7 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
         // `:19879-19884` — the tail `SwitchTiles(..., 4)`: the wet arm never
         // sets `flag2`, `flag4`/`flag5` are false (379 is not in
         // `ForcePlateDetection`), `tileCollide` holds and the box moved.
-        if p.owner == 0 && p.pos != old_pos {
+        if p.owner == p.local_owner && p.pos != old_pos {
             let (cw2, ch2, ox2, oy2) = p.collision_params();
             p.wants_boulder_switches.push((
                 p.pos.x + ox2,
@@ -458,7 +449,7 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
             // (objType 4) when the box moved (`flag4` false: 379 is not in
             // `ForcePlateDetection`). Parked for the world-sim drain.
             flag2 = true;
-            if p.owner == 0 && vector != vector9 {
+            if p.owner == p.local_owner && vector != vector9 {
                 p.wants_boulder_switches.push((
                     vector.x,
                     vector.y,
@@ -537,7 +528,7 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
     // loop already parked its per-step calls), `flag4` false (379 is not in
     // `ForcePlateDetection`), the local owner, `tileCollide` and a moved
     // box. `vector25 = Size/2 - (colW, colH) * anchor` is `(ox, oy)`.
-    if !flag2 && p.owner == 0 && p.pos != old_pos {
+    if !flag2 && p.owner == p.local_owner && p.pos != old_pos {
         p.wants_boulder_switches.push((
             p.pos.x + ox,
             p.pos.y + oy,
@@ -1016,5 +1007,79 @@ mod tests {
         assert_eq!(p.vel.y, 0.0);
         assert!((p.pos.x - 162.0).abs() < 1e-5, "160 + wetVelocity 2");
         assert_eq!(p.pos.y, 304.0);
+    }
+
+    /// A05 C0414 — the pool owns the `:16750-16774` gfxOffY decay ahead of
+    /// the AI dispatch; `spider_step` itself must not decay a second time.
+    /// On the owner-inactive tick the old inline copy still decayed the lift
+    /// (it ran before the owner gate), so a 4-px lift must stay 4 here.
+    #[test]
+    fn a5_c0414_spider_step_leaves_gfx_off_y_decay_to_the_pool() {
+        let w = world();
+        let mut p = spider(Vec2::new(100.0, 100.0), Vec2::new(3.0, 0.0));
+        p.gfx_off_y = 4.0;
+        p.step_speed = 1.0;
+        spider_step(&mut p, &w, &[], false);
+        assert_eq!(p.gfx_off_y, 4.0, "no in-AI decay (the pool decays once)");
+    }
+
+    /// A05 C0415 — a wet slope-only snap (position pulled onto the ramp,
+    /// velocity unchanged) sets C# `flag` (`:17690-17705`) and consumes the
+    /// `Next(3)` draw + reaches the 379 bounce arm (`:17964`/`:18470`).
+    #[test]
+    fn a5_c0415_wet_slope_snap_draws_next3_and_bounces() {
+        let mut w = world();
+        let idx = w.index(10, 20);
+        w.tiles[idx].kind = 1;
+        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[idx].set_slope(1);
+        let mut p = spider(Vec2::new(160.0, 311.0), Vec2::ZERO);
+        p.wet = true;
+        let mut rng = ScriptRng::with_rolls(&[0]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert_eq!(rng.draws, vec![(0, 3)], "the slope snap flags the wet move");
+        assert_eq!(p.pos, Vec2::new(160.0, 310.0), "pulled onto the ramp");
+        assert_eq!(p.vel, Vec2::ZERO, "zero velocity does not bounce");
+    }
+
+    /// C0908 — `Projectile.cs:17803-17806` / `:19879-19884`: the per-step
+    /// and tail `Collision.SwitchTiles(..., 4)` gates compare the owner
+    /// with `Main.myPlayer` (`p.local_owner`), not the literal 0.
+    #[test]
+    fn a5_c0908_spider_switch_tiles_gate_uses_local_owner() {
+        let w = world();
+        // Local owner slot 2: a locally-owned spider queues the tail switch.
+        let mut p = spider(Vec2::new(100.0, 100.0), Vec2::new(3.0, 0.0));
+        p.owner = 2;
+        p.local_owner = 2;
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert_eq!(p.pos, Vec2::new(103.0, 100.0));
+        assert_eq!(p.wants_boulder_switches.len(), 1, "local owner 2 queues");
+        // Owner 0 is a FOREIGN slot when local_owner is 2: no switch.
+        let mut foreign0 = spider(Vec2::new(100.0, 100.0), Vec2::new(3.0, 0.0));
+        foreign0.owner = 0;
+        foreign0.local_owner = 2;
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut foreign0, &w, &mut rng);
+        assert!(
+            foreign0.wants_boulder_switches.is_empty(),
+            "owner 0 is not local when Main.myPlayer is 2"
+        );
+        // Wet arm tail switch uses the same local-owner gate.
+        let mut wet = spider(Vec2::new(100.0, 100.0), Vec2::new(4.0, 2.0));
+        wet.wet = true;
+        wet.owner = 3;
+        wet.local_owner = 3;
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut wet, &w, &mut rng);
+        assert_eq!(wet.wants_boulder_switches.len(), 1, "wet local owner 3 queues");
+        let mut wet_foreign = spider(Vec2::new(100.0, 100.0), Vec2::new(4.0, 2.0));
+        wet_foreign.wet = true;
+        wet_foreign.owner = 0;
+        wet_foreign.local_owner = 3;
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut wet_foreign, &w, &mut rng);
+        assert!(wet_foreign.wants_boulder_switches.is_empty(), "wet owner 0 is foreign");
     }
 }

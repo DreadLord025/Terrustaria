@@ -245,6 +245,286 @@ pub(crate) fn capture_npc_ctx<'a>(
     )
 }
 
+/// Per-projectile owner draw context for the capture passes
+/// (`Main.cs:28617-28618` `Player player = Main.player[proj.owner]`,
+/// `GetProjectileDesiredShader` `:22642-22676`, `DrawProjDirect`'s slow-magic /
+/// string arms `:33137`, `:28618`/`:28752`). The capture resolves the owner
+/// per slot like the live pass (`frame/draw.rs:5445-5534`): the local
+/// `Main.myPlayer` player (`ents.player`) or a remote `PlayerNet` peer
+/// (`ents.remote`).
+struct CaptureProjOwner {
+    hand: Option<(f32, f32)>,
+    hand_gfx: f32,
+    string_color: i32,
+    slow_magic_use: bool,
+    owner_name: Option<&'static str>,
+    dye: u32,
+}
+
+impl Default for CaptureProjOwner {
+    fn default() -> Self {
+        Self {
+            hand: None,
+            hand_gfx: 0.0,
+            string_color: 0,
+            slow_magic_use: false,
+            owner_name: None,
+            dye: 0,
+        }
+    }
+}
+
+/// C0166 — the per-slot owner resolution the live projectile pass does
+/// (`frame/draw.rs:5445-5534`): local owner `Main.player[myPlayer]` uses its
+/// mount/arm anchor, string colour, slow-magic flag, dev-name key and
+/// `GetProjectileDesiredShader` dye; a remote owner rebuilds the peer
+/// snapshot for the kinds that read the owner string/hand, with the
+/// unreconstructed peer caches (misc-dye, slow magic, name) at 0/None.
+fn capture_proj_owner(
+    p: &crate::projectile::Projectile,
+    local_player: Option<&crate::player::Player>,
+    remote: &[crate::net::PlayerNet],
+    local_owner: u8,
+    world: &tr_core::World,
+) -> CaptureProjOwner {
+    if p.owner == local_owner {
+        let Some(pl) = local_player else {
+            return CaptureProjOwner::default();
+        };
+        let (hand, hand_gfx, string_color) =
+            crate::app::frame::draw::proj_owner_string_anchor(pl, p.kind);
+        return CaptureProjOwner {
+            hand,
+            hand_gfx,
+            string_color,
+            slow_magic_use: pl.slow_magic_use,
+            // `App.player_name`'s dev-name key (the Last Prism hue arms read
+            // the same switch keys; `fairy_player_name` is the published
+            // dev-name table).
+            owner_name: crate::render::player_layers::fairy_player_name(),
+            dye: crate::player::Player::projectile_desired_shader(Some(pl), p),
+        };
+    }
+    let Some(rp) = remote.iter().find(|rp| rp.id == p.owner as u32) else {
+        return CaptureProjOwner::default();
+    };
+    // Mirror the live owner-snapshot gate (`frame/draw.rs:5460-5471`): only
+    // the kinds that read the owner string/hand pay for the peer snapshot.
+    let reads_owner = p.uses_owner_light
+        || crate::projectile_ai_kites::KITE_KINDS.contains(&p.kind)
+        || crate::yoyo_string::is_yoyo_sprite(p.kind)
+        || crate::projectile::proj_data(p.kind).is_some_and(|d| d.ai_style == 7)
+        || matches!(
+            p.kind,
+            383 | crate::projectile::FLAIRON | crate::projectile::FLAIRON_HEAD
+        );
+    let (hand, hand_gfx, string_color) = if reads_owner {
+        crate::app::frame::draw::remote_proj_owner_string_anchor(rp, p.kind, world)
+    } else {
+        (None, 0.0, 0)
+    };
+    CaptureProjOwner {
+        hand,
+        hand_gfx,
+        string_color,
+        // Remote peers' slow-magic / misc-dye caches are not reconstructed by
+        // `remote_draw_player` — only the local owner carries them live.
+        slow_magic_use: false,
+        owner_name: None,
+        dye: 0,
+    }
+}
+
+/// `Player.isLockedToATile` (`Main.cs:22692`/`:22703`) for a peer snapshot:
+/// sitting (`13 PlayerState` bitsByte23[2]) or sleeping (bitsByte24[0]).
+fn capture_remote_locked(rp: &crate::net::PlayerNet) -> bool {
+    rp.control_flags_c.get(2) || rp.control_flags_d.get(0)
+}
+
+/// C0167 — `RefreshPlayerDrawOrder` (`Main.cs:22687-22711`): every remote
+/// peer is split by `isLockedToATile` and sorted by slot (`PlayerNet::id`);
+/// `LocalPlayer` is appended last by the caller. Returns the
+/// `(behind-NPCs, after-projectiles)` peer ids.
+fn capture_remote_order(remote: &[crate::net::PlayerNet]) -> (Vec<u32>, Vec<u32>) {
+    let mut peers: Vec<&crate::net::PlayerNet> = remote.iter().collect();
+    peers.sort_by_key(|rp| rp.id);
+    let mut locked = Vec::new();
+    let mut after = Vec::new();
+    for rp in peers {
+        if capture_remote_locked(rp) {
+            locked.push(rp.id);
+        } else {
+            after.push(rp.id);
+        }
+    }
+    (locked, after)
+}
+
+/// One remote peer's capture draw (`PlayerRenderer.DrawPlayers(Camera,
+/// _playersThatDrawBehindNPCs / _playersThatDrawAfterProjectiles)`,
+/// `Main.cs:22717`/`:22725`): convert the `PlayerNet` snapshot through
+/// `remote_draw_player` (synced position, appearance, held item, armor),
+/// arm the locked pose bits, emit the Brain of Confusion afterimages when the
+/// peer counter is live (`LegacyPlayerRenderer.cs:461-464`) and draw the
+/// player with `Main.LocalPlayer.miscCounter` (`local_misc_counter`).
+#[allow(clippy::too_many_arguments)]
+fn draw_capture_remote_player(
+    r: &mut SpriteRenderer,
+    cw: &mut CaptureWorld<'_>,
+    rp: &crate::net::PlayerNet,
+    local_misc_counter: u32,
+    liquid_color: [u8; 4],
+    anim_time: f32,
+    camera: Vec2,
+    screen: Vec2,
+) {
+    let (mut p, held, armor_kinds) = crate::render::tiles::remote_draw_player(rp, cw.world);
+    p.sitting = rp.control_flags_c.get(2);
+    p.sleeping = rp.control_flags_d.get(0);
+    if p.brain_of_confusion_dodge_animation_counter > 0 {
+        let _ = crate::render::entities::draw_dodge_afterimages(
+            r,
+            cw.player_assets,
+            cw.lookups,
+            &p,
+            held,
+            armor_kinds,
+            cw.light,
+            cw.style,
+            anim_time,
+            camera,
+            1.0,
+            screen,
+            &mut *cw.main_rand,
+            cw.world,
+            cw.mouse_text_color,
+            liquid_color,
+            0,
+        );
+    }
+    let _ = crate::render::entities::draw_player(
+        r,
+        cw.player_assets,
+        cw.lookups,
+        &p,
+        held,
+        armor_kinds,
+        cw.light,
+        cw.style,
+        anim_time,
+        camera,
+        1.0,
+        screen,
+        local_misc_counter,
+        cw.mouse_text_color,
+        cw.world,
+        liquid_color,
+        0,
+    );
+}
+
+/// C0165 — `Main.DrawSuperSpecialProjectiles(DrawCacheFirstFractals)`
+/// (`Main.cs:39269-39319`, call at `:58612`): layer 6 (First Fractal 857) is
+/// a translucent clone of the owner playing the held sword, not the generic
+/// projectile quad alone. Clones the owner's visuals, arms
+/// `isFirstFractalAfterImage` with `projectile.Opacity`,
+/// `itemAnimationMax = 60` / `itemAnimation = localAI[0]`, the
+/// velocity-facing `itemRotation`/`direction`, the centre
+/// `projectile.Center - normalize(velocity) * 42`, `wingFrame = 2` and
+/// `heldProj = slot`, then draws the player (`PlayerRenderer.DrawPlayer`);
+/// the 857 sprite itself keeps its `draw_with_hand` call (`DrawHeldProj`).
+#[allow(clippy::too_many_arguments)]
+fn draw_first_fractal_afterimage(
+    r: &mut SpriteRenderer,
+    cw: &mut CaptureWorld<'_>,
+    owner: &crate::player::Player,
+    owner_held: Option<(u16, f32, u16)>,
+    owner_armor: crate::render::entities::ArmorKinds,
+    p: &crate::projectile::Projectile,
+    slot: i32,
+    liquid_color: [u8; 4],
+    anim_time: f32,
+    camera: Vec2,
+    screen: Vec2,
+) {
+    let mut after = owner.clone();
+    after.first_fractal_after_image = true;
+    after.first_fractal_after_image_opacity = crate::projectile::opacity_of(p.alpha);
+    // `player.ResetEffects()` / `ResetVisibleAccessories()`: the clone
+    // carries none of the owner's live buff / mount / seat state.
+    after.invis = false;
+    after.dead = false;
+    after.ghost = false;
+    after.frozen = false;
+    after.wet = false;
+    after.sitting = false;
+    after.sleeping = false;
+    after.mount = Default::default();
+    after.gfx_off_y = 0.0;
+    // `player.itemAnimationMax = 60; player.itemAnimation = (int)projectile.localAI[0];`
+    let ticks = p.local_ai[0].max(0.0).trunc();
+    after.frame_inputs.swing_anim = ticks / 60.0;
+    after.frame_inputs.swing_anim_max = 1.0;
+    after.frame_inputs.swing_active = ticks > 0.0;
+    after.frame_inputs.swing_remaining = (ticks / 60.0).clamp(0.0, 1.0);
+    // `player.direction = velocity.X > 0 ? 1 : -1; player.itemRotation =
+    // atan2(velocity.Y * direction, velocity.X * direction);`
+    let direction = if p.vel.x > 0.0 { 1 } else { -1 };
+    after.facing = direction;
+    after.frame_inputs.item_rotation =
+        (p.vel.y * direction as f32).atan2(p.vel.x * direction as f32);
+    // `player.Center = projectile.Center - velocity.SafeNormalize(Zero) * 42f;`
+    let (pcx, pcy) = p.center();
+    let len = p.vel.length();
+    let (nx, ny) = if len > 0.0 {
+        (p.vel.x / len, p.vel.y / len)
+    } else {
+        (0.0, 0.0)
+    };
+    after.x = (pcx - nx * 42.0) - after.width * 0.5;
+    after.y = (pcy - ny * 42.0) - after.height * 0.5;
+    after.prev_x = after.x;
+    after.prev_y = after.y;
+    // `player.heldProj = num` -> `PlayerDrawSet.SelectedDrawnProjectile`.
+    after.held_proj = slot;
+    after.selected_drawn_projectile =
+        Some(crate::render::player_layers::SelectedDrawnProjectile {
+            active: p.active,
+            kind: p.kind as i32,
+            ai1: p.ai[1],
+        });
+    after.vy = 0.01;
+    after.wing_frame = 2;
+    // `playerVisualClone[owner]` copies the owner's inventory (CopyVisuals);
+    // the held tuple carries the owner's held item with the clone's swing.
+    let (kind, prefix) = match owner_held {
+        Some((k, _, prefix)) => (k, prefix),
+        None => (after.frame_inputs.item_type.max(0) as u16, 0),
+    };
+    if kind != 0 {
+        let _ = crate::render::entities::draw_player(
+            r,
+            cw.player_assets,
+            cw.lookups,
+            &after,
+            Some((kind, (ticks / 60.0).clamp(0.0, 1.0), prefix)),
+            owner_armor,
+            cw.light,
+            cw.style,
+            anim_time,
+            camera,
+            1.0,
+            screen,
+            // `playerVisualClone`'s `miscCounter` stays at the default 0.
+            0,
+            cw.mouse_text_color,
+            cw.world,
+            liquid_color,
+            0,
+        );
+    }
+}
+
 /// The `captureEntities` waterfall arm (`Main.cs:58577-58585`):
 /// `waterfallManager.FindWaterfalls(forced: true)` + `Draw()` between the
 /// non-solid and solid tile composites. The port's manager walks the chunk
@@ -269,6 +549,11 @@ pub(crate) fn draw_capture_waterfalls(
     chunk_screen: Vec2,
     fb: &wgpu::TextureView,
     liquid_alpha: &[f32; 15],
+    // C0011 / `DrawNPCs(behindTiles: true)` staged by
+    // `draw_capture_mid_entities` (`Main.cs:58586-58592`): parked by the caller
+    // before the ScreenExtras batch clears `renderer.world`, instead of taking
+    // the ScreenExtras leftovers here (`take_world`).
+    staged_npcs: Vec<tr_render::SpriteInstance>,
 ) {
     // `FindWaterfalls` takes no rect (`WaterfallManager.cs:119-126`): it reads
     // the raw `Main.screenPosition` / `screenWidth` / `screenHeight`, the same
@@ -330,11 +615,12 @@ pub(crate) fn draw_capture_waterfalls(
     // stand-in, `frame/draw.rs:2767`); the tail's `DrawDust` position paints
     // them (`ents.rain.draw_sparkles`, after `DrawGore`, not `DrawRain`).
     ents.rain.spawn_sparkles(cw.waterfall.take_sparkles());
-    // a13-002: `draw_capture_mid_entities` staged the behind-tiles NPC pass
-    // (`DrawNPCs(behindTiles: true)`, `Main.cs:58586-58592`) into the world
-    // range. Paint the waterfall quads first, then the layer-1 projectiles,
-    // then those staged behind-tiles NPCs (a07-0010).
-    let staged_npcs = renderer.take_world();
+    // C0011: the behind-tiles NPC pass (`DrawNPCs(behindTiles: true)`,
+    // `Main.cs:58586-58592`) was staged by `draw_capture_mid_entities` and
+    // parked by the caller (`staged_npcs`) BEFORE the ScreenExtras batch
+    // cleared the world range. Paint the waterfall quads first, then the
+    // layer-1 projectiles, then those staged behind-tiles NPCs (a07-0010).
+    // (The ScreenExtras quads are cleared by the `begin_world_batch` below.)
     renderer.begin_world_batch();
     // c0294/c0295: the C# wraps the manager in ONE `tileBatch`
     // (`Main.cs:58579-58584`) sorted by `(LayerStack, Texture)` — every
@@ -406,22 +692,39 @@ pub(crate) fn draw_capture_entity_tail(
     // `DrawNPCs()` (`:58607`) + `DrawCachedNPCs(DrawCacheNPCProjectiles)`
     // (`:58610`). Layer 2 draws over the tile-locked player and UNDER the
     // front NPCs, so it sits between the two world batches.
-    if player_locked {
+    // C0167: `RefreshPlayerDrawOrder` (`Main.cs:22687-22711`) puts every
+    // active non-local player in the same locked/after lists — the capture
+    // draws the `PlayerNet` peers (`ents.remote`) before `LocalPlayer`.
+    let remote = ents.remote;
+    let (locked_remote_ids, after_remote_ids) = capture_remote_order(remote);
+    let local_misc_counter = ents.player.map_or(0, |p| p.misc_counter);
+    let anim_time_snap = cw.anim_time;
+    if player_locked || !locked_remote_ids.is_empty() {
         world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
-            if let Some(p) = ents.player {
-                // `LegacyPlayerRenderer.DrawPlayerFull` (`:433-475`): the
-                // dodge/shadow afterimages draw BEFORE the body; the live
-                // frame rides `draw_local_player` (`tiles.rs:693-721`).
-                crate::render::entities::draw_dodge_afterimages(
-                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
-                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    &mut *cw.main_rand, cw.world, cw.mouse_text_color, liquid_color, 0,
-                );
-                crate::render::entities::draw_player(
-                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
-                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    p.misc_counter, cw.mouse_text_color, cw.world, liquid_color, 0,
-                );
+            for id in &locked_remote_ids {
+                if let Some(rp) = remote.iter().find(|rp| rp.id == *id) {
+                    draw_capture_remote_player(
+                        r, cw, rp, local_misc_counter, liquid_color, anim_time_snap, camera,
+                        screen,
+                    );
+                }
+            }
+            if player_locked {
+                if let Some(p) = ents.player {
+                    // `LegacyPlayerRenderer.DrawPlayerFull` (`:433-475`): the
+                    // dodge/shadow afterimages draw BEFORE the body; the live
+                    // frame rides `draw_local_player` (`tiles.rs:693-721`).
+                    crate::render::entities::draw_dodge_afterimages(
+                        r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                        cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                        &mut *cw.main_rand, cw.world, cw.mouse_text_color, liquid_color, 0,
+                    );
+                    crate::render::entities::draw_player(
+                        r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                        cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                        p.misc_counter, cw.mouse_text_color, cw.world, liquid_color, 0,
+                    );
+                }
             }
         });
     }
@@ -484,41 +787,18 @@ pub(crate) fn draw_capture_entity_tail(
     // `area * 16` screen (which differs for a partial final chunk and
     // shifted every fx/ui sprite by `(2048 - area*16)/2` px).
     let fx_screen = Vec2::splat(FB_SIZE);
-    // F7-5 — the projectile hand anchor is `Player.MountedCenter`
-    // (`Main.cs:27936`/`:29204`), not the box centre + gfxOffY. The yoyo
-    // string's `gfxOffY` half rides the separate argument.
-    let owner_player = ents.player;
-    let (hand, hand_gfx) = match owner_player {
-        Some(pl) => (
-            Some(crate::projectile::Projectile::yoyo_hand_anchor(pl)),
-            pl.gfx_off_y,
-        ),
-        None => (None, 0.0),
-    };
-    // p00514 c14994 — `Main.cs:28769`: DrawKite anchors the string on
-    // `player.GetArmPosition()` (+ netOffset, zero locally), not on the yoyo
-    // hand stand-in.
-    let hand_for = |kind: u16| -> Option<(f32, f32)> {
-        match owner_player {
-            Some(pl) if crate::projectile_ai_kites::KITE_KINDS.contains(&kind) => {
-                let arm = crate::projectile_ai_kites::get_arm_position(
-                    pl,
-                    pl.item_animation_active as i32,
-                );
-                Some((arm.x, arm.y))
-            }
-            _ => hand,
-        }
-    };
-    let string_color = ents
-        .player
-        .map(|pl| crate::projectile::Projectile::player_string_color(pl))
-        .unwrap_or(0);
+    // C0166 — the per-slot owner context (`Main.cs:28617-28618`):
+    // `capture_proj_owner` resolves `Main.player[proj.owner]` (local
+    // `ents.player` or the remote `PlayerNet` peer) for the anchor, string
+    // colour, slow-magic, dev-name key and `GetProjectileDesiredShader` dye of
+    // every projectile instead of pinning them to the local player / 0 / None.
+    let local_owner = cw.my_player as u8;
     // `Main.CacheProjDraws` (`Main.cs:39181-39216`) + the capture slots:
     // layer 1 `:58588` (`draw_capture_waterfalls`), layer 2 `:58605` and
     // layer 4 `:58616` (`draw_capture_proj_layer` at their C# seams,
     // a07-0010). This pass keeps the middle buckets 6 (FirstFractals)
-    // `:58612`, 3 `:58613`, and the layer-0 `DrawProjectiles` body
+    // `:58612` (C0165: the `DrawSuperSpecialProjectiles` arm below), 3
+    // `:58613`, and the layer-0 `DrawProjectiles` body
     // (`:58614`/`:22609-22640`, which skips `type <= 0`, `hide` and
     // `drawLayer != 0`, `:22618`), in C# order with the ascending slot walk
     // (`CacheProjDraws` fills the caches 0..1000). Layer 5 (`:58647`) draws
@@ -531,31 +811,80 @@ pub(crate) fn draw_capture_entity_tail(
     // same live values the frame path feeds (`frame/draw.rs:4013-4017,4035`).
     let wind_speed = cw.wind.speed_current;
     let disco = cw.params.disco.map(|c| c as f32 / 255.0);
+    let misc_counter = ents.player.map_or(0, |pl| pl.misc_counter);
     // The projectile quads push into the ui range (`push_ui_sprite_rot`),
     // which the capture must not draw through the HUD `UIScale` (c0319/
     // c0322) nor through the stale minimap ranges (c0320/c0321). Re-tag them
     // into the fx range like the live frame (`frame/draw.rs:4044-4048`),
     // which rides the unscaled `bind_ui` globals.
     let projectile_ui_start = renderer.ui.len();
-    for layer in [6u8, 3, 0] {
+    // C0165 — `DrawSuperSpecialProjectiles(DrawCacheFirstFractals)`
+    // (`Main.cs:58612`, body `:39269-39319`): layer 6 is the First Fractal
+    // owner afterimage (a translucent clone carrying the held sword), not the
+    // generic `DrawCachedProjs` sprite pass. The 857 sprite itself still draws
+    // at the clone's hand (`DrawHeldProj` -> `DrawProjDirect`).
+    for (slot, p) in ents.projectiles.slots().iter().enumerate().filter(|(_, p)| {
+        p.active && p.kind > 0 && !p.hide && p.draw_layer == 6
+    }) {
+        let owner_ctx = capture_proj_owner(p, ents.player, ents.remote, local_owner, cw.world);
+        if p.owner != 255 {
+            let owner_visual = if p.owner == local_owner {
+                ents.player.map(|pl| (pl.clone(), ents.held, ents.armor))
+            } else {
+                ents.remote
+                    .iter()
+                    .find(|rp| rp.id == p.owner as u32)
+                    .map(|rp| crate::render::tiles::remote_draw_player(rp, cw.world))
+            };
+            if let Some((owner_player, owner_held, owner_armor)) = owner_visual {
+                draw_first_fractal_afterimage(
+                    renderer, cw, &owner_player, owner_held, owner_armor, p, slot as i32,
+                    liquid_color, cw.anim_time, camera, screen,
+                );
+            }
+        }
+        p.draw_with_hand(
+            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, owner_ctx.hand,
+            owner_ctx.hand_gfx,
+            cw.anim_time % 3600.0,
+            wind_speed,
+            cw.time_for_visuals,
+            owner_ctx.string_color,
+            disco,
+            cw.style,
+            cw.anim_time,
+            cw.mouse_text_color,
+            &mut *cw.main_rand,
+            owner_ctx.slow_magic_use,
+            owner_ctx.owner_name,
+            misc_counter,
+            owner_ctx.dye,
+        );
+    }
+    // `DrawCachedProjs(DrawCacheProjsBehindProjectiles)` (`:58613`, layer 3)
+    // then `DrawProjectiles` (`:58614`, layer 0): the generic projectile pass
+    // in ascending slot order after the First Fractal arm.
+    for layer in [3u8, 0] {
         for p in ents.projectiles.slots().iter().filter(|p| {
             p.active && p.kind > 0 && !p.hide && p.draw_layer == layer
         }) {
+            let owner_ctx = capture_proj_owner(p, ents.player, ents.remote, local_owner, cw.world);
             p.draw_with_hand(
-                renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand_for(p.kind), hand_gfx,
+                renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, owner_ctx.hand,
+                owner_ctx.hand_gfx,
                 cw.anim_time % 3600.0,
                 wind_speed,
                 cw.time_for_visuals,
-                string_color,
+                owner_ctx.string_color,
                 disco,
                 cw.style,
                 cw.anim_time,
                 cw.mouse_text_color,
                 &mut *cw.main_rand,
-                ents.player.is_some_and(|pl| pl.slow_magic_use),
-                None,
-                ents.player.map_or(0, |pl| pl.misc_counter),
-                0,
+                owner_ctx.slow_magic_use,
+                owner_ctx.owner_name,
+                misc_counter,
+                owner_ctx.dye,
             );
         }
     }
@@ -565,25 +894,37 @@ pub(crate) fn draw_capture_entity_tail(
     }
     render_screen_ranges(gpu, renderer, camera, fb, cw.anim_time);
     // `DrawPlayers_AfterProjectiles` (`Main.cs:58615`): the non-locked player
-    // world batch AFTER the projectile pass (c0032). Then a07-0010:
+    // world batch AFTER the projectile pass (c0032). C0167: the non-locked
+    // remote peers draw first (ascending slot), then `LocalPlayer` last
+    // (`RefreshPlayerDrawOrder`, `Main.cs:22687-22711`). Then a07-0010:
     // `DrawCachedProjs(DrawCacheProjsOverPlayers)` (`:58616`, layer 4) draws
     // over the player and BEFORE `DrawCachedNPCs(DrawCacheNPCsOverPlayers)`
     // (`:58618`) / `DrawItems` (`:58621`), which keep their world batch.
-    if !player_locked {
+    if !player_locked || !after_remote_ids.is_empty() {
         world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
-            if let Some(p) = ents.player {
-                // The dodge/shadow afterimages precede the body here too
-                // (`LegacyPlayerRenderer.cs:433-475`).
-                crate::render::entities::draw_dodge_afterimages(
-                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
-                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    &mut *cw.main_rand, cw.world, cw.mouse_text_color, liquid_color, 0,
-                );
-                crate::render::entities::draw_player(
-                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
-                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    p.misc_counter, cw.mouse_text_color, cw.world, liquid_color, 0,
-                );
+            for id in &after_remote_ids {
+                if let Some(rp) = remote.iter().find(|rp| rp.id == *id) {
+                    draw_capture_remote_player(
+                        r, cw, rp, local_misc_counter, liquid_color, anim_time_snap, camera,
+                        screen,
+                    );
+                }
+            }
+            if !player_locked {
+                if let Some(p) = ents.player {
+                    // The dodge/shadow afterimages precede the body here too
+                    // (`LegacyPlayerRenderer.cs:433-475`).
+                    crate::render::entities::draw_dodge_afterimages(
+                        r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                        cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                        &mut *cw.main_rand, cw.world, cw.mouse_text_color, liquid_color, 0,
+                    );
+                    crate::render::entities::draw_player(
+                        r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                        cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                        p.misc_counter, cw.mouse_text_color, cw.world, liquid_color, 0,
+                    );
+                }
             }
         });
     }
@@ -757,35 +1098,12 @@ pub(crate) fn draw_capture_proj_layer(
     renderer.overlay_map.clear();
     renderer.overlay_ui.clear();
     let fx_screen = Vec2::splat(FB_SIZE);
-    let owner_player = ents.player;
-    let (hand, hand_gfx) = match owner_player {
-        Some(pl) => (
-            Some(crate::projectile::Projectile::yoyo_hand_anchor(pl)),
-            pl.gfx_off_y,
-        ),
-        None => (None, 0.0),
-    };
-    // p00514 c14994 — `Main.cs:28769`: DrawKite anchors the string on
-    // `player.GetArmPosition()` (+ netOffset, zero locally), not on the yoyo
-    // hand stand-in.
-    let hand_for = |kind: u16| -> Option<(f32, f32)> {
-        match owner_player {
-            Some(pl) if crate::projectile_ai_kites::KITE_KINDS.contains(&kind) => {
-                let arm = crate::projectile_ai_kites::get_arm_position(
-                    pl,
-                    pl.item_animation_active as i32,
-                );
-                Some((arm.x, arm.y))
-            }
-            _ => hand,
-        }
-    };
-    let string_color = ents
-        .player
-        .map(|pl| crate::projectile::Projectile::player_string_color(pl))
-        .unwrap_or(0);
+    // C0166 — per-slot owner context (layer 1/2/4/5 projectiles resolve
+    // `Main.player[proj.owner]` like the tail pass, not the local defaults).
+    let local_owner = cw.my_player as u8;
     let wind_speed = cw.wind.speed_current;
     let disco = cw.params.disco.map(|c| c as f32 / 255.0);
+    let misc_counter = ents.player.map_or(0, |pl| pl.misc_counter);
     let projectile_ui_start = renderer.ui.len();
     for p in ents
         .projectiles
@@ -793,21 +1111,23 @@ pub(crate) fn draw_capture_proj_layer(
         .iter()
         .filter(|p| p.active && p.kind > 0 && !p.hide && p.draw_layer == layer)
     {
+        let owner_ctx = capture_proj_owner(p, ents.player, ents.remote, local_owner, cw.world);
         p.draw_with_hand(
-            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand_for(p.kind), hand_gfx,
+            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, owner_ctx.hand,
+            owner_ctx.hand_gfx,
             cw.anim_time % 3600.0,
             wind_speed,
             cw.time_for_visuals,
-            string_color,
+            owner_ctx.string_color,
             disco,
             cw.style,
             cw.anim_time,
             cw.mouse_text_color,
             &mut *cw.main_rand,
-            ents.player.is_some_and(|pl| pl.slow_magic_use),
-            None,
-            ents.player.map_or(0, |pl| pl.misc_counter),
-            0,
+            owner_ctx.slow_magic_use,
+            owner_ctx.owner_name,
+            misc_counter,
+            owner_ctx.dye,
         );
     }
     if renderer.ui.len() > projectile_ui_start {
@@ -877,7 +1197,12 @@ mod tests {
         assert!(mid.contains(".filter(|n| !n.hide && n.behind_tiles)"));
         let wf = &ce[ce.find("pub(crate) fn draw_capture_waterfalls").unwrap()
             ..ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()];
-        let take = wf.find("let staged_npcs = renderer.take_world();").unwrap();
+        // C0011: the staged behind-tiles NPCs arrive as the parameter parked by
+        // the caller before the ScreenExtras batch (no `take_world` in the seam).
+        let take = wf
+            .find("staged_npcs: Vec<tr_render::SpriteInstance>,")
+            .unwrap();
+        assert!(!wf.contains("take_world("), "ScreenExtras leftovers are not the staged NPCs");
         // c0294/c0295: the capture shares the live emitter (rain-before-falls
         // partition + the type-25 shimmer pair) instead of the old raw loop.
         let quads_at = wf.find("emit_waterfall_quads(").unwrap();
@@ -994,8 +1319,11 @@ mod tests {
             "both player draw sites emit the dodge/shadow afterimages"
         );
         assert!(tail.contains("p.active && p.kind > 0 && !p.hide && p.draw_layer == layer"));
-        // a07-0010: layers 1/2/4 moved to their C# seams; this pass keeps 6/3/0.
-        assert!(tail.contains("for layer in [6u8, 3, 0]"));
+        // a07-0010 + C0165: layers 1/2/4 moved to their C# seams; layer 6 is
+        // the First Fractal afterimage arm (`DrawSuperSpecialProjectiles`),
+        // this generic loop keeps 3/0.
+        assert!(tail.contains("for layer in [3u8, 0]"));
+        assert!(!tail.contains("for layer in [6u8, 3, 0]"));
     }
 
     /// A07-0010 / `Main.cs:58588`, `:58605`, `:58616`: the capture draws the
@@ -1012,7 +1340,9 @@ mod tests {
         let ce = include_str!("capture_entities.rs");
         let wf = &ce[ce.find("pub(crate) fn draw_capture_waterfalls").unwrap()
             ..ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()];
-        let take = wf.find("let staged_npcs = renderer.take_world();").unwrap();
+        let take = wf
+            .find("staged_npcs: Vec<tr_render::SpriteInstance>,")
+            .unwrap();
         let quads = wf.find("emit_waterfall_quads(").unwrap();
         let falls_render = wf[quads..].find("render_world_only(").unwrap() + quads;
         let layer1 = wf
@@ -1042,7 +1372,7 @@ mod tests {
             .expect("layer 2 (:58605) in the tail");
         let front = tail.find("NpcDrawPass::CaptureFront").unwrap();
         let npc_proj = tail.find("NpcDrawPass::NPCProjectiles").unwrap();
-        let mid = tail.find("for layer in [6u8, 3, 0] {").unwrap();
+        let mid = tail.find("for layer in [3u8, 0] {").unwrap();
         let rendered = tail[mid..].find("render_screen_ranges(").unwrap() + mid;
         let post_player = tail.find("if !player_locked {").unwrap();
         let layer4 = tail
@@ -1067,5 +1397,116 @@ mod tests {
             !tail.contains("[1u8, 2, 6, 3, 0, 4]") && !tail.contains("draw_layer == 0 && p.draw_layer"),
             "layers 1/2/4 are no longer collapsed into the tail pass"
         );
+    }
+
+    /// C0165 — `Main.DrawSuperSpecialProjectiles(DrawCacheFirstFractals)`
+    /// (`Main.cs:39269-39319`, call `:58612`): layer 6 draws the translucent
+    /// owner clone (First Fractal afterimage) with the held 857 sword, then
+    /// layers 3/0 keep the generic projectile pass.
+    #[test]
+    fn a5_c0165_first_fractal_layer6_draws_owner_afterimage() {
+        let ce = include_str!("capture_entities.rs").replace("\r\n", "\n");
+        let prod = &ce[..ce.find("#[cfg(test)]").unwrap()];
+        let tail = &prod[prod.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..prod.find("fn render_screen_ranges").unwrap()];
+        let layer6 = tail
+            .find("p.draw_layer == 6")
+            .expect("layer 6 arm split from the generic loop");
+        let afterimage = tail
+            .find("draw_first_fractal_afterimage(")
+            .expect("DrawSuperSpecialProjectiles arm");
+        let generic = tail.find("for layer in [3u8, 0] {").expect("layers 3/0");
+        let rendered = tail.find("render_screen_ranges(").unwrap();
+        assert!(
+            layer6 < afterimage && afterimage < generic && generic < rendered,
+            "layer 6 afterimage before layers 3/0, before the screen render"
+        );
+        assert!(!tail.contains("for layer in [6u8, 3, 0]"), "layer 6 is not generic");
+        // The helper arms the C# clone state (`Main.cs:39288-39307`).
+        let helper = &prod[prod.find("fn draw_first_fractal_afterimage(").unwrap()
+            ..prod.find("pub(crate) fn draw_capture_waterfalls").unwrap()];
+        assert!(helper.contains("after.first_fractal_after_image = true;"));
+        assert!(helper.contains(
+            "after.first_fractal_after_image_opacity = crate::projectile::opacity_of(p.alpha);"
+        ));
+        assert!(helper.contains("after.frame_inputs.swing_anim = ticks / 60.0;"));
+        assert!(helper.contains("after.frame_inputs.swing_anim_max = 1.0;"));
+        assert!(helper.contains("after.frame_inputs.item_rotation ="));
+        assert!(helper.contains("let direction = if p.vel.x > 0.0 { 1 } else { -1 };"));
+        assert!(helper.contains("* 42.0"));
+        assert!(helper.contains("after.held_proj = slot;"));
+        assert!(helper.contains("after.wing_frame = 2;"));
+        assert!(helper.contains("crate::render::entities::draw_player("));
+    }
+
+    /// C0166 — the capture projectile passes resolve the owner per slot like
+    /// the live pass (`Main.cs:28617-28618`, `:22642-22676`): local dye /
+    /// slow-magic / dev-name / string colour and remote peer anchors instead
+    /// of the old local-only / 0 / None constants.
+    #[test]
+    fn a5_c0166_capture_projectiles_resolve_owner_context_per_slot() {
+        let ce = include_str!("capture_entities.rs").replace("\r\n", "\n");
+        let prod = &ce[..ce.find("#[cfg(test)]").unwrap()];
+        let tail = &prod[prod.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..prod.find("pub(crate) fn draw_capture_proj_layer").unwrap()];
+        let layer = &prod[prod.find("pub(crate) fn draw_capture_proj_layer").unwrap()
+            ..prod.find("const FB_SIZE").unwrap()];
+        for (name, body) in [("tail", tail), ("layer", layer)] {
+            assert!(
+                body.contains("capture_proj_owner(p, ents.player, ents.remote, local_owner, cw.world)"),
+                "{name}: per-slot owner resolution"
+            );
+            assert!(body.contains("owner_ctx.dye,"), "{name}: owner dye shader");
+            assert!(body.contains("owner_ctx.slow_magic_use,"), "{name}: owner slow-magic");
+            assert!(body.contains("owner_ctx.owner_name,"), "{name}: owner name");
+            assert!(body.contains("owner_ctx.string_color,"), "{name}: owner string colour");
+            assert!(body.contains("owner_ctx.hand,"), "{name}: owner anchor");
+            assert!(
+                !body.contains("ents.player.is_some_and(|pl| pl.slow_magic_use)"),
+                "{name}: local slow-magic pin removed"
+            );
+        }
+        let helper = &prod[prod.find("fn capture_proj_owner(").unwrap()
+            ..prod.find("fn capture_remote_locked(").unwrap()];
+        assert!(helper.contains("crate::app::frame::draw::proj_owner_string_anchor(pl, p.kind)"));
+        assert!(helper.contains("crate::player::Player::projectile_desired_shader(Some(pl), p)"));
+        assert!(helper.contains("pl.slow_magic_use"));
+        assert!(helper.contains("crate::render::player_layers::fairy_player_name()"));
+        assert!(helper.contains("remote_proj_owner_string_anchor(rp, p.kind, world)"));
+        assert!(helper.contains("rp.id == p.owner as u32"));
+    }
+
+    /// C0167 — remote players draw in captures (`Main.cs:22687-22711`,
+    /// `:22717`/`:22725`, `:58604`/`:58615`): the `PlayerNet` peers are split
+    /// by `isLockedToATile` (sitting/sleeping bits), sorted by slot id and
+    /// drawn through `remote_draw_player` before `LocalPlayer` in each bucket.
+    #[test]
+    fn a5_c0167_capture_draws_remote_players_in_their_buckets() {
+        let ce = include_str!("capture_entities.rs").replace("\r\n", "\n");
+        let prod = &ce[..ce.find("#[cfg(test)]").unwrap()];
+        let tail = &prod[prod.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..prod.find("pub(crate) fn draw_capture_proj_layer").unwrap()];
+        let order = tail
+            .find("capture_remote_order(remote)")
+            .expect("RefreshPlayerDrawOrder split");
+        let locked = tail.find("for id in &locked_remote_ids").expect("locked remote loop");
+        let locked_local = tail.find("if player_locked {").expect("local locked guard");
+        let after = tail.find("for id in &after_remote_ids").expect("after remote loop");
+        let after_local = tail.find("if !player_locked {").expect("local after guard");
+        assert!(
+            order < locked && locked < locked_local && locked_local < after && after < after_local,
+            "remotes draw before LocalPlayer in each locked/after bucket"
+        );
+        let helper = &prod[prod.find("fn capture_remote_locked(").unwrap()
+            ..prod.find("fn capture_remote_order(").unwrap()];
+        assert!(helper.contains("rp.control_flags_c.get(2) || rp.control_flags_d.get(0)"));
+        let order_fn = &prod[prod.find("fn capture_remote_order(").unwrap()
+            ..prod.find("fn draw_capture_remote_player(").unwrap()];
+        assert!(order_fn.contains("peers.sort_by_key(|rp| rp.id);"));
+        let draw_fn = &prod[prod.find("fn draw_capture_remote_player(").unwrap()
+            ..prod.find("fn draw_first_fractal_afterimage(").unwrap()];
+        assert!(draw_fn.contains("crate::render::tiles::remote_draw_player(rp, cw.world)"));
+        assert!(draw_fn.contains("crate::render::entities::draw_dodge_afterimages("));
+        assert!(draw_fn.contains("crate::render::entities::draw_player("));
     }
 }

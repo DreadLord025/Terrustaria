@@ -258,9 +258,12 @@ pub(crate) fn pass_lakes(
     {
         return;
     }
-    // Sub-vanilla guard: `Next(lakesBeachAvoidance, width - avoid)` inverts
-    // when `width <= 2 * avoid` (the C# throws); skip before any draw.
-    if width <= LAKES_BEACH_AVOIDANCE * 2 {
+    // Sub-vanilla guard: at `width < 2 * avoid` the location roll
+    // `Next(avoid, width - avoid)` would invert if the loop ran; skip before
+    // any draw. At `width == 2 * avoid` the C# `Next(3n, 6n)` is still a
+    // legal empty-range `Next(0, 0)` that consumes one `Sample` (num2 == 0,
+    // so the location loop never runs) — let that draw happen.
+    if width < LAKES_BEACH_AVOIDANCE * 2 {
         return;
     }
     let height = world.height;
@@ -1165,6 +1168,36 @@ mod tests {
             );
             assert_eq!(rng.0, before_rng, "case {case}: the gated pass draws nothing");
         }
+    }
+
+    /// A5 C1124: `width == 2 * lakesBeachAvoidance` is legal in C# — the
+    /// `Next((int)(num * 3.0), (int)(num * 6.0))` is `Next(0, 0)` which still
+    /// consumes one `Sample` (and yields num2 = 0, so no location roll runs).
+    #[test]
+    fn a5_c1124_lakes_width_680_draws_one_sample() {
+        let (mut world, _map, layers) = lake_carve_fixture();
+        let before_tiles = world.tiles.clone();
+        let mut rng = Rng(0x5EED);
+        let mut expected = Rng(0x5EED);
+        assert_eq!(expected.range(0, 0), 0, "empty-range Next(0, 0) yields 0");
+        pass_lakes(
+            &mut world,
+            &mut rng,
+            &layers,
+            680,
+            &[],
+            0,
+            LakesAnchors {
+                m_cave_x: &[],
+                num_m_caves: 0,
+                underground_desert: None,
+            },
+        );
+        assert_eq!(
+            rng.0, expected.0,
+            "width 680 draws exactly one empty-range Sample"
+        );
+        assert_eq!(world.tiles, before_tiles, "num2 = 0 leaves the world alone");
     }
 
     /// c3277: the vanilla `Lakes` pass gate (`WorldGen.cs:14626`) and the

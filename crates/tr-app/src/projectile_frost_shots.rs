@@ -165,22 +165,37 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
         let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
-            // A04-0079 / `:19869-19873` + `:19878` → `:20460-20467` — the
-            // blocked move takes the chain default `position += velocity;
-            // Kill();` with the collision-clipped velocity (`:17865`
-            // `TileCollision` + `:17904-17906` `SlopeCollision`) and the
-            // trailing `UpdatePosition` adds that clipped velocity again
-            // (`if (!active) return;` at `:17037` is only after HandleMovement).
-            // Mirror slice A/B.
+            // A05 C0424 — the blocked move takes the full C# `HandleMovement`
+            // chain: `TileCollision` (`:17865`) -> wet `wetVelocity` drag with
+            // the blocked-axis restore (`:17626-17669`, pre-slope velocity) ->
+            // `SlopeCollision` (`:17868-17906`: `position = slope.pos +
+            // (position - probe)`, `velocity = slope.vel`) -> the style-1
+            // default blocked arm `position += velocity; Kill();`
+            // (`:19869-19873`) -> `UpdatePosition` adds `wetVelocity` while
+            // wet, else `velocity` (`:20460-20467`).
+            let before = p.vel;
             let tc = crate::collision::tile_collision(
                 world,
                 [bx, by],
-                [p.vel.x, p.vel.y],
+                [before.x, before.y],
                 cw,
                 ch,
                 true,
                 true,
             );
+            let wet_vel = if p.wet {
+                let f = crate::projectile_wet::wet_factor(p).unwrap_or(0.5);
+                let mut wv = glam::Vec2::new(tc.vel[0], tc.vel[1]) * f;
+                if tc.vel[0] != before.x {
+                    wv.x = tc.vel[0];
+                }
+                if tc.vel[1] != before.y {
+                    wv.y = tc.vel[1];
+                }
+                Some(wv)
+            } else {
+                None
+            };
             let sc = crate::collision::slope_collision(
                 world,
                 [bx, by],
@@ -189,12 +204,15 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
                 ch,
                 true,
             );
-            p.pos.x += sc.vel[0];
-            p.pos.y += sc.vel[1];
+            p.pos += glam::Vec2::new(sc.pos[0] - bx, sc.pos[1] - by);
+            let vel = glam::Vec2::new(sc.vel[0], sc.vel[1]);
+            p.vel = vel;
+            // `:19869-19873` — the blocked default arm.
+            p.pos += vel;
             p.active = false;
             p.time_left = 0;
-            p.pos.x += sc.vel[0];
-            p.pos.y += sc.vel[1];
+            // `:20460-20467` — UpdatePosition (runs after Kill, `:17037`).
+            p.pos += wet_vel.unwrap_or(vel);
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap (`:17626-17669`'s wet arm +
             // `:20460-20463`'s integrate via `wet_velocity`; dry byte-identical).
@@ -387,7 +405,20 @@ fn spear_core(p: &mut Projectile, world: &World) {
             true,
             true,
         );
-        p.vel = glam::Vec2::new(tc.vel[0], tc.vel[1]);
+        // A05 C0425 — `:17866-17908` (`!correctSlopeCollision` for 346/352):
+        // the dry single pass runs `SlopeCollision` after `TileCollision` and
+        // writes `position = slope.pos + (position - probe)` + `velocity =
+        // slope.vel` BEFORE the `:19756-19763` ricochet below.
+        let sc = crate::collision::slope_collision(
+            world,
+            [p.pos.x, p.pos.y],
+            tc.vel,
+            p.w,
+            p.h,
+            true,
+        );
+        p.pos += glam::Vec2::new(sc.pos[0] - p.pos.x, sc.pos[1] - p.pos.y);
+        p.vel = glam::Vec2::new(sc.vel[0], sc.vel[1]);
         None
     } else {
         None
@@ -905,5 +936,72 @@ mod tests {
             Vec2::new(186.0, 160.0),
             "clipped step (`:19871`) + UpdatePosition (`:20466`)"
         );
+    }
+
+    /// A05 C0424 — `:17626-17710` + `:19869-19878` + `:20460-20467`: the
+    /// blocked style-1 kill applies the slope position delta (dry) and, while
+    /// wet, integrates `velocity` then the dragged `wetVelocity` instead of
+    /// the post-slope velocity twice.
+    #[test]
+    fn a5_c0424_blocked_move_applies_slope_delta_and_wet_drag() {
+        // Dry slope-only block: the 3x3 needle at (160,158) overlaps the
+        // slope-1 tile at (10,10); SlopeCollision pulls pos.y 158 -> 157 and
+        // the position delta flags the blocked kill.
+        let mut w = world();
+        let i = put(&mut w, 10, 10, 1);
+        w.tiles[i].set_slope(1);
+        let mut p = proj(PINE_NEEDLE_HOSTILE, 0.0, 0.0);
+        p.pos = Vec2::new(160.0, 158.0);
+        frost_shot_step(&mut p, &w);
+        assert!(!p.active, "the slope snap flags the blocked kill");
+        assert_eq!(p.pos, Vec2::new(160.0, 157.0), "slope position delta applied");
+
+        // Dry wall hit (20,4) -> TileCollision clips to (13,4); the blocked
+        // arm adds the velocity, UpdatePosition adds it again: (186,168).
+        let mut w = world();
+        put(&mut w, 11, 10, 1);
+        let mut p = proj(PINE_NEEDLE_HOSTILE, 20.0, 4.0);
+        p.pos = Vec2::new(160.0, 160.0);
+        frost_shot_step(&mut p, &w);
+        assert!(!p.active);
+        assert_eq!(p.pos, Vec2::new(186.0, 168.0), "dry: clipped velocity twice");
+
+        // Wet wall hit: wetVelocity = (clipped.x = 13, 4 * 0.5 = 2). The
+        // blocked arm adds velocity (13,4), UpdatePosition adds wetVelocity
+        // (13,2) -> (186,166), not the dry (186,168).
+        let mut w = world();
+        put(&mut w, 11, 10, 1);
+        let mut p = proj(PINE_NEEDLE_HOSTILE, 20.0, 4.0);
+        p.pos = Vec2::new(160.0, 160.0);
+        p.wet = true;
+        frost_shot_step(&mut p, &w);
+        assert!(!p.active);
+        assert_eq!(p.pos, Vec2::new(186.0, 166.0), "wet adds the dragged wetVelocity");
+    }
+
+    /// A05 C0425 — `:17866-17908`: the aiStyle-14 dry tick runs SlopeCollision
+    /// after TileCollision (346/352 have `correctSlopeCollision == false`), so
+    /// both boxes are pulled onto the slope instead of stopping at its edge.
+    #[test]
+    fn a5_c0425_spear_dry_hit_applies_slope_collision() {
+        // 346 Ornament (18x18) at (160,143): bottom 161 is 1 px into the
+        // slope-1 tile at (10,10) (top y=160) -> pos.y = 160 - 18 = 142.
+        let mut w = world();
+        let i = put(&mut w, 10, 10, 1);
+        w.tiles[i].set_slope(1);
+        let mut p = proj(ORNAMENT_HOSTILE, 0.0, 0.0);
+        p.pos = Vec2::new(160.0, 143.0);
+        frost_shot_step(&mut p, &w);
+        assert_eq!(p.pos, Vec2::new(160.0, 142.0), "18x18 box pulled onto the slope");
+        assert_eq!(p.vel, Vec2::new(0.0, 0.0), "zero velocity holds");
+
+        // 352 Spike (30x30) at (160,131): bottom 161 -> pos.y = 160 - 30 = 130.
+        let mut w = world();
+        let i = put(&mut w, 10, 10, 1);
+        w.tiles[i].set_slope(1);
+        let mut p = proj(SPIKE, 0.0, 0.0);
+        p.pos = Vec2::new(160.0, 131.0);
+        frost_shot_step(&mut p, &w);
+        assert_eq!(p.pos, Vec2::new(160.0, 130.0), "30x30 box pulled onto the slope");
     }
 }

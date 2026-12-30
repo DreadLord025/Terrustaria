@@ -1062,6 +1062,131 @@ fn options_panel_claims_pointer(
         && ingame_options::contains(mouse_pos, ingame_options::panel_rect(screen))
 }
 
+/// C0533/C0527 — the crafting search's filtered list cache. C#
+/// `OnSearchContentsChanged` (`NewCraftingUI.cs:649-653`) reruns
+/// `SetSearchFilter` + `ResetRecipes` only when the query changes, while the
+/// port's per-frame `search_shown_with` builds full item-tooltip line sets
+/// for every shown recipe. The key carries the query, the shown recipe list
+/// and a hash of the live [`tooltip::TooltipContext`] inputs so a player or
+/// research change still invalidates the snapshot.
+#[derive(Default)]
+struct CraftSearchCache {
+    query: String,
+    shown: Vec<usize>,
+    ctx_key: u64,
+    result: Option<std::rc::Rc<Vec<usize>>>,
+}
+
+impl CraftSearchCache {
+    fn get_or_build(
+        &mut self,
+        query: &str,
+        shown: &[usize],
+        ctx_key: u64,
+        build: impl FnOnce() -> Vec<usize>,
+    ) -> std::rc::Rc<Vec<usize>> {
+        if let Some(result) = &self.result {
+            if self.ctx_key == ctx_key && self.query == query && self.shown.as_slice() == shown {
+                return result.clone();
+            }
+        }
+        let result = std::rc::Rc::new(build());
+        self.query.clear();
+        self.query.push_str(query);
+        self.shown.clear();
+        self.shown.extend_from_slice(shown);
+        self.ctx_key = ctx_key;
+        self.result = Some(result.clone());
+        result
+    }
+}
+
+thread_local! {
+    static CRAFT_SEARCH_CACHE: std::cell::RefCell<CraftSearchCache> =
+        std::cell::RefCell::new(CraftSearchCache::default());
+}
+
+/// Hash of every [`tooltip::TooltipContext`] input `item_tooltip_lines` can
+/// change a string row on (the search only checks the rendered lines).
+fn craft_search_ctx_key(ctx: &tooltip::TooltipContext<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ctx.prefix.hash(&mut h);
+    ctx.stack.hash(&mut h);
+    ctx.held_crit.hash(&mut h);
+    ctx.held_kind.hash(&mut h);
+    ctx.has_coin_gun.hash(&mut h);
+    ctx.open_chest.hash(&mut h);
+    ctx.shift_in_use.hash(&mut h);
+    ctx.tooltip_slot.hash(&mut h);
+    ctx.show_loadout_share_hint.hash(&mut h);
+    ctx.difficulty.hash(&mut h);
+    ctx.diff.hash(&mut h);
+    ctx.flags.context.hash(&mut h);
+    ctx.flags.favorited.hash(&mut h);
+    ctx.flags.social.hash(&mut h);
+    ctx.flags.worn_armor.hash(&mut h);
+    ctx.flags.shared_from_loadout.hash(&mut h);
+    ctx.flags.bestiary_notes.hash(&mut h);
+    ctx.bestiary_notes.hash(&mut h);
+    ctx.name_override.hash(&mut h);
+    ctx.world.expert_mode.hash(&mut h);
+    ctx.world.downed_plant_boss.hash(&mut h);
+    ctx.world.downed_dd2_any.hash(&mut h);
+    ctx.world.tenth_anniversary.hash(&mut h);
+    ctx.world.get_good_world.hash(&mut h);
+    ctx.world.mechdusa.hash(&mut h);
+    ctx.world.npc_shop.hash(&mut h);
+    ctx.research.map_or(-1, |t| t.last_edit_id()).hash(&mut h);
+    match ctx.player {
+        None => 0u8.hash(&mut h),
+        Some(p) => {
+            1u8.hash(&mut h);
+            p.melee_crit.hash(&mut h);
+            p.ranged_crit.hash(&mut h);
+            p.magic_crit.hash(&mut h);
+            p.melee_damage.to_bits().hash(&mut h);
+            p.ranged_damage.to_bits().hash(&mut h);
+            p.magic_damage.to_bits().hash(&mut h);
+            p.minion_damage.to_bits().hash(&mut h);
+            p.ranged_mult_damage.to_bits().hash(&mut h);
+            p.arrow_damage.to_bits().hash(&mut h);
+            p.arrow_damage_additive_stack.to_bits().hash(&mut h);
+            p.bullet_damage.to_bits().hash(&mut h);
+            p.rocket_damage.to_bits().hash(&mut h);
+            p.revolver_crit_chance_bonus.hash(&mut h);
+            p.rapid_attack_bonus.to_bits().hash(&mut h);
+            p.kb_glove.hash(&mut h);
+            p.kb_buff.hash(&mut h);
+            p.shroomite_stealth.hash(&mut h);
+            p.stealth.to_bits().hash(&mut h);
+            p.minion_kb.to_bits().hash(&mut h);
+            p.magic_quiver.hash(&mut h);
+            p.space_gun.hash(&mut h);
+            p.mana_cost.to_bits().hash(&mut h);
+            for slot in 0..3 {
+                p.get_effective_armor(slot).0.kind.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+fn craft_search_cached(
+    shown: &[usize],
+    query: &str,
+    ctx: &tooltip::TooltipContext<'_>,
+) -> std::rc::Rc<Vec<usize>> {
+    let ctx_key = craft_search_ctx_key(ctx);
+    CRAFT_SEARCH_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .get_or_build(query, shown, ctx_key, || {
+                crafting::search_shown_with(shown, query, ctx)
+            })
+    })
+}
+
 /// Vanilla HUD layout: hotbar top-left (or the open 10x5 inventory grid), hearts
 /// top-right, breath bubbles above the player and the boss bar at the bottom centre
 /// (`GUIHotbarDrawInner`, `Main.DrawInventory`, `ClassicPlayerResourcesDisplaySet`,
@@ -2814,14 +2939,14 @@ pub fn draw_hud(
             // pass is a no-op for a stable query and keeps the draw/witness seam.
             let search = crafting::search_text();
             let craft_shown_filtered =
-                crafting::search_shown_with(craft_shown, &search, &base_tooltip_ctx);
+                craft_search_cached(craft_shown, &search, &base_tooltip_ctx);
             crafting::draw(
                 r,
                 lookups,
                 screen,
                 mouse_pos,
                 craft_raw,
-                &craft_shown_filtered,
+                craft_shown_filtered.as_slice(),
                 craft_owned,
                 in_guide_craft_menu,
                 guide_item,
@@ -2866,7 +2991,7 @@ pub fn draw_hud(
                 screen,
                 lookups,
                 mouse_pos,
-                &craft_shown_filtered,
+                craft_shown_filtered.as_slice(),
                 craft_scroll,
                 craft_filter,
                 ignore_mouse_interface,
@@ -7027,6 +7152,70 @@ mod tests {
     fn a08_0362_empty_trash_slot_has_no_air_label() {
         use inventory::HoverRef as H;
         assert_eq!(air_slot_hover_label(H::Trash), None);
+    }
+
+    /// C0533 — the per-frame crafting search result is cached by query,
+    /// shown list and live TooltipContext inputs (`NewCraftingUI.cs:649-653`
+    /// reruns the filter only when they change).
+    #[test]
+    fn a5_c0533_craft_search_cache_reuses_and_invalidates() {
+        let mut cache = CraftSearchCache::default();
+        let mut calls = 0;
+        let r1 = cache.get_or_build("iron", &[4, 9, 12], 7, || {
+            calls += 1;
+            vec![4, 9]
+        });
+        assert_eq!(*r1, vec![4, 9]);
+        assert_eq!(calls, 1);
+        let r2 = cache.get_or_build("iron", &[4, 9, 12], 7, || {
+            calls += 1;
+            vec![99]
+        });
+        assert!(std::rc::Rc::ptr_eq(&r1, &r2), "same key hits the cache");
+        assert_eq!(calls, 1);
+        cache.get_or_build("iron", &[4, 9, 12], 8, || {
+            calls += 1;
+            vec![1]
+        });
+        assert_eq!(calls, 2, "context key change rebuilds");
+        cache.get_or_build("gold", &[4, 9, 12], 8, || {
+            calls += 1;
+            vec![2]
+        });
+        assert_eq!(calls, 3, "query change rebuilds");
+        cache.get_or_build("gold", &[4, 9], 8, || {
+            calls += 1;
+            vec![3]
+        });
+        assert_eq!(calls, 4, "shown list change rebuilds");
+
+        // The context hash covers held crit and live player stats.
+        let ctx = tooltip::TooltipContext::default();
+        let mut ctx2 = tooltip::TooltipContext::default();
+        ctx2.held_crit = 9;
+        assert_ne!(craft_search_ctx_key(&ctx), craft_search_ctx_key(&ctx2));
+        let world = tr_core::world::World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&world);
+        let kp0 = craft_search_ctx_key(&tooltip::TooltipContext {
+            player: Some(&p),
+            ..Default::default()
+        });
+        p.melee_damage = 1.3;
+        let kp1 = craft_search_ctx_key(&tooltip::TooltipContext {
+            player: Some(&p),
+            ..Default::default()
+        });
+        assert_ne!(kp0, kp1);
+        // draw_hud calls the cached wrapper instead of search_shown_with.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..]
+            .find("fn cursor_icon_text_gate(")
+            .expect("draw_hud end")
+            + start;
+        let hud = &src[start..end];
+        assert!(hud.contains("craft_search_cached(craft_shown, &search, &base_tooltip_ctx)"));
+        assert!(!hud.contains("crafting::search_shown_with("));
     }
 }
 

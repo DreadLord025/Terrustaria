@@ -1349,7 +1349,9 @@ pub(crate) fn solar_flare_blast_draws(rng: &mut dyn DropRng) {
 /// firework burst: every explicit `Main.rand` draw stays on the stream in
 /// the C#'s order and the `Dust.NewDust*` internal rolls (6 draws, +1 for
 /// the type-228/6/135 tweak, `Dust.cs:177-197`, `:221-226`) are replayed
-/// via [`new_dust_draws_typed`]; the dust/gore bodies are skipped. Per
+/// via [`new_dust_draws_typed`]; the dust bodies are skipped, while a live
+/// `gore_pool` spawns every gore through `celeb2_gore` (states 0-4/6; the
+/// `None` fallback keeps the draw-only row). Per
 /// state (the gore rows are 7 range draws each: the position `Next(100)`
 /// pair, the `Next(61, 64)` type, the `NewGore` kicks `Next(10, 31)` /
 /// `Next(-20, 21)` — `Gore.cs:1401-1402` — and the two `Next(-10, 11)`
@@ -1406,7 +1408,11 @@ pub(crate) fn celeb2_explosion(
                 new_dust_draws_typed(rng, wi, hi, 130);
             }
             // `:54065-54071` — one gore.
-            gore(rng);
+            if let Some(g) = gore_pool.as_deref_mut() {
+                crate::projectile_gore_c::celeb2_gore(p, g, rng, world);
+            } else {
+                gore(rng);
+            }
         }
         1 => {
             // `:54078` — the discarded draw (the C# keeps it on the stream).
@@ -1421,8 +1427,12 @@ pub(crate) fn celeb2_explosion(
                 t += 0.0125;
             }
             // `:54091-54097` — three gores.
-            for _ in 0..3 {
-                gore(rng);
+            if let Some(g) = gore_pool.as_deref_mut() {
+                crate::projectile_gore_d::celeb2_gore_n(p, 3, g, rng, world);
+            } else {
+                for _ in 0..3 {
+                    gore(rng);
+                }
             }
             // `:54098-54103` — the ground explosion.
             create_ground_explosion(p, world, rng, 40.0, 20, 100, 2, 10, 2, gore_pool);
@@ -1453,7 +1463,11 @@ pub(crate) fn celeb2_explosion(
                 new_dust_draws_typed(rng, wi, hi, 228);
                 new_dust_draws_typed(rng, wi, hi, 228);
             }
-            gore(rng);
+            if let Some(g) = gore_pool.as_deref_mut() {
+                crate::projectile_gore_c::celeb2_gore(p, g, rng, world);
+            } else {
+                gore(rng);
+            }
         }
         3 => {
             // `:54198-54201` — 4× dust 31 internals.
@@ -1468,7 +1482,11 @@ pub(crate) fn celeb2_explosion(
                 new_dust_draws_typed(rng, 0, 0, 278);
             }
             // `:54220-54226` — one gore.
-            gore(rng);
+            if let Some(g) = gore_pool.as_deref_mut() {
+                crate::projectile_gore_c::celeb2_gore(p, g, rng, world);
+            } else {
+                gore(rng);
+            }
         }
         4 => {
             // `:54233` — the discarded draw.
@@ -2356,16 +2374,48 @@ fn tile_empty(world: &World, x: i32, y: i32) -> bool {
 
 /// `AI_155_RemoveRope` (`Projectile.cs:53013-53028`): the start→end
 /// column walk (descending y), killing every active 504 MysticSnakeRope
-/// cell. The net SendData is the MP skip.
-fn snake_remove_rope(world: &mut World, start: (i32, i32), end: (i32, i32)) {
+/// cell. C0412 — C# `WorldGen.KillTile(x, y)` (default fail/effectOnly/
+/// noItem false) runs `KillTile_PlaySounds` first: tile 504 falls to the
+/// default `SoundEngine.PlaySound(0, ...)` (Dig), whose
+/// `LegacySoundPlayer` case 0 draws variation `Next(3)` then pitch
+/// `Next(-10, 11)` (`LegacySoundPlayer.cs:442-450`). The 10×
+/// `KillTile_MakeTileDust` loop for 504 resolves `num = -1`
+/// (`WorldGen.cs:67811`) and spends ZERO dust draws; `KillTile_DropItems`
+/// drops nothing for 504 (no drop case), but the `TileKill` record
+/// (framing cascades) is parked on `wants_cut_kill_drops`. The net
+/// SendData is the MP skip.
+fn snake_remove_rope(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    start: (i32, i32),
+    end: (i32, i32),
+) {
     let x = start.0;
     let mut y = start.1;
     while y >= end.1 {
         if world.tile(x, y).is_some_and(|t| t.active() && t.kind == 504) {
-            // The C# `WorldGen.KillTile` draws nothing (noItem: false); the
-            // legacy genRand stand-in keeps the AI stream untouched (the
-            // W4-g83 stream threading's documented call-site seam).
-            let _ = tr_core::edit::kill_tile_legacy(world, x, y, false);
+            // `KillTile_PlaySounds` -> `PlaySound(0)` (`:67182` case 0).
+            let variation = rng.next_range(0, 3);
+            let pitch = rng.next_range(-10, 11);
+            p.wants_sounds_prepitched.push((
+                0,
+                0,
+                x as f32 * 16.0,
+                y as f32 * 16.0,
+                0.0,
+                1.0,
+                variation,
+                pitch,
+            ));
+            let kill = if let Some(ur) = rng.as_unified_random() {
+                tr_core::edit::kill_tile(world, x, y, false, ur)
+            } else {
+                tr_core::edit::kill_tile_legacy(world, x, y, false)
+            };
+            if let Some(kill) = kill {
+                p.wants_cut_kill_drops.push(kill);
+            }
         }
         y -= 1;
     }
@@ -2441,7 +2491,7 @@ pub(crate) fn ai_mystic_snake_coil(
         let cx = to_tile_coord(p.pos.x + p.w * 0.5);
         // (`point.Y` — the centre's tile row — is computed in the C# but
         // only its X feeds the removal points, `:52843-52844`.)
-        snake_remove_rope(world, (cx, num as i32 / 16), (cx, y as i32 / 16));
+        snake_remove_rope(p, world, rng, (cx, num as i32 / 16), (cx, y as i32 / 16));
         p.active = false;
         p.time_left = 0;
         return;
@@ -2611,7 +2661,7 @@ pub(crate) fn ai_mystic_snake_coil(
         return;
     }
     if local_owner == p.owner {
-        snake_remove_rope(world, start, end);
+        snake_remove_rope(p, world, rng, start, end);
     }
     p.active = false;
     p.time_left = 0;
@@ -5282,6 +5332,33 @@ mod tests {
             rng.ranges.len(),
             3 * 7 + 6 * count(0.0125) + 4 * 5 * 6 + 4
         );
+    }
+
+    /// C0902 / `Projectile.cs:54065-54226` — `celeb2_explosion` states 0-3
+    /// spawn their gores through the live `GorePool` (1 + 3 + 1 + 1 bodies)
+    /// while keeping the exact 7-draw-per-gore stream of the `None` fallback.
+    #[test]
+    fn a5_c0902_celeb2_states_0_to_3_spawn_gore_on_live_pool() {
+        let w = world();
+        for (state, count) in [(0.0f32, 1usize), (1.0, 3), (2.0, 1), (3.0, 1)] {
+            let mut p = proj(715);
+            p.ai[0] = state;
+            p.pos = Vec2::new(1600.0, 800.0);
+            p.w = 16.0;
+            p.h = 16.0;
+            let mut gore = tr_core::gore::GorePool::new();
+            let mut rng = tr_core::UnifiedRandom::new(12345);
+            celeb2_explosion(&p, &w, &mut rng, Some(&mut gore));
+            let spawned: Vec<_> = gore.slots().iter().filter(|g| g.active).collect();
+            assert_eq!(spawned.len(), count, "state {state} gore count");
+            assert!(
+                spawned.iter().all(|g| (61..=63).contains(&g.gore_type)),
+                "state {state} gore type row"
+            );
+            let mut twin = tr_core::UnifiedRandom::new(12345);
+            celeb2_explosion(&p, &w, &mut twin, None);
+            assert_eq!(rng, twin, "state {state} live-pool stream parity");
+        }
     }
 
     /// The state-1 ground explosion (`Projectile.cs:54322-54385`): one exposed solid
@@ -8121,10 +8198,27 @@ mod w4_d16_155_tests {
             "the per-tick dust internals (28, 16)"
         );
         assert_eq!(rng.ranges[7], (0, 4), "the re-burst's gore gate");
+        // C0412 — the rope removal's `KillTile` runs `KillTile_PlaySounds`
+        // (Dig 0: Next(3) variation + Next(-10, 11) pitch) after the
+        // re-burst; 504's `KillTile_MakeTileDust` draws nothing (`num = -1`).
+        let n = rng.ranges.len();
+        assert_eq!(
+            &rng.ranges[n - 2..],
+            &[(0, 3), (-10, 11)],
+            "the removed rope cell's Dig variation + pitch draws"
+        );
+        assert_eq!(p.wants_sounds_prepitched.len(), 1, "the Dig cue is queued");
+        assert_eq!(
+            p.wants_sounds_prepitched[0],
+            (0, 0, 1600.0, 784.0, 0.0, 1.0, 0, -10),
+            "PlaySound(0, x*16, y*16) at the removed rope cell (100, 49)"
+        );
     }
 
     /// The orphan kill (`:52838-52847`): no active owner → the rope
-    /// column dies with the coil, ZERO draws.
+    /// column dies with the coil; each removed 504 cell spends the Dig
+    /// variation/pitch draws (`KillTile_PlaySounds` → `PlaySound(0)`) and
+    /// parks the prepitched cue (C0412).
     #[test]
     fn w4_d16_155_the_orphan_kill_removes_the_rope() {
         let mut w = world();
@@ -8137,8 +8231,70 @@ mod w4_d16_155_tests {
         assert!(!p.active);
         assert!(!w.tile(100, 49).unwrap().active());
         assert!(!w.tile(100, 50).unwrap().active());
-        assert_eq!(rng.ranges, Vec::new());
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 3), (-10, 11), (0, 3), (-10, 11)],
+            "2 removed rope cells x (Dig variation Next(3) + pitch Next(-10, 11))"
+        );
         assert_eq!(rng.floats, 0);
+        assert_eq!(p.wants_sounds_prepitched.len(), 2, "two Dig cues");
+        assert_eq!(
+            p.wants_sounds_prepitched[0],
+            (0, 0, 1600.0, 800.0, 0.0, 1.0, 0, -10),
+            "row 50 is removed first"
+        );
+        assert_eq!(
+            p.wants_sounds_prepitched[1],
+            (0, 0, 1600.0, 784.0, 0.0, 1.0, 0, -10),
+            "row 49 second"
+        );
+    }
+
+    /// C0412 — the owner-gated death arm threads the live pass stream into
+    /// `WorldGen.KillTile`: the unified stream serves the Dig draws, the
+    /// tile dies through `kill_tile` and its `TileKill` record is parked on
+    /// `wants_cut_kill_drops`. A foreign-owner coil removes nothing and
+    /// draws nothing.
+    #[test]
+    fn a5_c0412_snake_rope_removal_uses_pass_rng_and_queues_kill() {
+        let mut w = world();
+        put(&mut w, 100, 49, 504);
+        let mut p = coil();
+        p.ai[0] = 792.0;
+        p.ai[1] = 2.0;
+        p.local_ai[0] = 1.0;
+        p.time_left = 4;
+        let mut rng = tr_core::UnifiedRandom::new(12345);
+        ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
+        assert!(!p.active);
+        assert!(!w.tile(100, 49).unwrap().active(), "the 504 rope cell is killed");
+        assert_eq!(p.wants_sounds_prepitched.len(), 1, "the Dig cue is queued");
+        assert_eq!(
+            p.wants_sounds_prepitched[0],
+            (0, 0, 1600.0, 784.0, 0.0, 1.0, p.wants_sounds_prepitched[0].6, p.wants_sounds_prepitched[0].7),
+            "PlaySound(0, x*16, y*16) at the removed cell"
+        );
+        assert_eq!(
+            p.wants_cut_kill_drops.len(),
+            1,
+            "the kill_tile TileKill record is parked for the cut-kill drain"
+        );
+        // Foreign owner: the death arm's `local_owner == p.owner` gate skips
+        // the rope removal (no kills, no cues).
+        let mut w2 = world();
+        put(&mut w2, 100, 49, 504);
+        let mut q = coil();
+        q.owner = 1;
+        q.ai[0] = 792.0;
+        q.ai[1] = 2.0;
+        q.local_ai[0] = 1.0;
+        q.time_left = 4;
+        let mut rng2 = tr_core::UnifiedRandom::new(12345);
+        ai_mystic_snake_coil(&mut q, &mut w2, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng2);
+        assert!(!q.active);
+        assert!(w2.tile(100, 49).unwrap().active(), "foreign owner keeps the rope");
+        assert!(q.wants_sounds_prepitched.is_empty());
+        assert!(q.wants_cut_kill_drops.is_empty());
     }
 
     /// The dispatch wiring: one pool update runs the launch tick (no
@@ -8943,7 +9099,9 @@ pub(crate) fn ai_titanium_storm_shard(
     let ray = to_rotation_vector2(f);
     p.local_ai[0] = ray.y;
     let target = player_center + ray * Vec2::new(1.0, 0.05) * num;
-    center = center.lerp(target, 0.3);
+    // C0903 / `:46150` — XNA `Vector2.Lerp` (`a + (b - a) * t`), not glam's
+    // `Vec2::lerp` (`a*(1-t) + b*t`, up to 1 ULP off).
+    center = crate::player_dust2::xna_lerp(center, target, 0.3);
     p.pos = Vec2::new(center.x - p.w * 0.5, center.y - p.h * 0.5);
     // `:46151` — `drawLayer = localAI[0] <= 0 ? 3 : 4` (the localAI[0] key survives).
     p.draw_layer = if p.local_ai[0] <= 0.0 { 3 } else { 4 };
@@ -9188,7 +9346,8 @@ pub(crate) fn ai_ice_whip_slicer(
         let delta = nc - center;
         if !delta.is_nan() && delta != Vec2::ZERO && num5 >= num4 {
             let vector = crate::bow_launch::safe_normalize(delta, Vec2::ZERO);
-            p.vel = p.vel.lerp(vector * num3, amount);
+            // C0904 / `:46019` — XNA `Vector2.Lerp`, not glam `Vec2::lerp`.
+            p.vel = crate::player_dust2::xna_lerp(p.vel, vector * num3, amount);
         }
     } else if p.kind == crate::projectile::WEATHER_PAIN_SHOT {
         // `:46022-46029` — the twister's self-direction lerp:
@@ -9196,7 +9355,8 @@ pub(crate) fn ai_ice_whip_slicer(
         let delta = p.vel;
         if !delta.is_nan() && delta != Vec2::ZERO {
             let vector2 = crate::bow_launch::safe_normalize(delta, Vec2::ZERO);
-            p.vel = p.vel.lerp(vector2 * num3, amount);
+            // C0904 / `:46027` — XNA `Vector2.Lerp`, not glam `Vec2::lerp`.
+            p.vel = crate::player_dust2::xna_lerp(p.vel, vector2 * num3, amount);
         }
     } else {
         // `:46030-46033` — the snowflake's no-target decay.
@@ -9739,6 +9899,33 @@ mod w4_d18_175_tests {
         assert!((p3.pos.x + 7.0 - want).abs() < 1e-3, "the move-then-lerp order");
     }
 
+    /// C0903 / `Projectile.cs:46150` — the 0.3 orbit lerp is XNA
+    /// `Vector2.Lerp` (`a + (b - a)*t`): centre 3 toward target 36 yields
+    /// 12.9000006 (glam `a*(1-t)+b*t` would give 12.8999996).
+    #[test]
+    fn a5_c0903_titanium_shard_orbit_uses_xna_lerp() {
+        let w = world();
+        let mut pl = owner(&w);
+        pl.x = 6.0 - pl.width * 0.5; // player centre X = 6 (target 6 + 30)
+        pl.old_x = pl.x;
+        pl.y = 121.0 - pl.height * 0.5; // player centre Y = 121
+        pl.old_y = pl.y;
+        pl.misc_counter = 0;
+        assert_eq!(pl.center(), (6.0, 121.0));
+        let mut p = shard(3.0 - 7.0, 121.0 - 7.0); // centre (3, 121)
+        let mut rng = census();
+        ai_titanium_storm_shard(&mut p, Some(&pl), true, 0, 1, &mut rng);
+        let want_center = Vec2::new(
+            3.0f32 + (36.0f32 - 3.0f32) * 0.3f32,
+            121.0f32 + (121.0f32 - 121.0f32) * 0.3f32,
+        );
+        assert_eq!(
+            p.pos,
+            Vec2::new(want_center.x - 7.0, want_center.y - 7.0),
+            "orbit centre uses XNA Lerp rounding"
+        );
+    }
+
     /// The dispatch wiring: a buffed owner's shard runs the first-tick
     /// roll through the pool update (the group pair pre-computed).
     #[test]
@@ -10176,6 +10363,37 @@ mod w4_d18_177_tests {
         let dust_block = [(0, 52), (0, 60), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
         assert_eq!(rng2.ranges.len(), 18, "3 × 6 NewDust internals");
         assert!(rng2.ranges.chunks(6).all(|c| c == &dust_block[..]), "the NewDust order");
+    }
+
+    /// C0904 / `Projectile.cs:46019,46027` — both homing lerps are XNA
+    /// `Vector2.Lerp` (`a + (b - a)*t`), not glam `Vec2::lerp`.
+    #[test]
+    fn a5_c0904_ice_whip_homing_uses_xna_lerp() {
+        let w = world();
+        let immune = [0i32; 256];
+        // 917 chase: p.vel (7,0) toward target*18 = (18,0), amount 0.1.
+        let mut p = slicer(COOL_WHIP_PROJ, 1600.0, 800.0);
+        p.vel = Vec2::new(7.0, 0.0);
+        let mut n = npc_at(0.0, 0.0);
+        let (nw, nh) = n.size();
+        n.x = 1615.0 + 100.0 - nw * 0.5;
+        n.y = 815.0 - nh * 0.5;
+        let npcs = vec![n];
+        let mut pl = owner(&w);
+        let mut rng = census();
+        ai_ice_whip_slicer(&mut p, &w, &npcs, &immune, Some(&mut pl), 0, &mut rng);
+        let want_chase = 7.0f32 + (18.0f32 - 7.0f32) * 0.1f32;
+        assert_eq!(p.vel.x, want_chase, "917 chase uses XNA Lerp rounding");
+        assert_eq!(p.vel.y, 0.0);
+        // 969 self-direction: p.vel (12,0) lerps 0.075 toward (8,0).
+        let mut p2 = slicer(WEATHER_PAIN_SHOT, 1600.0, 800.0);
+        p2.vel = Vec2::new(12.0, 0.0);
+        let none: Vec<Npc> = Vec::new();
+        let mut rng2 = census();
+        ai_ice_whip_slicer(&mut p2, &w, &none, &immune, None, 0, &mut rng2);
+        let want_self = 12.0f32 + (8.0f32 - 12.0f32) * 0.075f32;
+        assert_eq!(p2.vel.x, want_self, "969 self-lerp uses XNA Lerp rounding");
+        assert_eq!(p2.vel.y, 0.0);
     }
 
     /// The dispatch wiring: a 917 with a buffed owner pins through the

@@ -121,7 +121,7 @@
 #![allow(dead_code)] // the defaults-row fields + `egg_spawn_net_update` await their roster/spawn drains
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// The type-477 `SetDefaults` row (`NPC.cs:15640-15655`), verbatim.
@@ -239,14 +239,15 @@ fn knockback_scaled(normal: f32, difficulty: f32) -> f32 {
     normal * m
 }
 
-/// The target slot's candidate — the style74 `target_of` fallback.
+/// The target slot's candidate — the style74 `target_of` fallback: a
+/// slice that does not cover the slot (including an empty slice) yields
+/// the C# inactive stock dummy ([`NO_TARGET`]) instead of indexing.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
+    if npc.target >= 0 && npc.target < 255 {
+        players.get(npc.target as usize).unwrap_or(&NO_TARGET)
     } else {
-        0
-    };
-    &players[i]
+        &NO_TARGET
+    }
 }
 
 fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
@@ -309,6 +310,9 @@ fn bounce(v: f32, old_v: f32) -> f32 {
 /// requests.
 pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
     let num1229 = 7;
+    // `Main.netMode` — the live mirror stamped on the NPC by the sim
+    // (`NpcBuffs::net_mode`, `world_sim::npcs::update_npcs`); 0 in SP/tests.
+    let net_mode = npc.buffs.net_mode as i32;
     // `NPC.cs:18209` — `defDamage = damage` AFTER `ScaleStats_ByDifficulty`
     // (`:18199`/`:18222`); the head/ram/dash writes inherit the scaling.
     let def_damage =
@@ -321,37 +325,39 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
     // `:38240-38244` — the head.
     out.no_tile_collide = false;
     out.knock_back_resist = Some(knockback_scaled(0.2, env.difficulty));
-    // `:38245-38277` — the eclipse/target gates (netMode != 1 folds
-    // true, the solo session).
-    if !env.eclipse {
+    // `NPC.cs:38245-38277` — the eclipse/target gates. The three `ai[0]`
+    // writes are `Main.netMode != 1` host-side.
+    let target_invalid = {
+        let p = target_of(npc, env.players);
+        // The C# indexes `Main.player[this.target]` — an unset 255
+        // slot is INACTIVE (the range check stands in for it).
+        npc.target < 0 || npc.target as usize >= env.players.len() || p.dead || !p.active
+    };
+    if !env.eclipse && net_mode != 1 {
         if npc.ai[0] != -1.0 {
             npc.net_update = true;
         }
         npc.ai[0] = -1.0;
+    } else if target_invalid {
+        target_closest(npc, env.world, env.players, true, 88, env.ticker);
+        let p = target_of(npc, env.players);
+        let (pcx, pcy) = candidate_center(p);
+        let (cx, cy) = npc.center();
+        if net_mode != 1 && (p.dead || sqrt_f32(pcx - cx, pcy - cy) > 3000.0) {
+            if npc.ai[0] != -1.0 {
+                npc.net_update = true;
+            }
+            npc.ai[0] = -1.0;
+        }
     } else {
         let p = target_of(npc, env.players);
-        // The C# indexes `Main.player[this.target]` — an unset 255
-        // slot is INACTIVE (the range check stands in for it).
-        if npc.target < 0 || npc.target as usize >= env.players.len() || p.dead || !p.active {
-            target_closest(npc, env.world, env.players, true, 88, env.ticker);
-            let p = target_of(npc, env.players);
-            let (pcx, pcy) = candidate_center(p);
-            let (cx, cy) = npc.center();
-            if p.dead || sqrt_f32(pcx - cx, pcy - cy) > 3000.0 {
-                if npc.ai[0] != -1.0 {
-                    npc.net_update = true;
-                }
-                npc.ai[0] = -1.0;
+        let (pcx, pcy) = candidate_center(p);
+        let (cx, cy) = npc.center();
+        if net_mode != 1 && npc.ai[0] > 1.0 && sqrt_f32(pcx - cx, pcy - cy) > 1000.0 {
+            if npc.ai[0] != 1.0 {
+                npc.net_update = true;
             }
-        } else {
-            let (pcx, pcy) = candidate_center(p);
-            let (cx, cy) = npc.center();
-            if npc.ai[0] > 1.0 && sqrt_f32(pcx - cx, pcy - cy) > 1000.0 {
-                if npc.ai[0] != 1.0 {
-                    npc.net_update = true;
-                }
-                npc.ai[0] = 1.0;
-            }
+            npc.ai[0] = 1.0;
         }
     }
     if npc.ai[0] == -1.0 {
@@ -407,31 +413,34 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
                 npc.vy *= 1.05;
             }
         }
-        // `:38352-38385` — the attack timer + the re-roll loop.
-        npc.ai[1] += 1.0;
-        if npc.just_hit {
-            npc.ai[1] += env.rng.next_range(10, 30) as f32;
-        }
-        if npc.ai[1] >= 180.0 {
-            npc.ai[1] = 0.0;
-            npc.ai[2] = 0.0;
-            npc.ai[3] = 0.0;
-            npc.net_update = true;
-            while npc.ai[0] == 0.0 {
-                let num1232 = env.rng.next_max(3);
-                let p = target_of(npc, env.players);
-                if num1232 == 0 && can_hit_player(npc, env, p) {
-                    npc.ai[0] = 2.0;
-                    continue;
-                }
-                match num1232 {
-                    1 => npc.ai[0] = 3.0,
-                    2 => {
-                        if env.brood_count < num1229 {
-                            npc.ai[0] = 4.0;
-                        }
+        // `:38348-38351` — a client returns before the timer/re-roll.
+        if net_mode != 1 {
+            // `:38352-38385` — the attack timer + the re-roll loop.
+            npc.ai[1] += 1.0;
+            if npc.just_hit {
+                npc.ai[1] += env.rng.next_range(10, 30) as f32;
+            }
+            if npc.ai[1] >= 180.0 {
+                npc.ai[1] = 0.0;
+                npc.ai[2] = 0.0;
+                npc.ai[3] = 0.0;
+                npc.net_update = true;
+                while npc.ai[0] == 0.0 {
+                    let num1232 = env.rng.next_max(3);
+                    let p = target_of(npc, env.players);
+                    if num1232 == 0 && can_hit_player(npc, env, p) {
+                        npc.ai[0] = 2.0;
+                        continue;
                     }
-                    _ => {}
+                    match num1232 {
+                        1 => npc.ai[0] = 3.0,
+                        2 => {
+                            if env.brood_count < num1229 {
+                                npc.ai[0] = 4.0;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -460,7 +469,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         let dx = pcx - cx;
         let dy = pcy - cy;
         let len = sqrt_f32(dx, dy);
-        if len < 300.0 && !solid_collision(npc, env.world) {
+        if net_mode != 1 && len < 300.0 && !solid_collision(npc, env.world) {
             npc.ai[0] = 0.0;
             npc.ai[1] = 0.0;
             npc.ai[2] = 0.0;
@@ -514,13 +523,15 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         let (nx, ny) = normalize_xna(dx, dy);
         npc.vx = (npc.vx * (20.0 - 1.0) + nx * num1235) / 20.0;
         npc.vy = (npc.vy * (20.0 - 1.0) + ny * num1235) / 20.0;
-        npc.ai[1] += 1.0;
-        if npc.ai[1] > 240.0 || !can_hit_player(npc, env, p) {
-            npc.ai[0] = 0.0;
-            npc.ai[1] = 0.0;
-            npc.ai[2] = 0.0;
-            npc.ai[3] = 0.0;
-            npc.net_update = true;
+        if net_mode != 1 {
+            npc.ai[1] += 1.0;
+            if npc.ai[1] > 240.0 || !can_hit_player(npc, env, p) {
+                npc.ai[0] = 0.0;
+                npc.ai[1] = 0.0;
+                npc.ai[2] = 0.0;
+                npc.ai[3] = 0.0;
+                npc.net_update = true;
+            }
         }
     } else if npc.ai[0] == 3.0 {
         // `:38494-38530` — the swoop setup.
@@ -540,7 +551,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         } else {
             dx -= 400.0;
         }
-        if (cx - pcx).abs() > 350.0 && (cy - pcy).abs() < 20.0 {
+        if net_mode != 1 && (cx - pcx).abs() > 350.0 && (cy - pcy).abs() < 20.0 {
             npc.ai[0] = 3.1;
             npc.ai[1] = 0.0;
             npc.net_update = true;
@@ -567,7 +578,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         npc.facing = if npc.vx < 0.0 { -1 } else { 1 };
         npc.sprite_dir = npc.facing;
         npc.ai[1] += 1.0;
-        if npc.ai[1] > 10.0 {
+        if net_mode != 1 && npc.ai[1] > 10.0 {
             npc.vx = tx;
             npc.vy = ty;
             npc.facing = if npc.vx < 0.0 { -1 } else { 1 };
@@ -588,7 +599,10 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         let p = target_of(npc, env.players);
         let (pcx, _) = candidate_center(p);
         let (cx, _) = npc.center();
-        if (npc.ai[1] > 0.0 && cx > pcx + 260.0) || (npc.ai[1] < 0.0 && cx < pcx - 260.0) {
+        if net_mode != 1
+            && ((npc.ai[1] > 0.0 && cx > pcx + 260.0)
+                || (npc.ai[1] < 0.0 && cx < pcx - 260.0))
+        {
             if !solid_collision(npc, env.world) {
                 npc.ai[0] = 0.0;
                 npc.ai[1] = 0.0;
@@ -609,63 +623,67 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         let (_, cy) = npc.center();
         let flag96 = ((cy / 16.0) as f64) < env.world.world_surface;
         target_closest(npc, env.world, env.players, true, 88, env.ticker);
-        npc.ai[0] = 0.0;
-        npc.ai[1] = 0.0;
-        npc.ai[2] = 0.0;
-        let p = target_of(npc, env.players);
-        let (pcx, pcy) = candidate_center(p);
-        for num1241 in 0..1000 {
-            let mut num1242 = pcx as i32 / 16;
-            let mut num1243 = pcy as i32 / 16;
-            let num1244 = 30 + num1241 / 50;
-            let num1245 = 20 + num1241 / 75;
-            num1242 += env.rng.next_range(-num1244, num1244 + 1);
-            num1243 += env.rng.next_range(-num1245, num1245 + 1);
-            if solid_tile(env.world, num1242, num1243) {
-                continue;
-            }
-            let mut flag97 = false;
-            let mut num1246 = 50;
-            while num1246 > 0 {
-                num1246 -= 1;
-                if !in_world5(env.world, num1242, num1243) {
-                    flag97 = true;
-                    break;
+        // `:38604-38667` — the scan (and its ai resets) is host-only;
+        // the retarget above and the `netUpdate` below stay outside.
+        if net_mode != 1 {
+            npc.ai[0] = 0.0;
+            npc.ai[1] = 0.0;
+            npc.ai[2] = 0.0;
+            let p = target_of(npc, env.players);
+            let (pcx, pcy) = candidate_center(p);
+            for num1241 in 0..1000 {
+                let mut num1242 = pcx as i32 / 16;
+                let mut num1243 = pcy as i32 / 16;
+                let num1244 = 30 + num1241 / 50;
+                let num1245 = 20 + num1241 / 75;
+                num1242 += env.rng.next_range(-num1244, num1244 + 1);
+                num1243 += env.rng.next_range(-num1245, num1245 + 1);
+                if solid_tile(env.world, num1242, num1243) {
+                    continue;
                 }
-                let Some(tile2) = env.world.tile(num1242, num1243) else {
-                    flag97 = true;
-                    break;
-                };
-                if tile2.liquid > 0 && tile2.flags & tr_core::tile::FLAG_LIQUID_LAVA != 0 {
-                    flag97 = true;
-                    break;
+                let mut flag97 = false;
+                let mut num1246 = 50;
+                while num1246 > 0 {
+                    num1246 -= 1;
+                    if !in_world5(env.world, num1242, num1243) {
+                        flag97 = true;
+                        break;
+                    }
+                    let Some(tile2) = env.world.tile(num1242, num1243) else {
+                        flag97 = true;
+                        break;
+                    };
+                    if tile2.liquid > 0 && tile2.flags & tr_core::tile::FLAG_LIQUID_LAVA != 0 {
+                        flag97 = true;
+                        break;
+                    }
+                    let Some(tile3) = env.world.tile(num1242, num1243 - 1) else {
+                        flag97 = true;
+                        break;
+                    };
+                    if tile3.liquid > 0 && tile3.flags & tr_core::tile::FLAG_LIQUID_LAVA != 0 {
+                        flag97 = true;
+                        break;
+                    }
+                    if solid_tile(env.world, num1242, num1243)
+                        || (flag96 && num1243 as f64 > env.world.world_surface)
+                    {
+                        break;
+                    }
+                    num1243 += 1;
                 }
-                let Some(tile3) = env.world.tile(num1242, num1243 - 1) else {
-                    flag97 = true;
-                    break;
-                };
-                if tile3.liquid > 0 && tile3.flags & tr_core::tile::FLAG_LIQUID_LAVA != 0 {
-                    flag97 = true;
-                    break;
-                }
-                if solid_tile(env.world, num1242, num1243)
-                    || (flag96 && num1243 as f64 > env.world.world_surface)
-                {
-                    break;
-                }
-                num1243 += 1;
-            }
-            // `:38659` — the C#'s non-short-circuit `|` (both sides
-            // already evaluated; no draws inside, so `||` is
-            // behaviour-identical).
-            if !(num1246 <= 0 || flag97) {
-                let sx = num1242 as f32 * 16.0 + 8.0;
-                let sy = num1243 as f32 * 16.0 + 8.0;
-                if sqrt_f32(sx - pcx, sy - pcy) < 600.0 {
-                    npc.ai[0] = 4.1;
-                    npc.ai[1] = num1242 as f32;
-                    npc.ai[2] = num1243 as f32;
-                    break;
+                // `:38659` — the C#'s non-short-circuit `|` (both sides
+                // already evaluated; no draws inside, so `||` is
+                // behaviour-identical).
+                if !(num1246 <= 0 || flag97) {
+                    let sx = num1242 as f32 * 16.0 + 8.0;
+                    let sy = num1243 as f32 * 16.0 + 8.0;
+                    if sqrt_f32(sx - pcx, sy - pcy) < 600.0 {
+                        npc.ai[0] = 4.1;
+                        npc.ai[1] = num1242 as f32;
+                        npc.ai[2] = num1243 as f32;
+                        break;
+                    }
                 }
             }
         }
@@ -715,7 +733,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         let mut dy = num1250 as f32 * 16.0 - 20.0 - cy;
         let num1251 = 4.0f32;
         let len = sqrt_f32(dx, dy);
-        if len < 4.0 {
+        if net_mode != 1 && len < 4.0 {
             let mut num1253 = 70;
             if env.expert {
                 num1253 = (num1253 as f64 * 0.75) as i32;
@@ -1054,5 +1072,150 @@ mod tests {
         c.width = 21;
         c.height = 43;
         assert_eq!(candidate_center(&c), (20.5, 41.5));
+    }
+
+    /// C0325/C0326 — `NPC.cs:38348-38351`, `:38408`, `:38481`,
+    /// `:38518`, `:38553`, `:38581`, `:38604`, `:38726`: on a
+    /// `netMode == 1` client the state-0 timer/attack loop, the
+    /// state 1-3.2 ai transitions, the state-4 scan and the state-4.2
+    /// egg lay are host-only (no RNG draws, no state writes), while the
+    /// deterministic steers and the state-4 `netUpdate` stay.
+    #[test]
+    fn a5_c0325_client_skips_host_only_style88_branches() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(88);
+        let players = [cand(140.0, 300.0)];
+        let mut e = env(&w, &players, &mut rng);
+
+        // State 0 (`:38348`): the client returns before ai[1]++ /
+        // justHit Next(10,30) / the 180-tick Next(3) attack loop.
+        let mut n = mothron(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 0.0;
+        n.ai[1] = 180.0;
+        n.just_hit = true;
+        let before = e.rng.peek();
+        let _ = style88_step(&mut n, &mut e);
+        assert_eq!((n.ai[0], n.ai[1]), (0.0, 180.0), "client state-0 timer holds");
+        assert_eq!(e.rng.peek(), before, "client state 0 draws no RNG");
+
+        // State 1 (`:38408`): len < 300 + open air would demote to 0.
+        let mut n1 = mothron(100.0, 100.0);
+        n1.buffs.net_mode = 1;
+        n1.ai[0] = 1.0;
+        let _ = style88_step(&mut n1, &mut e);
+        assert_eq!(n1.ai[0], 1.0, "client chase does not demote to 0");
+        let mut h1 = mothron(100.0, 100.0);
+        h1.ai[0] = 1.0;
+        let _ = style88_step(&mut h1, &mut e);
+        assert_eq!(h1.ai[0], 0.0, "host twin demotes");
+
+        // State 2 (`:38481`): ai[1] > 240 resets on host only.
+        let mut n2 = mothron(100.0, 100.0);
+        n2.buffs.net_mode = 1;
+        n2.ai[0] = 2.0;
+        n2.ai[1] = 240.0;
+        let _ = style88_step(&mut n2, &mut e);
+        assert_eq!((n2.ai[0], n2.ai[1]), (2.0, 240.0), "client ram timer holds");
+        let mut h2 = mothron(100.0, 100.0);
+        h2.ai[0] = 2.0;
+        h2.ai[1] = 240.0;
+        let _ = style88_step(&mut h2, &mut e);
+        assert_eq!(h2.ai[0], 0.0, "host ram resets past 240");
+
+        // State 3 (`:38518`): |dx| > 350 + |dy| < 20 → 3.1 on host only.
+        let p3 = [cand(500.0, 105.0)];
+        let mut rng3 = UnifiedRandom::new(88);
+        let mut e3 = env(&w, &p3, &mut rng3);
+        let mut n3 = mothron(100.0, 100.0);
+        n3.buffs.net_mode = 1;
+        n3.ai[0] = 3.0;
+        let _ = style88_step(&mut n3, &mut e3);
+        assert_eq!(n3.ai[0], 3.0, "client swoop setup does not latch 3.1");
+        let mut h3 = mothron(100.0, 100.0);
+        h3.ai[0] = 3.0;
+        let _ = style88_step(&mut h3, &mut e3);
+        assert_eq!(h3.ai[0], 3.1, "host twin latches 3.1");
+
+        // State 3.1 (`:38553`): ai[1]++ stays outside the gate, the
+        // > 10 → 3.2 latch is inside it.
+        let mut n31 = mothron(100.0, 100.0);
+        n31.buffs.net_mode = 1;
+        n31.ai[0] = 3.1;
+        n31.ai[1] = 10.0;
+        let _ = style88_step(&mut n31, &mut e);
+        assert_eq!((n31.ai[0], n31.ai[1]), (3.1, 11.0), "client wind-up holds");
+
+        // State 3.2 (`:38581`/`:38589`): past ±260 px the host resets
+        // to 0 (or 1), the client keeps dashing.
+        let p32 = [cand(100.0, 100.0)];
+        let mut rng32 = UnifiedRandom::new(88);
+        let mut e32 = env(&w, &p32, &mut rng32);
+        let mut n32 = mothron(400.0, 100.0);
+        n32.buffs.net_mode = 1;
+        n32.ai[0] = 3.2;
+        n32.ai[1] = 1.0;
+        let _ = style88_step(&mut n32, &mut e32);
+        assert_eq!(n32.ai[0], 3.2, "client dash does not reset");
+        let mut h32 = mothron(400.0, 100.0);
+        h32.ai[0] = 3.2;
+        h32.ai[1] = 1.0;
+        let _ = style88_step(&mut h32, &mut e32);
+        assert_eq!(h32.ai[0], 0.0, "host dash resets in open air");
+
+        // State 4 (`:38604`): the 2000-draw scan and the ai resets are
+        // host-only; the trailing netUpdate stays on the client.
+        let p4 = [cand(3000.0, 1000.0)];
+        let mut rng4 = UnifiedRandom::new(88);
+        let mut e4 = env(&w, &p4, &mut rng4);
+        let mut n4 = mothron(2900.0, 1300.0);
+        n4.buffs.net_mode = 1;
+        n4.ai[0] = 4.0;
+        let before = e4.rng.peek();
+        let _ = style88_step(&mut n4, &mut e4);
+        assert_eq!(n4.ai[0], 4.0, "client state-4 scan waits for the host");
+        assert!(n4.net_update, "netUpdate stays outside the gate");
+        assert_eq!(e4.rng.peek(), before, "client state 4 draws no RNG");
+
+        // State 4.2 (`:38726`): the lay timer / egg 478 request is
+        // host-only.
+        let p42 = [cand(300.0, 100.0)];
+        let mut rng42 = UnifiedRandom::new(88);
+        let mut e42 = env(&w, &p42, &mut rng42);
+        let mut n42 = mothron(97.0, 100.0);
+        n42.buffs.net_mode = 1;
+        n42.ai[0] = 4.2;
+        n42.ai[1] = 8.0;
+        n42.ai[2] = 9.0;
+        n42.ai[3] = 69.0;
+        let before = e42.rng.peek();
+        let out = style88_step(&mut n42, &mut e42);
+        assert_eq!(out.egg_spawn, None, "client does not request the egg");
+        assert_eq!((n42.ai[0], n42.ai[3]), (4.2, 69.0), "client lay timer holds");
+        assert_eq!(e42.rng.peek(), before, "client lay draws no RNG");
+        n42.ai[3] = 139.0;
+        let out = style88_step(&mut n42, &mut e42);
+        assert_eq!(out.egg_spawn, None);
+        assert_eq!((n42.ai[0], n42.ai[3]), (4.2, 139.0), "client exit roll skipped");
+    }
+
+    /// C0826/C0827 — `target_of` must not index an empty `players` slice:
+    /// the C# `Main.player[target]` has 255 slots, so a missing slot maps
+    /// to the inactive stock dummy instead of panicking.
+    #[test]
+    fn a5_c0826_target_of_empty_players_returns_no_target() {
+        let n = mothron(100.0, 100.0);
+        let p = target_of(&n, &[]);
+        assert!(!p.active, "empty slice yields the NO_TARGET dummy");
+        assert_eq!((p.x, p.y, p.width, p.height), (0.0, 0.0, 20, 42));
+        let c = cand(300.0, 200.0);
+        let only = [c];
+        let mut n2 = mothron(100.0, 100.0);
+        n2.target = 0;
+        let p2 = target_of(&n2, &only);
+        assert_eq!((p2.x, p2.y), (c.x, c.y), "an in-range slot is returned");
+        n2.target = 5;
+        let p3 = target_of(&n2, &only);
+        assert!(!p3.active, "a stale out-of-range target falls back safely");
     }
 }

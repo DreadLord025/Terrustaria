@@ -138,6 +138,32 @@ pub(crate) fn vine_strip_segments(
     show_invisible_blocks: bool,
 ) -> Vec<VineSegment> {
     let mut out = Vec::new();
+    fill_vine_strip_segments(
+        world,
+        wind,
+        vine_counter,
+        x,
+        start_y,
+        show_invisible_blocks,
+        &mut out,
+    );
+    out
+}
+
+/// [`vine_strip_segments`] straight into a caller-owned buffer: clears `out`
+/// and walks the strip into it, so `draw_vines` reuses one scratch `Vec` across
+/// every root instead of allocating per strip (`DrawVineStrip`,
+/// `TileDrawing.cs:9225-9326`, draws each segment inline).
+fn fill_vine_strip_segments(
+    world: &World,
+    wind: &Wind,
+    vine_counter: f64,
+    x: i32,
+    start_y: i32,
+    show_invisible_blocks: bool,
+    out: &mut Vec<VineSegment>,
+) {
+    out.clear();
     // `vector = new Vector2(x * 16 + 8, startY * 16 - 2)` (`:9229`).
     let mut anchor = [x as f32 * 16.0 + 8.0, start_y as f32 * 16.0 - 2.0];
     // `num3 = MathHelper.Lerp(0.2f, 1f, |WindForVisuals| / 1.2f)` (`:9230-9231`) —
@@ -228,7 +254,32 @@ pub(crate) fn vine_strip_segments(
         let (s, c) = (rot + std::f32::consts::FRAC_PI_2).sin_cos();
         anchor = [anchor[0] + c * 16.0, anchor[1] + s * 16.0];
     }
-    out
+}
+
+/// `Lighting.GetColor(x, y)` (`Lighting.cs:222-250`) byte-quantised like the
+/// main tile path (`quality_light::tile_light_bytes`): the style-transformed
+/// colour (`LightStyle::shade` already folds `GlobalBrightness`) is truncated
+/// to bytes and returned as the 0..1 tint plus the raw bytes. C# passes the
+/// `Color` byte struct straight to `DrawNature` (`TileDrawing.cs:9273-9279`,
+/// `:9367-9373`), so the continuous float tint was up to 1/255 off per channel.
+#[inline]
+fn shade_vine_light(
+    raw: [f32; 3],
+    style: &LightStyle,
+    x: i32,
+    y: i32,
+    anim_time: f32,
+) -> ([f32; 3], [u8; 3]) {
+    let lit = style.shade(raw, x, y, anim_time);
+    let bytes = tr_render::quality_light::tile_light_bytes(lit, 1.0);
+    (
+        [
+            bytes[0] as f32 / 255.0,
+            bytes[1] as f32 / 255.0,
+            bytes[2] as f32 / 255.0,
+        ],
+        bytes,
+    )
 }
 
 /// `DrawVines` (`TileDrawing.cs:9077-9090`): one `DrawVineStrip` per
@@ -264,10 +315,18 @@ pub(crate) fn draw_vines(
     orb_ctx: &tr_core::particles::SpawnCtx,
 ) -> u32 {
     let mut quads = 0u32;
+    let mut segments = Vec::new();
     for &(x, start_y) in roots {
-        let segments =
-            vine_strip_segments(world, wind, vine_counter, x, start_y, show_invisible_blocks);
-        for seg in segments {
+        fill_vine_strip_segments(
+            world,
+            wind,
+            vine_counter,
+            x,
+            start_y,
+            show_invisible_blocks,
+            &mut segments,
+        );
+        for &seg in &segments {
             // `DrawNature(..., new Rectangle(tileFrameX + addFrX, tileFrameY +
             // addFrY, tileWidth, tileHeight - halfBrickHeight), ...)` (`:9318`):
             // the half-brick source rect CROPS the frame to its top `tileHeight
@@ -282,7 +341,7 @@ pub(crate) fn draw_vines(
             // keeps the un-overridden colour (`GetTileDrawData` calls its own
             // `Lighting.GetColor`, `:4579`, before the override).
             let raw = light.get(seg.x, seg.y);
-            let lit = style.shade(raw, seg.x, seg.y, anim_time);
+            let (lit, lit_bytes) = shade_vine_light(raw, style, seg.x, seg.y, anim_time);
             let mut tint = if seg.fullbright { [1.0; 3] } else { lit };
             // `if (_perspectivePlayer.biomeSight)` (`:9281-9308`): the
             // sightable arm raises each colour byte to `sightColor` and rolls
@@ -294,10 +353,8 @@ pub(crate) fn draw_vines(
                     tr_render::animated_tiles::is_tile_biome_sightable(seg.kind, remix_world)
                 {
                     if !seg.fullbright {
-                        let bytes =
-                            tr_render::quality_light::tile_light_bytes(raw, style.brightness);
                         for c in 0..3 {
-                            if bytes[c] < sight_color[c] {
+                            if lit_bytes[c] < sight_color[c] {
                                 tint[c] = sight_color[c] as f32 / 255.0;
                             }
                         }
@@ -383,16 +440,16 @@ pub(crate) fn draw_vines(
                 {
                     // `glowColor = Color.Lerp(Color.White, color, 0.75f)`
                     // (`:6191-6195`): XNA's per-channel BYTE lerp, truncating
-                    // on the write. `color` is the shaded cell colour, NOT the
-                    // fullbright White the sprite draw uses.
-                    let lerp_white = |v: f32| {
-                        let c = (v.clamp(0.0, 1.0) * 255.0) as u8;
+                    // on the write. `color` is the shaded cell colour as a
+                    // `Color` byte (NOT the fullbright White the sprite draw
+                    // uses), so start from `lit_bytes` directly.
+                    let lerp_white = |c: u8| {
                         ((255.0f32 + (c as f32 - 255.0) * 0.75) as u8) as f32 / 255.0
                     };
                     let gc = [
-                        lerp_white(lit[0]),
-                        lerp_white(lit[1]),
-                        lerp_white(lit[2]),
+                        lerp_white(lit_bytes[0]),
+                        lerp_white(lit_bytes[1]),
+                        lerp_white(lit_bytes[2]),
                         1.0,
                     ];
                     r.push_sprite_origin_rot(
@@ -516,6 +573,30 @@ pub(crate) fn rising_vine_strip_segments(
     show_invisible: bool,
 ) -> Vec<RisingVineSegment> {
     let mut out = Vec::new();
+    fill_rising_vine_strip_segments(
+        world,
+        wind,
+        vine_counter,
+        x,
+        start_y,
+        show_invisible,
+        &mut out,
+    );
+    out
+}
+
+/// [`rising_vine_strip_segments`] straight into a caller-owned buffer, mirroring
+/// [`fill_vine_strip_segments`] for `draw_reverse_vines`'s per-root scratch.
+fn fill_rising_vine_strip_segments(
+    world: &World,
+    wind: &Wind,
+    vine_counter: f64,
+    x: i32,
+    start_y: i32,
+    show_invisible: bool,
+    out: &mut Vec<RisingVineSegment>,
+) {
+    out.clear();
     // `vector = new Vector2(x * 16 + 8, startY * 16 + 16 + 2)` (`:9332`).
     let mut anchor = [x as f32 * 16.0 + 8.0, start_y as f32 * 16.0 + 16.0 + 2.0];
     // `num3 = MathHelper.Lerp(0.2f, 1f, |WindForVisuals| / 1.2f)` (`:9334`).
@@ -596,7 +677,6 @@ pub(crate) fn rising_vine_strip_segments(
         anchor = [anchor[0] + c * 16.0, anchor[1] + s * 16.0];
         y -= 1;
     }
-    out
 }
 
 /// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`) — the g31 keep-one
@@ -642,10 +722,18 @@ pub(crate) fn draw_reverse_vines(
     show_invisible: bool,
 ) -> u32 {
     let mut quads = 0u32;
+    let mut segments = Vec::new();
     for &(x, start_y) in roots {
-        let segments =
-            rising_vine_strip_segments(world, wind, vine_counter, x, start_y, show_invisible);
-        for seg in segments {
+        fill_rising_vine_strip_segments(
+            world,
+            wind,
+            vine_counter,
+            x,
+            start_y,
+            show_invisible,
+            &mut segments,
+        );
+        for &seg in &segments {
             // `DrawNature(..., new Rectangle(tileFrameX + addFrX, tileFrameY +
             // addFrY, tileWidth, tileHeight - halfBrickHeight), ...)` (`:9384`):
             // the half-brick source rect CROPS the frame to its top `tileHeight
@@ -670,12 +758,18 @@ pub(crate) fn draw_reverse_vines(
             }
             // `Lighting.GetColor(x, num7)` (`:9367`) — fullbright → White
             // (`:9370-9373`); no `GetFinalLight` actuation ghost.
-            let l = if seg.fullbright {
+            let tint = if seg.fullbright {
                 [1.0; 3]
             } else {
-                light.get(seg.x, seg.y)
+                shade_vine_light(
+                    light.get(seg.x, seg.y),
+                    style,
+                    seg.x,
+                    seg.y,
+                    anim_time,
+                )
+                .0
             };
-            let tint = style.shade(l, seg.x, seg.y, anim_time);
             let w = seg.dd.width as f32;
             let h = (seg.dd.height - seg.half as u16) as f32;
             // `origin = (tileWidth / 2, halfBrickHeight - tileTop +
@@ -1267,5 +1361,69 @@ mod tests {
         assert_eq!(cropped.top, segs[0].dd.top);
         // A non-half-brick segment keeps the full frame.
         assert_eq!(crop_vine_dd(&segs[1].dd, segs[1].half).height, 16);
+    }
+
+    // C0959/C0960: the strip walks fill a caller-owned scratch buffer (cleared,
+    // capacity/pointer reused across roots), matching C#'s inline strip draws
+    // (`TileDrawing.cs:9225-9326`, `:9328-9389`); both draw passes use it.
+    #[test]
+    fn a5_c0959_vine_strips_reuse_caller_scratch_buffer() {
+        let w = vine_world();
+        let wind = calm_wind();
+        let mut segs = Vec::new();
+        fill_vine_strip_segments(&w, &wind, 0.0, 10, 20, false, &mut segs);
+        assert_eq!(segs.len(), 3);
+        let ptr = segs.as_ptr();
+        let cap = segs.capacity();
+        let anchors: Vec<[f32; 2]> = segs.iter().map(|s| s.anchor).collect();
+        fill_vine_strip_segments(&w, &wind, 0.0, 10, 20, false, &mut segs);
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs.as_ptr(), ptr, "scratch buffer reused, no realloc");
+        assert_eq!(segs.capacity(), cap);
+        assert_eq!(segs.iter().map(|s| s.anchor).collect::<Vec<_>>(), anchors);
+
+        let rw = rising_vine_world();
+        let mut rising = Vec::new();
+        fill_rising_vine_strip_segments(&rw, &wind, 0.0, 10, 30, false, &mut rising);
+        assert_eq!(rising.len(), 3);
+        let rptr = rising.as_ptr();
+        let rcap = rising.capacity();
+        fill_rising_vine_strip_segments(&rw, &wind, 0.0, 10, 30, false, &mut rising);
+        assert_eq!(rising.as_ptr(), rptr);
+        assert_eq!(rising.capacity(), rcap);
+        assert_eq!(rising.len(), 3);
+
+        let src = include_str!("vines.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        let draw_v = &prod[prod.find("pub(crate) fn draw_vines").unwrap()
+            ..prod.find("pub(crate) fn is_reverse_vine_thread").unwrap()];
+        assert!(draw_v.contains("let mut segments = Vec::new();"));
+        assert!(draw_v.contains("fill_vine_strip_segments("));
+        assert!(!draw_v.contains("vine_strip_segments(world"));
+        let draw_r = &prod[prod.find("pub(crate) fn draw_reverse_vines").unwrap()..];
+        assert!(draw_r.contains("let mut segments = Vec::new();"));
+        assert!(draw_r.contains("fill_rising_vine_strip_segments("));
+        assert!(!draw_r.contains("rising_vine_strip_segments(world"));
+    }
+
+    // C0961: the strip tint is byte-quantised like `Lighting.GetColor`
+    // (`Lighting.cs:222-250`): bytes = floor(shaded * 255), tint = bytes / 255.
+    #[test]
+    fn a5_c0961_vine_tint_is_byte_quantised() {
+        let style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let raw = [0.4, 0.3, 0.2];
+        let lit = style.shade(raw, 10, 20, 0.0);
+        let (tint, bytes) = shade_vine_light(raw, &style, 10, 20, 0.0);
+        let expect = tr_render::quality_light::tile_light_bytes(lit, 1.0);
+        assert_eq!(bytes, expect);
+        for c in 0..3 {
+            assert_eq!(tint[c], bytes[c] as f32 / 255.0);
+            assert!((tint[c] * 255.0 - bytes[c] as f32).abs() < 1e-4);
+            assert_eq!(bytes[c], (lit[c].clamp(0.0, 1.0) * 255.0).floor() as u8);
+        }
+        assert!(
+            (0..3).any(|c| (tint[c] - lit[c]).abs() > 1e-4),
+            "continuous tint differed from the C# byte colour"
+        );
     }
 }

@@ -827,6 +827,180 @@ impl App {
         }
     }
 
+    /// C0222 (AUDIT-5) — the `7 WorldInfo` body from the live world.
+    /// Mirrors `netglue.rs`'s `world_info` (`NetMessage.cs:226-415`, the same
+    /// field order): `host_module` runs while `poll_net` has swapped `self.net`
+    /// to `NetRole::Off`, so `net_world_repush` is a no-op during the dispatch
+    /// and the creative-time arm broadcasts directly through the passed server.
+    /// TODO(cross-file): make `netglue::world_info` `pub(crate)` and drop this
+    /// copy so the two writers cannot drift.
+    fn host_world_info(&self) -> net::WorldInfo {
+        let w = &self.world;
+        let mut f = [net::BitsByte::new(); 11];
+        f[0].set(0, w.shadow_orb_smashed);
+        f[0].set(1, w.downed_eoc);
+        f[0].set(2, w.downed_eow);
+        f[0].set(3, w.downed_skeletron);
+        f[0].set(4, w.hard_mode);
+        f[0].set(5, w.downed_clown);
+        f[0].set(7, w.downed_plant_boss);
+        f[1].set(0, w.downed_mech_boss1);
+        f[1].set(1, w.downed_mech_boss2);
+        f[1].set(2, w.downed_mech_boss3);
+        f[1].set(3, w.downed_mech_boss_any());
+        f[1].set(4, self.cloud_field.cloud_bg_active >= 1.0);
+        f[1].set(5, w.crimson);
+        f[1].set(6, w.pumpkin_moon);
+        f[1].set(7, w.snow_moon);
+        f[2].set(1, w.fast_forward_to_dawn);
+        f[2].set(2, w.slime_rain);
+        f[2].set(3, w.downed_slime_king);
+        f[2].set(4, w.downed_queen_bee);
+        f[2].set(5, w.downed_fishron);
+        f[2].set(6, w.downed_martians);
+        f[2].set(7, w.downed_ancient_cultist);
+        f[3].set(0, w.downed_moon_lord);
+        f[3].set(1, w.downed_halloween_king);
+        f[3].set(2, w.downed_halloween_tree);
+        f[3].set(3, w.downed_christmas_ice_queen);
+        f[3].set(4, w.downed_christmas_santank);
+        f[3].set(5, w.downed_christmas_tree);
+        f[3].set(6, w.downed_golem);
+        f[3].set(7, crate::world_events::party_is_up(&self.world_events));
+        f[4].set(0, w.downed_pirates);
+        f[4].set(1, w.downed_frost);
+        f[4].set(2, w.downed_goblins);
+        f[4].set(3, self.sandstorm.happening);
+        f[4].set(4, w.dd2_event_ongoing);
+        f[4].set(5, w.dd2_downed_t1);
+        f[4].set(6, w.dd2_downed_t2);
+        f[4].set(7, w.dd2_downed_t3);
+        f[5].set(0, w.combat_book_was_used);
+        f[5].set(1, crate::world_events::lanterns_up(&self.world_events));
+        f[5].set(2, w.downed_tower_solar);
+        f[5].set(3, w.downed_tower_vortex);
+        f[5].set(4, w.downed_tower_nebula);
+        f[5].set(5, w.downed_tower_stardust);
+        f[5].set(6, w.force_halloween_for_today);
+        f[5].set(7, w.force_xmas_for_today);
+        f[6].set(0, w.bought_cat);
+        f[6].set(1, w.bought_dog);
+        f[6].set(2, w.bought_bunny);
+        f[6].set(3, self.world_events.free_cake);
+        f[6].set(4, w.seeds.contains(tr_core::seeds::SeedFlags::DRUNK));
+        f[6].set(5, w.downed_empress_of_light);
+        f[6].set(6, w.downed_queen_slime);
+        f[6].set(7, w.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY));
+        f[7].set(0, w.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY));
+        f[7].set(1, w.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE));
+        f[7].set(2, w.downed_deerclops);
+        f[7].set(3, w.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES));
+        f[7].set(4, w.seeds.contains(tr_core::seeds::SeedFlags::REMIX));
+        f[7].set(5, w.unlocked_slime_blue_spawn);
+        f[7].set(6, w.combat_book_volume_two_was_used);
+        f[7].set(7, w.peddlers_satchel_was_used);
+        f[8].set(0, w.unlocked_slime_green_spawn);
+        f[8].set(1, w.unlocked_slime_old_spawn);
+        f[8].set(2, w.unlocked_slime_purple_spawn);
+        f[8].set(3, w.unlocked_slime_rainbow_spawn);
+        f[8].set(4, w.unlocked_slime_red_spawn);
+        f[8].set(5, w.unlocked_slime_yellow_spawn);
+        f[8].set(6, w.unlocked_slime_copper_spawn);
+        f[8].set(7, w.fast_forward_to_dusk);
+        f[9].set(0, w.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS));
+        f[9].set(1, w.seeds.contains(tr_core::seeds::SeedFlags::ZENITH));
+        f[9].set(2, w.unlocked_truffle_spawn);
+        f[9].set(3, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM));
+        f[9].set(4, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED));
+        f[9].set(5, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS));
+        f[9].set(6, w.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK));
+        f[9].set(7, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS));
+        f[10].set(0, w.skyblock_low_tiles);
+        f[10].set(1, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN));
+        f[10].set(2, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS));
+        f[10].set(3, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING));
+        f[10].set(4, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING));
+        f[10].set(5, w.no_spiders_seed);
+        let mut backgrounds = [0u8; 13];
+        backgrounds[0] = w.forest_bg_styles[0];
+        backgrounds[1] = w.forest_bg_styles[1];
+        backgrounds[2] = w.forest_bg_styles[2];
+        backgrounds[3] = w.forest_bg_styles[3];
+        backgrounds[4] = w.corrupt_bg_style;
+        backgrounds[5] = w.jungle_bg_style;
+        backgrounds[6] = w.snow_bg_style;
+        backgrounds[7] = w.hallow_bg_style;
+        backgrounds[8] = w.crimson_bg_style;
+        backgrounds[9] = w.desert_bg_style;
+        backgrounds[10] = w.ocean_bg_style;
+        backgrounds[11] = w.mushroom_bg_style;
+        backgrounds[12] = w.underworld_bg_style;
+        let o = &w.ore_tiers;
+        net::WorldInfo {
+            time: w.time as i32,
+            day_time: w.day_time,
+            blood_moon: w.blood_moon,
+            eclipse: w.eclipse,
+            moon_phase: w.moon_phase as u8,
+            max_tiles_x: w.width as i16,
+            max_tiles_y: w.height as i16,
+            spawn_tile_x: w.spawn_x as i16,
+            spawn_tile_y: w.spawn_y as i16,
+            world_surface: w.world_surface as i16,
+            rock_layer: w.rock_layer as i16,
+            world_id: w.world_id,
+            world_name: w.name.clone(),
+            game_mode: w.game_mode.clamp(0, u8::MAX as i32) as u8,
+            unique_id: w.unique_id,
+            generator_version: w.generator_version,
+            moon_type: w.moon_type,
+            backgrounds,
+            ice_back_style: w.ice_back_style as u8,
+            jungle_back_style: w.jungle_back_style as u8,
+            hell_back_style: w.hell_back_style as u8,
+            wind_speed_target: self.wind.speed_target,
+            num_clouds: self.cloud_field.num_clouds.clamp(0, u8::MAX as i32) as u8,
+            tree_x: w.tree_x,
+            tree_style: [
+                w.tree_style[0] as u8,
+                w.tree_style[1] as u8,
+                w.tree_style[2] as u8,
+                w.tree_style[3] as u8,
+            ],
+            cave_back_x: [w.cave_back_x[0], w.cave_back_x[1], w.cave_back_x[2]],
+            cave_back_style: [
+                w.cave_back_style[0] as u8,
+                w.cave_back_style[1] as u8,
+                w.cave_back_style[2] as u8,
+                w.cave_back_style[3] as u8,
+            ],
+            tree_tops: w.tree_tops.map(|v| v as u8),
+            max_raining: if self.rain.is_raining() {
+                self.rain.max_raining()
+            } else {
+                0.0
+            },
+            world_flags: f,
+            sundial_cooldown: w.sundial_cooldown,
+            moondial_cooldown: w.moondial_cooldown,
+            saved_ore_tiers: [
+                o.copper as i16,
+                o.iron as i16,
+                o.silver as i16,
+                o.gold as i16,
+                o.cobalt as i16,
+                o.mythril as i16,
+                o.adamantite as i16,
+            ],
+            invasion_type: w.invasion_type as i8,
+            lobby_id: 0,
+            sandstorm_severity: self.sandstorm.intended_severity,
+            extra_spawn_points: w.extra_spawn_points.clone(),
+            dungeon_x: w.dungeon_x as i16,
+            dungeon_y: w.dungeon_y as i16,
+        }
+    }
+
     /// Host side: a client's module arrives (`NetManager.Read` on the server).
     /// Text runs the chat command on the host and relays the result from a
     /// scratch monitor (broadcast lines to every client, targeted replies to
@@ -1315,8 +1489,17 @@ impl App {
                     | PowerId::SetNight
                     | PowerId::SetNoon
                     | PowerId::SetMidnight => {
-                        if available {
-                            let _ = self.set_time_of_day(power);
+                        if available && self.set_time_of_day(power) {
+                            // C0222 (AUDIT-5) — `Main.SkipToTime`
+                            // (`Main.cs:67036-67039`): `if (netMode == 2)
+                            // NetMessage.TrySendData(7);`. `self.net` is `Off`
+                            // during the host dispatch, so push the fresh
+                            // header through the server passed into this call.
+                            if !self.rain.is_raining() {
+                                self.world.max_raining = 0.0;
+                            }
+                            let info = self.host_world_info();
+                            server.broadcast(&S2c::WorldInfo(Box::new(info)));
                         }
                     }
                     // `ASharedSliderPower.DeserializeNetMessage` (`:568-582`):
@@ -4228,5 +4411,39 @@ mod tests {
         // --- SP: NetRole::Off sends nothing (no peer, no panic).
         let sp_app = host_app();
         sp_app.net_send_particle(4, &settings);
+    }
+
+    /// C0222 (AUDIT-5) — `Main.SkipToTime` (`Main.cs:67036-67039`) sends the
+    /// `7 WorldInfo` header on `netMode == 2`. While `host_module` runs, the
+    /// poll loop has swapped `self.net` to `NetRole::Off`, so the creative-time
+    /// arms must broadcast the fresh header through the passed server.
+    #[test]
+    fn a5_c0222_creative_time_button_broadcasts_world_info() {
+        use crate::creative::{wire_id, PowerId, PowerPermissionLevel};
+        let (server, mut clients, ids) = server_with_clients(1);
+        let mut host = host_app();
+        host.world = tr_core::World::new("clock".into(), 64, 800);
+        host.world.day_time = true;
+        host.world.time = 1234.0;
+        host.creative_powers
+            .set_permission_level(PowerId::SetNoon, PowerPermissionLevel::CanBeChangedByEveryone);
+        // `NetCreativePowersModule.Deserialize` body: the u16 wire id; the
+        // shared button power (`ASharedButtonPower`) has no further payload.
+        let body = wire_id(PowerId::SetNoon).to_le_bytes().to_vec();
+        host.host_module(&server, ids[0], module_id::CREATIVE_POWERS, &body);
+        assert_eq!(host.world.time, 27000.0, "host time changed locally");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut got = None;
+        while got.is_none() && std::time::Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match clients[0].events.recv_timeout(left) {
+                Ok(net::ClientEvent::Frame(S2c::WorldInfo(info))) => got = Some(*info),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let info = got.expect("creative SetNoon broadcasts S2c::WorldInfo(7)");
+        assert_eq!(info.time, 27000, "wire header carries the skipped-to time");
+        assert!(info.day_time, "wire header carries the day flag");
     }
 }

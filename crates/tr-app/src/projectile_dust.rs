@@ -1379,12 +1379,30 @@ pub(crate) fn frost_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
 /// `Resize(22, 22)` and the Item14 cue): 30× dust-31 (alpha 100, scale 1.5,
 /// ×1.4 velocity), then 80× a dust-type pair:
 /// - 910/911: type 0 (scale 2.2 noGravity Y −1.2 ×4 + scale 1.3 Y −1.2 ×2);
-/// - 903: type 33 (`Dust.dustWater()` default style; scale 2.2 noGravity
+/// - 903: type `Dust.dustWater()` (C0420; scale 2.2 noGravity
 ///   Y −1.2 ×7 + scale 1.3 Y −1.2 ×4);
 /// - 904: type 35 (scale 1.2 ×7 + scale 0.3 ×4);
-/// - 905: type 152 (scale 2.2 noGravity Y −1.2 ×7 + scale 1.3 Y −1.2 ×4);
+/// - 905: type 152 (scale 2.2 ×7 + scale 1.3 ×4; C# `:79576-79578` has NO
+///   `noGravity` and NO `velocity.Y -= 1.2` — those belong to the 903 arm);
 /// - 906: type 31 (scale 1.2 ×7 + scale 0.3 ×4).
+/// C0420 / `:79485` — `int num7 = Dust.dustWater()`: the 903 arm resolves
+/// the live water style (98..105 / 123 / 288; 33 only for the default style),
+/// threaded through `fluid_bomb_kill_dust_ws` from `ProjectilePool::water_style`.
+///
+/// Fix7 low-76 C0420: the caller in `projectile.rs` (`gore_death_arms`, arm
+/// `903..=906 | 910 | 911`) still calls the legacy wrapper with style 0; the
+/// coordinator must switch it to `fluid_bomb_kill_dust_ws(..., self.water_style)`.
 pub(crate) fn fluid_bomb_kill_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
+    fluid_bomb_kill_dust_ws(p, world, d, 0)
+}
+
+pub(crate) fn fluid_bomb_kill_dust_ws(
+    p: &Projectile,
+    world: &World,
+    d: &mut ProjDust,
+    water_style: i32,
+) {
+    let water_dust = tr_core::particles::dust_water(water_style);
     for _ in 0..30 {
         let idx = d.new_dust_direct(
             world, p.pos, p.w as i32, p.h as i32, 31, 0.0, 0.0, 100, Color::TRANSPARENT, 1.5,
@@ -1409,15 +1427,16 @@ pub(crate) fn fluid_bomb_kill_dust(p: &Projectile, world: &World, d: &mut ProjDu
                 dust.velocity *= 2.0;
             }
             903 => {
+                // `:79485` — `Dust.dustWater()` (C0420), not the default 33.
                 let idx = d.new_dust_direct(
-                    world, p.pos, p.w as i32, p.h as i32, 33, 0.0, 0.0, 100, Color::TRANSPARENT, 2.2,
+                    world, p.pos, p.w as i32, p.h as i32, water_dust, 0.0, 0.0, 100, Color::TRANSPARENT, 2.2,
                 );
                 let dust = d.pool.slot_mut(idx);
                 dust.no_gravity = true;
                 dust.velocity.y -= 1.2;
                 dust.velocity *= 7.0;
                 let idx = d.new_dust_direct(
-                    world, p.pos, p.w as i32, p.h as i32, 33, 0.0, 0.0, 100, Color::TRANSPARENT, 1.3,
+                    world, p.pos, p.w as i32, p.h as i32, water_dust, 0.0, 0.0, 100, Color::TRANSPARENT, 1.3,
                 );
                 let dust = d.pool.slot_mut(idx);
                 dust.velocity.y -= 1.2;
@@ -1437,16 +1456,11 @@ pub(crate) fn fluid_bomb_kill_dust(p: &Projectile, world: &World, d: &mut ProjDu
                 let idx = d.new_dust_direct(
                     world, p.pos, p.w as i32, p.h as i32, 152, 0.0, 0.0, 100, Color::TRANSPARENT, 2.2,
                 );
-                let dust = d.pool.slot_mut(idx);
-                dust.no_gravity = true;
-                dust.velocity.y -= 1.2;
-                dust.velocity *= 7.0;
+                d.pool.slot_mut(idx).velocity *= 7.0;
                 let idx = d.new_dust_direct(
                     world, p.pos, p.w as i32, p.h as i32, 152, 0.0, 0.0, 100, Color::TRANSPARENT, 1.3,
                 );
-                let dust = d.pool.slot_mut(idx);
-                dust.velocity.y -= 1.2;
-                dust.velocity *= 4.0;
+                d.pool.slot_mut(idx).velocity *= 4.0;
             }
             _ => {
                 let idx = d.new_dust_direct(
@@ -3112,6 +3126,29 @@ pub(crate) fn enchant_owner_arm(
         .or(fallback_center)
 }
 
+/// `EmitEnchantmentVisualsAt`'s owner-flag gates (`Projectile.cs:17334-17377`)
+/// with no RNG: when every leading flag check fails the C# does no box/dust
+/// work at all. C0422/C0423 — lets [`enchantment_burst`] return before
+/// allocating anything in the common no-enchant case.
+fn enchantment_flags_active(p: &Projectile, flags: &EnchantOwnerFlags) -> bool {
+    let no_enchant = no_enchantments(p.kind);
+    let is_whip = tr_core::whip::is_whip(p.kind);
+    let frost_burn = flags.frost_burn
+        && (p.melee || p.ranged)
+        && p.friendly
+        && !p.hostile
+        && !no_enchant;
+    let magma_stone = p.melee && flags.magma_stone && !no_enchant;
+    let mount = flags.mount_active
+        && matches!(flags.mount_kind, 62 | 63 | 64 | 65)
+        && (p.melee || p.ranged)
+        && p.friendly
+        && !p.hostile
+        && !no_enchant;
+    let imbue = (p.melee || is_whip) && flags.melee_enchant != 0 && !no_enchant;
+    frost_burn || magma_stone || mount || imbue
+}
+
 /// `UpdateEnchantmentVisuals` (`:17301-17329`) + the owner reads: build the
 /// emit box(es) and snapshot the flags. The aiStyle-190/191 ring arm
 /// (`:17310-17316`, W4-d53 batch 3 — d19 landed the 190 rows/machine)
@@ -3122,36 +3159,63 @@ pub(crate) fn enchant_owner_arm(
 /// anchored on `owner.GetArmPosition()` (`:49164`, A04-0165) and centres the
 /// box on its TIP (`:17320-17323`); every other kind the plain box. Called at
 /// the sub-step head, ahead of the minion block + AI, exactly as the C# orders
-/// it. Returns one burst per emit call.
+/// it. Returns one burst per emit call; no owner enchant flag active → an
+/// empty Vec with zero heap allocations (C0422/C0423).
 pub(crate) fn enchantment_burst(
     p: &Projectile,
     flags: &EnchantOwnerFlags,
     owner_arm: Option<(f32, f32)>,
 ) -> Vec<DustBurst> {
+    if !enchantment_flags_active(p, flags) {
+        return Vec::new();
+    }
     let (w, h) = (p.w as i32, p.h as i32);
     let ai_style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
-    let boxes: Vec<(Vec2, i32, i32)> = if ai_style == 190 || ai_style == 191 {
+    let is_whip = tr_core::whip::is_whip(p.kind);
+    let no_enchant = no_enchantments(p.kind);
+    let make = |pos: Vec2, bw: i32, bh: i32| {
+        DustBurst::Enchantment(EnchantmentBurst {
+            pos,
+            origin: p.pos,
+            w: bw,
+            h: bh,
+            vel: p.vel,
+            direction: p.direction,
+            extra_updates: p.extra_updates as i32,
+            melee: p.melee,
+            ranged: p.ranged,
+            friendly: p.friendly,
+            hostile: p.hostile,
+            is_whip,
+            no_enchant,
+            frost_burn: flags.frost_burn,
+            magma_stone: flags.magma_stone,
+            mount_active: flags.mount_active,
+            mount_kind: flags.mount_kind,
+            melee_enchant: flags.melee_enchant,
+        })
+    };
+    if ai_style == 190 || ai_style == 191 {
         // `:17312-17315` — the two ring rectangles (the C# float loop's
         // −π/4 and +π/4 steps; the third comparison π/4+π/2 > π/4 exits).
         let (cx, cy) = p.center();
         let center = Vec2::new(cx, cy);
         let side = 60.0 * p.scale;
-        [-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4]
-            .iter()
-            .map(|num| {
-                let angle = p.rot + num;
-                // `ToRotationVector2` (`Utils.cs:1665-1668`) — f64 cos/sin
-                // of the widened float, cast back.
-                let dir = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
-                let c = center + dir * 70.0 * p.scale;
-                // `Utils.CenteredRectangle` (`Utils.cs`) — the (int)
-                // truncating casts on the top-left AND the size.
-                let x = (c.x - side / 2.0) as i32;
-                let y = (c.y - side / 2.0) as i32;
-                (Vec2::new(x as f32, y as f32), side as i32, side as i32)
-            })
-            .collect()
-    } else if tr_core::whip::is_whip(p.kind) {
+        let mut out = Vec::with_capacity(2);
+        for num in [-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4] {
+            let angle = p.rot + num;
+            // `ToRotationVector2` (`Utils.cs:1665-1668`) — f64 cos/sin
+            // of the widened float, cast back.
+            let dir = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+            let c = center + dir * 70.0 * p.scale;
+            // `Utils.CenteredRectangle` (`Utils.cs`) — the (int)
+            // truncating casts on the top-left AND the size.
+            let x = (c.x - side / 2.0) as i32;
+            let y = (c.y - side / 2.0) as i32;
+            out.push(make(Vec2::new(x as f32, y as f32), side as i32, side as i32));
+        }
+        out
+    } else if is_whip {
         match p.whip_settings {
             Some(settings) => {
                 // `FillWhipControlPoints(this, list)` (`:17321-17322`) — the
@@ -3179,39 +3243,18 @@ pub(crate) fn enchantment_burst(
                 let tip = pts.last().copied().unwrap_or(p.pos);
                 // `:17323` — `(vector.X - width/2, vector.Y - height/2)`,
                 // the C# int division.
-                vec![(Vec2::new(tip.x - (w / 2) as f32, tip.y - (h / 2) as f32), w, h)]
+                vec![make(
+                    Vec2::new(tip.x - (w / 2) as f32, tip.y - (h / 2) as f32),
+                    w,
+                    h,
+                )]
             }
             // No settings (a non-spawned whip in a pool test): the plain box.
-            None => vec![(p.pos, w, h)],
+            None => vec![make(p.pos, w, h)],
         }
     } else {
-        vec![(p.pos, w, h)]
-    };
-    boxes
-        .into_iter()
-        .map(|(pos, bw, bh)| {
-            DustBurst::Enchantment(EnchantmentBurst {
-                pos,
-                origin: p.pos,
-                w: bw,
-                h: bh,
-                vel: p.vel,
-                direction: p.direction,
-                extra_updates: p.extra_updates as i32,
-                melee: p.melee,
-                ranged: p.ranged,
-                friendly: p.friendly,
-                hostile: p.hostile,
-                is_whip: tr_core::whip::is_whip(p.kind),
-                no_enchant: no_enchantments(p.kind),
-                frost_burn: flags.frost_burn,
-                magma_stone: flags.magma_stone,
-                mount_active: flags.mount_active,
-                mount_kind: flags.mount_kind,
-                melee_enchant: flags.melee_enchant,
-            })
-        })
-        .collect()
+        vec![make(p.pos, w, h)]
+    }
 }
 
 /// Emit a pre-AI enchantment snapshot inline on the live pass
@@ -3706,6 +3749,16 @@ fn stationary_trail(
     d.scale = 1.7;
 }
 
+/// C0916 / `Projectile.cs:17367-17370` — the mount enchantment (306) puff
+/// colour: `Color.Lerp(new Color(0.9f, 0.7f, 1f), White, t)` (or the
+/// `(1f, 0.7f, 0.5f)` warm base for mounts 63/65). FNA's `Color(float)`
+/// ctor uses banker's `Math.Round(v * 255)` — `chillet_base_color` gives
+/// `(230,178,255)` / `(255,178,128)`, not the truncating `(229,…)`/`(…,127)`.
+fn mount_enchant_color(mount_kind: i32, t: f32) -> Color {
+    let base = crate::player_dust::chillet_base_color(mount_kind == 63 || mount_kind == 65);
+    lerp_color(base, Color::WHITE, t)
+}
+
 /// `EmitEnchantmentVisualsAt` (`Projectile.cs:17331-17481`) — the owner-flag
 /// dust chain, verbatim draw order. Every gate short-circuits exactly as the
 /// C# `&&` does (a failed leading condition draws NOTHING).
@@ -3777,23 +3830,9 @@ fn enchantment_visuals(
             d.velocity.y *= 0.2;
             let num4 = rng.next_float();
             let t = num4 * num4 * num4;
-            // `new Color(0.9f, 0.7f, 1f)` — the float ctor's ×255 truncation.
-            let base = Color::new(
-                (0.9f32 * 255.0) as u8,
-                (0.7f32 * 255.0) as u8,
-                (1.0f32 * 255.0) as u8,
-                255,
-            );
-            d.color = lerp_color(base, Color::WHITE, t);
-            if e.mount_kind == 63 || e.mount_kind == 65 {
-                let orange = Color::new(
-                    (1.0f32 * 255.0) as u8,
-                    (0.7f32 * 255.0) as u8,
-                    (0.5f32 * 255.0) as u8,
-                    255,
-                );
-                d.color = lerp_color(orange, Color::WHITE, t);
-            }
+            // `new Color(0.9f, 0.7f, 1f)` / `(1f, 0.7f, 0.5f)` — the FNA float
+            // ctor's banker's `Math.Round(v*255)` (C0916, `mount_enchant_color`).
+            d.color = mount_enchant_color(e.mount_kind, t);
         }
     }
     // `:17374-17377` — the melee-imbue gate: neither melee nor whip, no
@@ -4873,13 +4912,20 @@ mod d53_tests {
     #[test]
     fn w4_d53_enchantment_ring_emits_two_boxes() {
         use crate::projectile::{Projectile, ProjectilePool};
-        let w = ground_air();
-        let pl = crate::player::Player::spawn(&w);
+        // C0422/C0423 — no owner enchant flag → empty, zero allocations; give
+        // the owner the Frost set flag so the box builders still run.
+        let flags = EnchantOwnerFlags {
+            frost_burn: true,
+            ..Default::default()
+        };
         // A plain kind (580, aiStyle 88) emits the single plain box.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data_owned(580, 0, 60.0 * 16.0, 100.0 * 16.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0);
+        pool.slots_mut()[0].melee = true;
+        pool.slots_mut()[0].friendly = true;
+        pool.slots_mut()[0].hostile = false; // 580's row is hostile; clear for Frost
         let p = &pool.slots()[0];
-        let bursts = enchantment_burst(p, &EnchantOwnerFlags::of_player(&pl), None);
+        let bursts = enchantment_burst(p, &flags, None);
         assert_eq!(bursts.len(), 1, "a non-190/191 kind emits the single plain box");
         match &bursts[0] {
             DustBurst::Enchantment(e) => {
@@ -4902,6 +4948,7 @@ mod d53_tests {
                 h: 16.0,
                 rot: 0.0,
                 scale: 1.0,
+                melee: true,
                 ..Default::default()
             };
             assert_eq!(p.center(), (100.0, 100.0));
@@ -4910,7 +4957,7 @@ mod d53_tests {
                 Some(ai_style),
                 "kind {kind} row aiStyle"
             );
-            let bursts = enchantment_burst(&p, &EnchantOwnerFlags::of_player(&pl), None);
+            let bursts = enchantment_burst(&p, &flags, None);
             assert_eq!(
                 bursts.len(),
                 2,
@@ -8227,6 +8274,38 @@ mod tests {
 mod bug29_meowmere_ring_tests {
     use super::*;
 
+    fn world() -> World {
+        World::new("e3".into(), 200, 200)
+    }
+
+    fn ctx() -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(3200.0, 3200.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    fn active(pool: &DustPool) -> Vec<usize> {
+        (0..6000).filter(|&i| pool.slot(i).active).collect()
+    }
+
+    fn proj(kind: u16) -> Projectile {
+        Projectile {
+            active: true,
+            kind,
+            pos: Vec2::new(1000.0, 900.0),
+            vel: Vec2::new(4.0, 2.0),
+            w: 10.0,
+            h: 10.0,
+            direction: 1,
+            ..Default::default()
+        }
+    }
+
     /// BUG-29: the 502 star's bounce fires the rainbow ring
     /// (`Projectile.cs:18242-18253`): `10 + ai0*4` type-66 dusts at the
     /// centre, noGravity, scale `1 + ai0/3`, each with the hsl hue.
@@ -8329,6 +8408,158 @@ mod bug29_meowmere_ring_tests {
             rng.next_range(0, 1000),
             mrng.next_range(0, 1000),
             "the streams stay aligned"
+        );
+    }
+
+    /// C0421 — `Projectile.cs:79558-79579` (type 905 HoneyBomb): the type-152
+    /// kill dust has NO `noGravity` and NO `velocity.Y -= 1.2` (those belong
+    /// to the 903 arm). After the type-152 `NewDust` tweak (`velocity *= 0.1;
+    /// velocity.Y = -0.5`), only `velocity *= 7` / `*= 4` runs → Y = -3.5 / -2.0.
+    #[test]
+    fn a5_c0421_honey_bomb_905_dust_keeps_gravity_and_no_y_kick() {
+        let w = world();
+        let c = ctx();
+        let p = proj(905);
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(11);
+        let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
+        fluid_bomb_kill_dust(&p, &w, &mut d);
+        let act = active(&pool);
+        assert_eq!(act.len(), 30 + 80 * 2, "30 type-31 + 80 pairs of type-152");
+        let (mut y7, mut y4) = (0, 0);
+        for &i in &act {
+            let dust = pool.slot(i);
+            if dust.dust_type != 152 {
+                continue;
+            }
+            assert!(!dust.no_gravity, "905 dust keeps gravity (C# has no noGravity)");
+            if (dust.velocity.y + 3.5).abs() < 1e-4 {
+                y7 += 1;
+            } else if (dust.velocity.y + 2.0).abs() < 1e-4 {
+                y4 += 1;
+            } else {
+                panic!("unexpected 905 velocity.y {}", dust.velocity.y);
+            }
+        }
+        assert_eq!((y7, y4), (80, 80), "80 ×7 (-3.5) + 80 ×4 (-2.0), no Y−1.2");
+    }
+
+    /// C0420 — `Projectile.cs:79485` `int num7 = Dust.dustWater()`: the 903
+    /// water bomb's 80 dust pairs take the live water-style dust
+    /// (98..105/123/288), 33 only for the default style.
+    #[test]
+    fn a5_c0420_water_bomb_903_uses_water_style() {
+        let w = world();
+        let c = ctx();
+        let p = proj(903);
+        for (style, want) in [(0, 33), (7, 103), (10, 123), (12, 288)] {
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(11);
+            let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
+            fluid_bomb_kill_dust_ws(&p, &w, &mut d, style);
+            let act = active(&pool);
+            assert_eq!(act.len(), 30 + 80 * 2, "30 type-31 + 80 pairs");
+            let water = act
+                .iter()
+                .filter(|&&i| pool.slot(i).dust_type == want)
+                .count();
+            assert_eq!(water, 80 * 2, "waterStyle {style} → dustWater() {want}");
+        }
+    }
+
+    /// C0916 — `Projectile.cs:17367-17370`: the type-306 mount puff base is
+    /// the FNA float ctor's banker's rounding: `(0.9, 0.7, 1.0)` →
+    /// (230, 178, 255), warm `(1.0, 0.7, 0.5)` → (255, 178, 128).
+    #[test]
+    fn a5_c0916_mount_enchant_dust_base_uses_bankers_rounding() {
+        assert_eq!(
+            mount_enchant_color(62, 0.0),
+            Color::new(230, 178, 255, 255),
+            "violet base (62/64) rounds, not truncates"
+        );
+        assert_eq!(
+            mount_enchant_color(63, 0.0),
+            Color::new(255, 178, 128, 255),
+            "warm base (63/65) rounds, not truncates"
+        );
+        assert_eq!(mount_enchant_color(64, 0.0), mount_enchant_color(62, 0.0));
+        assert_eq!(mount_enchant_color(65, 0.0), mount_enchant_color(63, 0.0));
+        // White lerp at t=1.
+        assert_eq!(mount_enchant_color(62, 1.0), Color::WHITE);
+        // The mount arm must route through the rounded helper, not `as u8`.
+        let src = include_str!("projectile_dust.rs").replace("\r\n", "\n");
+        let start = src.find("fn mount_enchant_color(").expect("helper");
+        let end = start + src[start..].find("\n}\n").expect("body");
+        assert!(src[start..end].contains("chillet_base_color"));
+        let arm = src.find("if e.mount_active").expect("mount arm");
+        let arm_body = &src[arm..arm + 1600];
+        assert!(arm_body.contains("mount_enchant_color(e.mount_kind, t)"));
+        assert!(!arm_body.contains("(0.9f32 * 255.0) as u8"));
+        assert!(!arm_body.contains("(0.5f32 * 255.0) as u8"));
+    }
+
+    /// C0422/C0423 — `EmitEnchantmentVisualsAt` gates (`:17334-17377`): with
+    /// no armed owner flag `enchantment_burst` returns an empty Vec before
+    /// any box build; each single gate opens only when its C# conditions hold.
+    #[test]
+    fn a5_c0422_enchantment_burst_empty_without_owner_flags() {
+        let mut p = proj(580);
+        p.friendly = true;
+        p.melee = true;
+        p.ranged = false;
+        p.hostile = false;
+        assert!(
+            enchantment_burst(&p, &EnchantOwnerFlags::default(), None).is_empty(),
+            "no owner flag → empty Vec (no allocation path)"
+        );
+        // Frost set: needs melee/ranged + friendly + !hostile + !noEnchantments.
+        let frost = EnchantOwnerFlags { frost_burn: true, ..Default::default() };
+        assert_eq!(enchantment_burst(&p, &frost, None).len(), 1, "frost on melee");
+        let mut hostile = p.clone();
+        hostile.hostile = true;
+        assert!(enchantment_burst(&hostile, &frost, None).is_empty(), "hostile excluded");
+        let mut ranged_only = p.clone();
+        ranged_only.melee = false;
+        ranged_only.ranged = true;
+        assert_eq!(enchantment_burst(&ranged_only, &frost, None).len(), 1, "frost on ranged");
+        ranged_only.ranged = false;
+        assert!(enchantment_burst(&ranged_only, &frost, None).is_empty(), "magic only excluded");
+        // Magma Stone: melee + !noEnchantments.
+        let magma = EnchantOwnerFlags { magma_stone: true, ..Default::default() };
+        assert_eq!(enchantment_burst(&p, &magma, None).len(), 1, "magma on melee");
+        assert!(enchantment_burst(&ranged_only, &magma, None).is_empty(), "magma needs melee");
+        // Mount 62-65: melee/ranged + friendly + !hostile + !noEnchantments.
+        let mount = EnchantOwnerFlags { mount_active: true, mount_kind: 62, ..Default::default() };
+        assert_eq!(enchantment_burst(&p, &mount, None).len(), 1, "mount 62 on melee");
+        let mount0 = EnchantOwnerFlags { mount_active: true, mount_kind: 0, ..Default::default() };
+        assert!(enchantment_burst(&p, &mount0, None).is_empty(), "mount 0 has no dust");
+        // Melee imbue: (melee || whip) + meleeEnchant > 0 + !noEnchantments.
+        let imbue = EnchantOwnerFlags { melee_enchant: 2, ..Default::default() };
+        assert_eq!(enchantment_burst(&p, &imbue, None).len(), 1, "imbue on melee");
+        assert!(enchantment_burst(&ranged_only, &imbue, None).is_empty(), "imbue needs melee/whip");
+        // noEnchantments kinds (480/1121/1131/1132) never emit.
+        let mut sealed = p.clone();
+        sealed.kind = 480;
+        assert!(enchantment_burst(&sealed, &frost, None).is_empty(), "noEnchantments kind");
+        assert!(enchantment_burst(&sealed, &imbue, None).is_empty(), "noEnchantments kind");
+    }
+
+    /// C0423 — the flag gate must precede every box builder and the
+    /// intermediate `boxes: Vec` allocation is gone (one burst Vec only when
+    /// a flag is actually armed).
+    #[test]
+    fn a5_c0423_enchantment_burst_gate_precedes_box_builders() {
+        let src = include_str!("projectile_dust.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn enchantment_burst(").expect("fn");
+        let body_start = src[start..].find('{').expect("brace") + start;
+        let body = &src[body_start..body_start + 900];
+        let gate = body.find("if !enchantment_flags_active(p, flags)").expect("flag gate");
+        let early = body.find("return Vec::new();").expect("early return");
+        assert!(gate < early, "the gate returns before any allocation");
+        assert!(!body.contains("let boxes: Vec"), "no intermediate boxes Vec");
+        assert!(
+            !body.contains("boxes\n        .into_iter()"),
+            "boxes are pushed straight into the burst Vec"
         );
     }
 }

@@ -80,12 +80,49 @@ pub const TILE_GLOW_RECORDS: &[(u16, i16)] = &[
 /// index, or −1 (the `:8723` reset stock) for every unlisted type. Tile
 /// ids beyond the table keep −1 like the C# array's untouched cells.
 pub fn tile_glow_mask(kind: u16) -> i16 {
-    for &(t, m) in TILE_GLOW_RECORDS {
-        if t == kind {
-            return m;
-        }
+    // O(1) `match` jump table (AUDIT-5 C0635) instead of the linear record
+    // scan; the `TILE_GLOW_RECORDS` table stays the source census and is
+    // asserted equal to this switch for every id in the tests.
+    match kind {
+        350 => 94,
+        390 => 130,
+        381 => 126,
+        517 => 258,
+        687 => 336,
+        534 => 259,
+        535 => 260,
+        689 => 338,
+        536 => 261,
+        537 => 262,
+        690 => 339,
+        539 => 263,
+        540 => 264,
+        688 => 337,
+        625 => 311,
+        626 => 312,
+        691 => 340,
+        627 => 313,
+        628 => 314,
+        692 => 341,
+        370 => 111,
+        429 => 214,
+        209 => 215,
+        445 => 214,
+        129 => -2,
+        633 => 326,
+        659 => 348,
+        667 => 349,
+        708 => 359,
+        699 => 353,
+        717 => 362,
+        410 => 201,
+        509 => 265,
+        658 => 333,
+        720 => 368,
+        721 => 369,
+        725 => 371,
+        _ => -1,
     }
-    -1
 }
 
 #[cfg(test)]
@@ -127,5 +164,20 @@ mod tests {
         for &(_, m) in TILE_GLOW_RECORDS {
             assert!(m == -2 || (0..384).contains(&m), "mask {m} out of range");
         }
+    }
+
+    /// C0635 — `tile_glow_mask` is an O(1) `match` jump table and agrees with
+    /// the `Main.tileGlowMask` record census for every tile id.
+    #[test]
+    fn a5_c0635_tile_glow_mask_matches_record_table_for_all_ids() {
+        for kind in 0..=2048u16 {
+            let expected = TILE_GLOW_RECORDS
+                .iter()
+                .find(|&&(t, _)| t == kind)
+                .map_or(-1, |&(_, m)| m);
+            assert_eq!(tile_glow_mask(kind), expected, "kind {kind}");
+        }
+        // Also check the top of the u16 range keeps the −1 reset stock.
+        assert_eq!(tile_glow_mask(u16::MAX), -1);
     }
 }

@@ -451,6 +451,9 @@ impl CreativePowers {
     /// per registered power (all of `WIRE_POWERS`, dictionary order), then
     /// the module-6 `IOnPlayerJoining.OnPlayerJoining` frame of every power
     /// that implements it. Returns `(module, body)` frames for the joiner.
+    /// This frame-only half carries no `IOnPlayerJoining` state reset; use
+    /// [`Self::join_sync_frames_for`] for the full `SyncThingsToJoiningPlayer`
+    /// side effect (kept for callers/tests that only need the frames).
     pub fn join_sync_frames(&self) -> Vec<(u16, Vec<u8>)> {
         use crate::app::netmodules::module_id;
         let mut out = Vec::new();
@@ -517,6 +520,25 @@ impl CreativePowers {
             out.push((module_id::CREATIVE_POWERS, body));
         }
         out
+    }
+
+    /// `CreativePowerManager.SyncThingsToJoiningPlayer(playerIndex)`
+    /// (`CreativePowerManager.cs:167-181`) with its `IOnPlayerJoining`
+    /// side effect: `SpawnRateSliderPerPlayerPower` inherits
+    /// `APerPlayerSliderPower.OnPlayerJoining` → `ResetForPlayer`
+    /// (`CreativePowers.cs:362-375`), which resets the joining player's
+    /// `_cachePerPlayer[playerIndex]` to `_sliderDefaultValue` (0.5) and,
+    /// for the local player, the folded slider pair as well, then builds
+    /// the synced frames. The host's join handler must call this with the
+    /// joining slot (`whoAmI`).
+    pub fn join_sync_frames_for(&mut self, player_index: usize) -> Vec<(u16, Vec<u8>)> {
+        if player_index < self.spawn_rate_cache.len() {
+            self.spawn_rate_cache[player_index] = 0.5;
+            if player_index == self.my_player as usize {
+                self.set(PowerId::SpawnRate, PowerState::Slider(0.5));
+            }
+        }
+        self.join_sync_frames()
     }
 }
 
@@ -1788,5 +1810,47 @@ mod tests {
         assert_eq!(far[0], 0xFE, "slot 0 follows the folded toggle");
         assert_eq!(&far[1..31], &[0xFFu8; 30][..]);
         assert_eq!(far[31], 0x7F);
+    }
+
+    /// A05 C0742/C0743 — `CreativePowerManager.SyncThingsToJoiningPlayer`
+    /// (`CreativePowerManager.cs:167-181`) calls
+    /// `SpawnRateSliderPerPlayerPower.OnPlayerJoining(playerIndex)` →
+    /// `APerPlayerSliderPower.ResetForPlayer` (`CreativePowers.cs:362-375`):
+    /// the joining slot's `_cachePerPlayer` resets to 0.5 and the local
+    /// player's folded slider pair resets too, while other slots stay put.
+    #[test]
+    fn a5_c0742_join_sync_for_resets_spawn_rate_cache() {
+        let mut p = CreativePowers::new();
+        // Previous occupant of slot 3 left spawns disabled (cache 0.0).
+        let mut body = power_body(14, &[3]);
+        body.extend_from_slice(&0.0f32.to_le_bytes());
+        assert!(p.deserialize_net_message(&body, 0));
+        assert!(p.spawn_rate_disabled_for(3), "stale slot 3 cache disables spawns");
+        // Another connected player's row must survive the join reset.
+        let mut body4 = power_body(14, &[4]);
+        body4.extend_from_slice(&0.75f32.to_le_bytes());
+        assert!(p.deserialize_net_message(&body4, 0));
+        let frames = p.join_sync_frames_for(3);
+        assert!(!frames.is_empty(), "join sync still emits frames");
+        assert!(!p.spawn_rate_disabled_for(3), "ResetForPlayer clears slot 3");
+        assert!(
+            (p.spawn_rate_multiplier_for(3) - 1.0).abs() < 1e-6,
+            "slot 3 cache reset to 0.5 -> x1.0"
+        );
+        assert!(
+            (p.spawn_rate_multiplier_for(4) - 5.5).abs() < 1e-6,
+            "slot 4 untouched"
+        );
+        // Local player row: ResetForPlayer also folds the slider (`:365-369`).
+        let mut q = CreativePowers::new();
+        let mut local = power_body(14, &[0]);
+        local.extend_from_slice(&0.0f32.to_le_bytes());
+        assert!(q.deserialize_net_message(&local, 0));
+        assert!(q.spawn_rate_disabled());
+        let _ = q.join_sync_frames_for(0);
+        assert_eq!(q.slider(PowerId::SpawnRate), 0.5);
+        assert!(!q.spawn_rate_disabled());
+        assert!(!q.spawn_rate_disabled_for(0));
+        assert!((q.spawn_rate_multiplier() - 1.0).abs() < 1e-6);
     }
 }

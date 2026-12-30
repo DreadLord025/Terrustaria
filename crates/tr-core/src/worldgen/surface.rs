@@ -218,8 +218,19 @@ fn pass_smooth_world_impl(world: &mut World, rng: &mut Rng, teleporters_only: bo
     fn act(w: &World, x: i32, y: i32) -> bool {
         cell(w, x, y).active()
     }
+    /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) with the
+    /// LIVE `Main.tileSolid` table (`A06-0015`): active, not actuated,
+    /// `tile_solid_live`, not `tileSolidTop`, no half brick, slope 0.
     fn solid(w: &World, x: i32, y: i32) -> bool {
-        crate::edit::solid_tile(w, x, y)
+        let Some(t) = w.tile(x, y) else {
+            return false;
+        };
+        t.active()
+            && !t.inactive()
+            && w.tile_solid_live(t.kind)
+            && !td::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
     }
     fn kind_at(w: &World, x: i32, y: i32) -> u16 {
         cell(w, x, y).kind
@@ -334,11 +345,13 @@ fn pass_smooth_world_impl(world: &mut World, rng: &mut Rng, teleporters_only: bo
         };
         let i = w.index(x, y);
         let newly_active = !prev.active();
+        // `:235` — `!Main.tileSolid[tile.type]` is the live table (`A06-0015`).
+        let live_solid = w.tile_solid_live(prev.kind);
         let t = &mut w.tiles[i];
         if newly_active {
             t.flags |= FLAG_ACTIVE;
         }
-        if newly_active || !td::TILE_SOLID.has(t.kind) {
+        if newly_active || !live_solid {
             t.kind = fallback;
         }
         // `tile.ClearSlope()`.
@@ -350,8 +363,9 @@ fn pass_smooth_world_impl(world: &mut World, rng: &mut Rng, teleporters_only: bo
         teleporter_clear_tile(w, x, y);
         teleporter_clear_tile(w, x + 1, y);
         let below = w.tile(x, y + 1).copied().unwrap_or_default();
+        // `:221` — `!Main.tileSolid[tile5.type]` is the live table.
         let fallback = if !below.active()
-            || !td::TILE_SOLID.has(below.kind)
+            || !w.tile_solid_live(below.kind)
             || w
                 .frame_important
                 .get(below.kind as usize)
@@ -448,10 +462,10 @@ fn pass_smooth_world_impl(world: &mut World, rng: &mut Rng, teleporters_only: bo
         if w.tile(x, y).is_some_and(|t| t.active()) {
             return false;
         }
-        // `Place1x1`'s `SolidTile2(x, y + 1)` floor gate.
+        // `Place1x1`'s `SolidTile2(x, y + 1)` floor gate, live `tileSolid`.
         let floor_solid = w.tile(x, y + 1).is_some_and(|t| {
             t.active()
-                && td::TILE_SOLID.has(t.kind)
+                && w.tile_solid_live(t.kind)
                 && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
                     || t.slope() == 0)
                 && !t.half_brick()
@@ -578,7 +592,8 @@ fn pass_smooth_world_impl(world: &mut World, rng: &mut Rng, teleporters_only: bo
             }
             below = w.tile(x, y + 1).copied().unwrap_or_default();
         }
-        if flag || !td::TILE_SOLID.has(below.kind) {
+        // `TeleporterGenerator.cs:148` — `!Main.tileSolid[tile.type]` live.
+        if flag || !w.tile_solid_live(below.kind) {
             return None;
         }
         if !teleporter_can_put_here(w, x, y, min_distance, flags) {
@@ -2102,7 +2117,9 @@ pub(crate) fn pass_place_fallen_log_with_remix(
                         for m in (num5 - num7)..(num5 + num7) {
                             for n in (j - num8)..(j - 1) {
                                 if let Some(t) = world.tile(m, n) {
-                                    if t.active() && crate::tiledata::TILE_SOLID.has(t.kind) {
+                                    // Live `Main.tileSolid`: earlier passes cleared
+                                    // 162/232/481-483/659/484/225/56.
+                                    if t.active() && world.tile_solid_live(t.kind) {
                                         flag2 = false;
                                     }
                                     if t.wall != 0 {
@@ -3227,7 +3244,7 @@ fn flower_cell(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rng) {
     let below2 = world.tile(x, y + 2).copied();
     // `:20644` / `:20710` тАФ the log + solid gate.
     if (tile.active() && tile.kind == 488)
-        || (tile.active() && crate::tiledata::TILE_SOLID.has(tile.kind))
+        || (tile.active() && world.tile_solid_live(tile.kind))
     {
         return;
     }
@@ -6286,5 +6303,187 @@ mod a06_0118_tests {
         let t = world.tile(10, 20).unwrap();
         assert!(t.active() && t.kind == 21, "the stocked chest survives");
         assert_eq!(rng, before, "the refusal burns no draw");
+    }
+}
+
+#[cfg(test)]
+mod a5_c0669_tests {
+    use super::*;
+
+    /// A5 C0669 — `TeleporterGenerator`'s solidity checks read the live
+    /// `Main.tileSolid` (`TeleporterGenerator.cs:148,221,235`), not the boot
+    /// `TILE_SOLID`: 484/481-483/659/137/162/232/... are live-false in the
+    /// SmoothWorld/Pots windows, so teleporter seats on them refuse exactly
+    /// like the C# and consume no genRand draws that would place a pair.
+    #[test]
+    fn a5_c0669_teleporter_helpers_read_live_tile_solid() {
+        assert!(TILE_SOLID.has(484) && TILE_SOLID.has(481), "boot-solid floors");
+        let run = |kind: u16, live: bool| -> usize {
+            let mut w = World::new("tpg".into(), 2000, 500);
+            w.seeds = SeedFlags::from(SeedFlags::SKYBLOCK);
+            w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::ADD_TELEPORTERS);
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.world_surface = 100.0;
+            w.spawn_x = 0;
+            w.spawn_y = 0;
+            for x in 0..w.width {
+                let i = w.index(x, 200);
+                w.tiles[i].kind = kind;
+                w.tiles[i].flags = FLAG_ACTIVE;
+                // Stone under the floor so the test kind's TileFrame keeps it.
+                for y in 201..w.height {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags = FLAG_ACTIVE;
+                }
+            }
+            match kind {
+                484 => w.tile_solid_484 = live,
+                481 => w.tile_solid_481 = live,
+                _ => unreachable!(),
+            }
+            let mut rng = Rng::from_seed(3);
+            teleporters_pass_arm(&mut w, &mut rng);
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == 235)
+                .count()
+        };
+        assert_eq!(run(484, false), 0, "live-false 484 floor refuses every seat");
+        assert!(run(484, true) >= 3, "live-solid 484 floor seats a teleporter");
+        assert_eq!(run(481, false), 0, "live-false 481-483 floor refuses every seat");
+        assert!(run(481, true) >= 3, "live-solid 481 floor seats a teleporter");
+    }
+}
+
+#[cfg(test)]
+mod a5_c1144_tests {
+    use super::*;
+    use crate::tiledata::TILE_COUNT;
+
+    /// A grass-floor world with an active live-non-solid tile (162) in the
+    /// overhead band above the log seat. The active 162 rows 20..=28 sit
+    /// inside the `num5 +- 10` / `j - 10 .. j - 2` clear scan when the drop
+    /// lands on the grass row 30.
+    fn overhead_world(kind: u16, live_solid: bool) -> World {
+        let mut w = World::new("loglive".into(), 2100, 80);
+        w.frame_important = vec![false; TILE_COUNT];
+        w.frame_important[488] = true;
+        w.tile_solid_162 = live_solid;
+        for x in 0..w.width {
+            // Rows 20..=27 sit in the scan band; row 28 stays clear for the
+            // 3x2 log body placed at y = 29.
+            for y in 20..=27 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            let i = w.index(x, 30);
+            w.tiles[i] = Tile {
+                kind: 2,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        w
+    }
+
+    /// A5 C1144 — the fallen-log overhead clear scan reads the live
+    /// `Main.tileSolid` (`WorldGen.cs:18747-18752`), not the boot table:
+    /// active breakable ice 162 is live-false after CaveWalls, so it must not
+    /// veto the log.
+    #[test]
+    fn a5_c1144_fallen_log_overhead_reads_live_tile_solid() {
+        assert!(TILE_SOLID.has(162), "162 is boot-solid");
+        let mut placed = 0usize;
+        for seed in 1u64..=200 {
+            let mut w = overhead_world(162, false);
+            assert!(!w.tile_solid_live(162), "live tileSolid[162] is false");
+            let mut anchor = None;
+            let mut rng = Rng::from_seed(seed);
+            pass_place_fallen_log(&mut w, 60.0, false, &mut anchor, &mut rng);
+            placed += w
+                .tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == 488)
+                .count();
+            if placed > 0 {
+                break;
+            }
+        }
+        assert!(placed > 0, "a live-false 162 overhead does not veto the log");
+
+        // Control: if the live slot were still solid (boot state), the exact
+        // same active 162 overhead vetoes every candidate.
+        let mut w = overhead_world(162, true);
+        assert!(w.tile_solid_live(162), "live tileSolid[162] is solid here");
+        let mut anchor = None;
+        let mut rng = Rng::from_seed(1);
+        pass_place_fallen_log(&mut w, 60.0, false, &mut anchor, &mut rng);
+        assert_eq!(
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == 488)
+                .count(),
+            0,
+            "a solid overhead kind still vetoes the log"
+        );
+    }
+
+    /// A5 C1144 — the Flowers pass `flower_cell` solid gate
+    /// (`WorldGen.cs:20644`/`:20710`) also reads live `Main.tileSolid`: an
+    /// active 162 on the right 48% of the world takes the flower arm once the
+    /// live slot is false.
+    #[test]
+    fn a5_c1144_flower_cell_reads_live_tile_solid() {
+        assert!(TILE_SOLID.has(162), "162 is boot-solid");
+        let mut w = World::new("flowerlive".into(), 200, 120);
+        w.frame_important = vec![false; TILE_COUNT];
+        w.tile_solid_162 = false;
+        // Grass floor row 100 under the target.
+        for x in 0..w.width {
+            let i = w.index(x, 100);
+            w.tiles[i] = Tile {
+                kind: 2,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        // Target at x=150 (> 52% of 200): active 162 (live non-solid).
+        let i = w.index(150, 99);
+        w.tiles[i] = Tile {
+            kind: 162,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let mut rng = Rng::from_seed(5);
+        flower_cell(&mut w, 150, 99, 21, &mut rng);
+        let t = w.tile(150, 99).unwrap();
+        assert!(
+            t.active() && (t.kind == 3 || t.kind == 73),
+            "the live-false 162 cell takes the flower arm (kind {})",
+            t.kind
+        );
+
+        // Control: with the live slot solid (boot state) the gate returns.
+        let mut c = w.clone();
+        c.tile_solid_162 = true;
+        let i = c.index(150, 99);
+        c.tiles[i] = Tile {
+            kind: 162,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        c.tile_solid_162 = true;
+        let mut rng2 = Rng::from_seed(5);
+        flower_cell(&mut c, 150, 99, 21, &mut rng2);
+        let ct = c.tile(150, 99).unwrap();
+        assert!(
+            ct.active() && ct.kind == 162,
+            "a solid 162 cell is vetoed by the gate"
+        );
     }
 }

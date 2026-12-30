@@ -408,10 +408,10 @@ fn spear_dust(
     alpha: i32,
     color: Color,
     scale: f32,
-) {
+) -> Option<usize> {
     match seam.as_mut() {
         Some((dust, ctx)) => {
-            let _ = dust.new_dust(
+            let idx = dust.new_dust(
                 &mut crate::projectile_trail_dust::DustDraw(&mut *rng),
                 &**ctx,
                 world,
@@ -425,9 +425,26 @@ fn spear_dust(
                 color,
                 scale,
             );
+            (idx != tr_core::particles::DUST_SENTINEL).then_some(idx)
         }
-        None => new_dust_draws(rng, width, height, dust_type),
+        None => {
+            new_dust_draws(rng, width, height, dust_type);
+            None
+        }
     }
+}
+
+/// Apply a C# post-spawn write (`Main.dust[num]...`) to the slot returned by
+/// `spear_dust`. No-op when the pool culled the spawn (sentinel) or there is
+/// no live dust seam (draw-only mirror).
+fn post_dust(
+    seam: &mut Option<(&mut DustPool, &SpawnCtx)>,
+    idx: Option<usize>,
+    f: impl FnOnce(&mut tr_core::particles::Dust),
+) {
+    let Some(idx) = idx else { return };
+    let Some((dust, _)) = seam.as_mut() else { return };
+    f(dust.slot_mut(idx));
 }
 
 /// `AI_019_Spears`' trailing dust (`Projectile.cs:46772-46885`): the 878/879
@@ -476,7 +493,7 @@ fn spear_trailing_dust(
             // `:46797-46800` — `Next(num10 + 3) == 0` → one dust num11 at
             // `Center - (num13, num13)`, box num13*2, 150, scale 1.4.
             if rng.next_range(0, num10 + 3) == 0 {
-                spear_dust(
+                let _ = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -492,10 +509,10 @@ fn spear_trailing_dust(
                 );
             }
             // `:46801-46808` — `Next(num10) == 0` → two dusts num12 (the first
-            // with velocity*0.2 + direction*3, 100, scale 1.2; the second
-            // 0/0, 150, scale 1.4).
+            // with velocity*0.2 + direction*3, 100, scale 1.2 + noGravity and
+            // velocity*0.25; the second 0/0, 150, scale 1.4 + velocity*0.25).
             if rng.next_range(0, num10) == 0 {
-                spear_dust(
+                let idx1 = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -509,7 +526,11 @@ fn spear_trailing_dust(
                     Color::default(),
                     1.2,
                 );
-                spear_dust(
+                post_dust(&mut dust_seam, idx1, |d| {
+                    d.no_gravity = true;
+                    d.velocity *= 0.25;
+                });
+                let idx2 = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -523,6 +544,9 @@ fn spear_trailing_dust(
                     Color::default(),
                     1.4,
                 );
+                post_dust(&mut dust_seam, idx2, |d| {
+                    d.velocity *= 0.25;
+                });
             }
         }
     }
@@ -531,9 +555,9 @@ fn spear_trailing_dust(
         // unconditional dust 27 (at position, then at position - velocity*2f).
         46 => {
             if rng.next_range(0, 5) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 14, 0.0, 0.0, 150, Color::default(), 1.4);
+                let _ = spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 14, 0.0, 0.0, 150, Color::default(), 1.4);
             }
-            spear_dust(
+            let idx1 = spear_dust(
                 &mut dust_seam,
                 world,
                 rng,
@@ -547,7 +571,11 @@ fn spear_trailing_dust(
                 Color::default(),
                 1.2,
             );
-            spear_dust(
+            post_dust(&mut dust_seam, idx1, |d| {
+                d.no_gravity = true;
+                d.velocity /= 2.0;
+            });
+            let idx2 = spear_dust(
                 &mut dust_seam,
                 world,
                 rng,
@@ -561,22 +589,32 @@ fn spear_trailing_dust(
                 Color::default(),
                 1.4,
             );
+            post_dust(&mut dust_seam, idx2, |d| {
+                d.velocity /= 5.0;
+            });
         }
         // `:46823-46835` — 730 ThunderSpear: two separate `Next(5)` gates,
         // each spending a `NewDustDirect` dust 226 (scales 0.7 and 0.5).
         730 => {
             if rng.next_range(0, 5) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, Color::default(), 0.7);
+                let idx = spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, Color::default(), 0.7);
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.no_gravity = true;
+                    d.velocity *= 1.4;
+                });
             }
             if rng.next_range(0, 5) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, Color::default(), 0.5);
+                let idx = spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, Color::default(), 0.5);
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.velocity.y -= 0.5;
+                });
             }
         }
         // `:46836-46850` — 105 Gungnir: `Next(3) == 0` → dust 57;
         // `Next(4) == 0` → dust 43.
         105 => {
             if rng.next_range(0, 3) == 0 {
-                spear_dust(
+                let idx = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -590,15 +628,23 @@ fn spear_trailing_dust(
                     Color::default(),
                     1.2,
                 );
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.velocity += p.vel * 0.3;
+                    d.velocity *= 0.2;
+                });
             }
             if rng.next_range(0, 4) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 43, 0.0, 0.0, 254, Color::default(), 0.3);
+                let idx = spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 43, 0.0, 0.0, 254, Color::default(), 0.3);
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.velocity += p.vel * 0.5;
+                    d.velocity *= 0.5;
+                });
             }
         }
         // `:46851-46857` — 153 RottedFork: unconditional dust 115 at
         // position - velocity*3f, alpha 140, scale 1.
         153 => {
-            spear_dust(
+            let idx = spear_dust(
                 &mut dust_seam,
                 world,
                 rng,
@@ -612,6 +658,11 @@ fn spear_trailing_dust(
                 Color::default(),
                 1.0,
             );
+            post_dust(&mut dust_seam, idx, |d| {
+                d.no_gravity = true;
+                d.fade_in = 1.25;
+                d.velocity *= 0.25;
+            });
         }
         // `:46858-46868` — 342 NorthPole: `timeLeft % 2 == 0` → dust 135 at
         // the box widened by 10 px on every side and shifted by -velocity*3f
@@ -619,7 +670,7 @@ fn spear_trailing_dust(
         342 => {
             if p.time_left % 2 == 0 {
                 let num19 = 10.0f32;
-                spear_dust(
+                let idx = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -633,6 +684,10 @@ fn spear_trailing_dust(
                     Color::default(),
                     1.2,
                 );
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.velocity *= 0.5;
+                    d.velocity += p.vel * 0.25;
+                });
             }
         }
         // `:46869-46885` — 1103 SlimeSpear: `Next(3) == 0` gate → dust 4 at
@@ -641,7 +696,7 @@ fn spear_trailing_dust(
         // then `Next(4)` branch (its scale is a post-write, not a draw).
         1103 => {
             if rng.next_range(0, 3) == 0 {
-                spear_dust(
+                let idx = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -655,8 +710,20 @@ fn spear_trailing_dust(
                     Color::new(78, 136, 255, 127),
                     1.0,
                 );
-                let _ = rng.next_float(); // `:46872` scale
-                let _ = rng.next_range(0, 4); // `:46874` velocity branch
+                let scale_roll = rng.next_float(); // `:46872` scale
+                let branch = rng.next_range(0, 4); // `:46874` velocity branch
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.scale = 1.0 + scale_roll * 0.3;
+                    d.velocity += p.vel * 0.5;
+                    if branch != 0 {
+                        d.velocity *= 0.7;
+                        d.no_gravity = true;
+                        d.scale += 0.2;
+                    } else {
+                        d.velocity *= 0.3;
+                        d.scale -= 0.5;
+                    }
+                });
             }
         }
         _ => {}
@@ -738,7 +805,7 @@ fn ai_spears_inner(
             // The `Next(2)` gate rides the stream every wet tick; when it
             // passes the dust's six internals run too (type 15 has no tweak).
             if owner.wet && rng.next_range(0, 2) == 0 {
-                spear_dust(
+                let idx = spear_dust(
                     &mut dust_seam,
                     world,
                     rng,
@@ -752,6 +819,10 @@ fn ai_spears_inner(
                     Color::default(),
                     0.8,
                 );
+                // `:46710` — `Main.dust[num5].velocity *= 0.1f`.
+                post_dust(&mut dust_seam, idx, |d| {
+                    d.velocity *= 0.1;
+                });
             }
         }
         MUSHROOM_SPEAR => {
@@ -1934,5 +2005,115 @@ mod tests {
             Color::default(),
             "46 dust keeps default Color"
         );
+    }
+
+    /// C0906 — `Projectile.cs:46710, 46803-46807, 46818-46821, 46828-46833,
+    /// 46841-46848, 46854-46856, 46865-46866, 46872-46883`: the trailing-dust
+    /// post-spawn writes (`noGravity`, velocity damping/boost, fadeIn,
+    /// scale/velocity branches) land on the spawned slot.
+    #[test]
+    fn a5_c0906_spear_trailing_dust_post_writes() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        let close = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 1e-4 && (a.y - b.y).abs() < 1e-4;
+
+        // 46 DarkLance: dust 27 #1 noGravity + velocity/2; #2 velocity/5.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(46, Vec2::new(4.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            assert!(dust.slot(1).no_gravity, "46 first dust27 noGravity");
+            assert!(close(dust.slot(1).velocity, Vec2::new(0.9, -1.0)), "46 first /2: {:?}", dust.slot(1).velocity);
+            assert!(!dust.slot(2).no_gravity, "46 second dust27 keeps gravity");
+            assert!(close(dust.slot(2).velocity, Vec2::new(-0.4, -0.4)), "46 second /5: {:?}", dust.slot(2).velocity);
+        }
+        // 47 Trident wet bubble: velocity *= 0.1.
+        {
+            let mut ow = o;
+            ow.wet = true;
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(47, Vec2::new(4.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &ow, &mut rng, &mut dust, &ctx);
+            assert!(close(dust.slot(0).velocity, Vec2::new(-0.2, -0.2)), "47 *0.1: {:?}", dust.slot(0).velocity);
+        }
+        // 730 ThunderSpear: first dust 226 noGravity + *1.4; second Y -= 0.5.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(730, Vec2::new(4.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            assert!(dust.slot(0).no_gravity, "730 first dust226 noGravity");
+            assert!(close(dust.slot(0).velocity, Vec2::new(-2.8, -2.8)), "730 first *1.4: {:?}", dust.slot(0).velocity);
+            assert!(!dust.slot(1).no_gravity, "730 second dust226 keeps gravity");
+            assert!(close(dust.slot(1).velocity, Vec2::new(-2.0, -2.5)), "730 second Y-0.5: {:?}", dust.slot(1).velocity);
+        }
+        // 105 Gungnir: 57 += vel*0.3 then *0.2; 43 += vel*0.5 then *0.5.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(105, Vec2::new(4.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            assert!(close(dust.slot(0).velocity, Vec2::new(0.0, -0.4)), "105 dust57: {:?}", dust.slot(0).velocity);
+            assert!(close(dust.slot(1).velocity, Vec2::new(0.0, -1.0)), "105 dust43: {:?}", dust.slot(1).velocity);
+        }
+        // 153 RottedFork: noGravity, fadeIn 1.25, velocity *0.25.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(153, Vec2::new(4.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            let d = dust.slot(0);
+            assert!(d.no_gravity, "153 noGravity");
+            assert_eq!(d.fade_in, 1.25, "153 fadeIn 1.25");
+            assert!(close(d.velocity, Vec2::new(-0.1, -0.5)), "153 *0.25: {:?}", d.velocity);
+        }
+        // 342 NorthPole: velocity *0.5 then += vel*0.25.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(342, Vec2::new(4.0, 0.0));
+            p.time_left = 100;
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            assert!(close(dust.slot(0).velocity, Vec2::new(0.94, -0.5)), "342 *0.5 + vel*0.25: {:?}", dust.slot(0).velocity);
+        }
+        // 1103 SlimeSpear: Next(4) == 0 → *0.3, scale -= 0.5.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(1103, Vec2::new(4.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            let d = dust.slot(0);
+            assert!(!d.no_gravity, "1103 else branch keeps gravity");
+            assert!(close(d.velocity, Vec2::new(1.2, -0.6)), "1103 else *0.3: {:?}", d.velocity);
+            assert!((d.scale - 0.65).abs() < 1e-4, "1103 else scale: {}", d.scale);
+        }
+        // 1103 SlimeSpear: Next(4) != 0 → *0.7, noGravity, scale += 0.2.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut p = spear(1103, Vec2::new(4.0, 0.0));
+            // Draws: gate, 6 dust internals, then Next(4) = 2.
+            let mut rng = ScriptedRng::new(&[0, 0, 0, -20, -20, 0, -20, 2]);
+            ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+            let d = dust.slot(0);
+            assert!(d.no_gravity, "1103 if branch noGravity");
+            assert!(close(d.velocity, Vec2::new(2.8, -1.4)), "1103 if *0.7: {:?}", d.velocity);
+            assert!((d.scale - 1.35).abs() < 1e-4, "1103 if scale: {}", d.scale);
+        }
+        // 878/879 speed trail: first dust 27 noGravity + *0.25; second *0.25.
+        {
+            let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+            let mut fast = o;
+            fast.player_vel = Vec2::new(10.0, 0.0);
+            let mut p = spear(878, Vec2::new(10.0, 0.0));
+            let mut rng = ScriptedRng::new(&[]);
+            ai_spears_dust(&mut p, &w, &fast, &mut rng, &mut dust, &ctx);
+            assert!(!dust.slot(0).no_gravity, "878 dust14 no post write");
+            assert!(dust.slot(1).no_gravity, "878 dust27 #1 noGravity");
+            assert!(close(dust.slot(1).velocity, Vec2::new(0.75, -0.5)), "878 #1 *0.25: {:?}", dust.slot(1).velocity);
+            assert!(!dust.slot(2).no_gravity, "878 dust27 #2 keeps gravity");
+            assert!(close(dust.slot(2).velocity, Vec2::new(-0.5, -0.5)), "878 #2 *0.25: {:?}", dust.slot(2).velocity);
+        }
     }
 }

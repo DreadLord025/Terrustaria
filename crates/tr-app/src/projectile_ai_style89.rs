@@ -16,10 +16,13 @@
 //!   variant gate) — it runs every tick from 60 to the 320 kill, not once at 60.
 //!   Both dust bodies are emitted by the dispatch arm
 //!   (`projectile.rs`'s `89 =>`, `projectile_dust::style89_ritual_ring_490`
-//!   / `_puff_490`) right after this call; this machine draws nothing.
+//!   / `_puff_490`) after the pre-dust step; this machine draws nothing
+//!   there.
 //! * `:32869-32879` — the 300-tick spawn: `NPC.NewNPC` at the int-truncated
 //!   centre, the dragon head (454) if `!NPC.AnyNPCs(454)` else the squidhead
-//!   (521).
+//!   (521). `NPC.NewNPC`'s For-the-Worthy `Next(3)` (`NPC.cs:81731`) is drawn
+//!   AFTER the ring/puff dust — the split `ai_cultist_ritual_pre_dust` +
+//!   `ai_cultist_ritual_spawn_after_dust` pair (C0081).
 //! * `:32880-32884` — the 320-tick kill.
 //! * `:32885-32908` — the host-validity kill: `ai[1]==-1` dies at alpha 255;
 //!   else the host NPC must be active (`hp > 0`, the port's liveness) and
@@ -53,7 +56,12 @@
 //! per-tick dust's `Next(1,3)`/`Next(-10,11)`×2 + the same six `NewDust`
 //! draws + the same family draw + `Next(2)` (`:32856-32866`). Dust-only,
 //! consumed in order by the dispatch emitters (this module draws nothing).
-//! The spawn itself draws nothing.
+//! The 300-tick spawn adds `NPC.NewNPC`'s FTW `Next(3)` (`NPC.cs:81731`) —
+//! C# draws it AFTER the ring/puff dust (`:32869-32878`), so the split pair
+//! `ai_cultist_ritual_pre_dust` (step up to `ai[0]++` + spawn queue) /
+//! `ai_cultist_ritual_spawn_after_dust` (`Next(3)` roll) brackets the dust
+//! emitters. `ai_cultist_ritual` is the legacy single-call entry (immediate
+//! roll, old callers/tests unchanged).
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
 
@@ -78,20 +86,21 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// `AI()`'s aiStyle-89 arm (`Projectile.cs:32783-32909`). `npcs` is the live
-/// NPC list (the host-validity read), `any_dragon` is `NPC.AnyNPCs(454)`;
-/// the dust draws ride the dispatch emitters, so this arm consumes no RNG.
-/// The dragon/squid spawn rides `p.wants_ritual_npc_spawn`; `hostile_local`
-/// is the pool's `!is_client()` authority flag — the C# `Main.netMode != 1`
-/// gate on the 300-tick spawn (`:32869`).
-pub(crate) fn ai_cultist_ritual(
+/// The body of the aiStyle-89 arm up to the spawn queue (`Projectile.cs:32783-
+/// 32909`), shared by the legacy [`ai_cultist_ritual`] entry and the split
+/// pre/post-dust pair. `npcs` is the live NPC list (the host-validity read),
+/// `any_dragon` is `NPC.AnyNPCs(454)`; the dust draws ride the dispatch
+/// emitters, so this step consumes no RNG. The dragon/squid spawn rides
+/// `p.wants_ritual_npc_spawn`; `hostile_local` is the pool's `!is_client()`
+/// authority flag — the C# `Main.netMode != 1` gate on the 300-tick spawn
+/// (`:32869`). Returns `true` when the 300-tick spawn request was queued on
+/// this call (the caller then owns the FTW `Next(3)` roll).
+fn ritual_step(
     p: &mut Projectile,
     npcs: &[Npc],
     any_dragon: bool,
     hostile_local: bool,
-    rng: &mut dyn DropRng,
-    ftw: bool,
-) {
+) -> bool {
     // `:32785-32807` — the alpha/scale/rotation ramp.
     if p.ai[1] == -1.0 {
         p.alpha += 12;
@@ -112,8 +121,8 @@ pub(crate) fn ai_cultist_ritual(
     // `:32813-32841` — the alpha-0 burst and `:32842-32868` — the per-tick
     // `ai[0] >= 60` puff: the type-228 bodies (and their draws) are emitted by
     // the dispatch arm (`projectile.rs`'s `89 =>`, `style89_ritual_ring_490`
-    // / `style89_ritual_puff_490`), between this call and the `kill_step`, in
-    // the C# order (ring first, then puff). Nothing is drawn here.
+    // / `style89_ritual_puff_490`), in the C# order (ring first, then puff).
+    // Nothing is drawn here.
     p.ai[0] += 1.0;
     // `:32869-32879` — the 300-tick dragon/squid spawn. The C#'
     // `Main.netMode != 1` guard: a client skips the spawn (and its Next(3)
@@ -128,10 +137,8 @@ pub(crate) fn ai_cultist_ritual(
         // (454) if none alive, else the squidhead (521). The spawn rides
         // wants_ritual_npc_spawn (the pool's NPC-vec drain).
         let npc_type = if !any_dragon { 454u16 } else { 521u16 };
-        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`)
-        // draws here at the 300-tick spawn site (`Projectile.cs:32873`/
-        // `:32877`), in C# order; the drain spawns the resolved type.
-        let npc_type = crate::world_sim::projectiles::new_npc_ftw_type(ftw, rng, npc_type);
+        // The spawn request carries the raw vanilla id; the FTW `Next(3)`
+        // roll (`NPC.cs:81731`) is applied separately (see `roll_ritual_ftw`).
         p.wants_ritual_npc_spawn = Some((npc_type, spawn_x, spawn_y));
         // The C# writes the returned NPC index into `ai[1]` synchronously
         // (`:32873`) and the host-validity check below then reads that NEW
@@ -139,11 +146,11 @@ pub(crate) fn ai_cultist_ritual(
         // pass), so skip the same-tick check: NewNPC returned a live,
         // in-range host and the next tick reads the drained index. This
         // avoids the stale old `ai[1]` killing the marker on the spawn tick.
-        return;
+        return true;
     } else if p.ai[0] == 320.0 {
         // `:32880-32884` — the 320-tick kill.
         kill(p);
-        return;
+        return false;
     }
     // `:32885-32908` — the host-validity kill.
     let flag43 = if p.ai[1] == -1.0 {
@@ -173,6 +180,65 @@ pub(crate) fn ai_cultist_ritual(
         kill(p);
     }
     // `:32907` — the light (skipped: the ProjLight seam owns lights).
+    false
+}
+
+/// `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`) over the
+/// queued 300-tick spawn request. Split from [`ritual_step`] so the dispatch
+/// can run it AFTER the ring/puff dust emitters, in C# order: alpha-0 ring
+/// (`Projectile.cs:32813-32841`) → `ai[0]++` (`:32842`) → `>=60` puff
+/// (`:32843-32868`) → `==300` spawn + `Next(3)` (`:32869-32878`).
+fn roll_ritual_ftw(p: &mut Projectile, rng: &mut dyn DropRng, ftw: bool) {
+    if let Some((npc_type, x, y)) = p.wants_ritual_npc_spawn {
+        let rolled = crate::world_sim::projectiles::new_npc_ftw_type(ftw, rng, npc_type);
+        p.wants_ritual_npc_spawn = Some((rolled, x, y));
+    }
+}
+
+/// Legacy single-call entry (`Projectile.cs:32783-32909`): [`ritual_step`]
+/// plus the immediate FTW roll. Kept so existing callers/tests compile
+/// unchanged; the dispatch arm should use [`ai_cultist_ritual_pre_dust`] +
+/// [`ai_cultist_ritual_spawn_after_dust`] around the dust emitters for the
+/// C# RNG order (C0081).
+pub(crate) fn ai_cultist_ritual(
+    p: &mut Projectile,
+    npcs: &[Npc],
+    any_dragon: bool,
+    hostile_local: bool,
+    rng: &mut dyn DropRng,
+    ftw: bool,
+) {
+    if ritual_step(p, npcs, any_dragon, hostile_local) {
+        roll_ritual_ftw(p, rng, ftw);
+    }
+}
+
+/// C0081 — phase 1: the ramp/sound/`ai[0]++`/spawn-queue (and the 320-tick +
+/// host-validity kills) WITHOUT the FTW `Next(3)` draw. Call BEFORE the
+/// `style89_ritual_ring_490` / `style89_ritual_puff_490` dust emitters; call
+/// [`ai_cultist_ritual_spawn_after_dust`] right after them.
+#[allow(dead_code)] // wired by the projectile.rs `89 =>` arm (CROSS_FILE follow-up, C0081)
+pub(crate) fn ai_cultist_ritual_pre_dust(
+    p: &mut Projectile,
+    npcs: &[Npc],
+    any_dragon: bool,
+    hostile_local: bool,
+) {
+    ritual_step(p, npcs, any_dragon, hostile_local);
+}
+
+/// C0081 — phase 2: the FTW `Next(3)` draw (`NPC.cs:81731`) for the spawn
+/// queued by [`ai_cultist_ritual_pre_dust`] on tick 300, AFTER the ring/puff
+/// dust emitters. A no-op on every other tick / when no spawn was queued.
+#[allow(dead_code)] // wired by the projectile.rs `89 =>` arm (CROSS_FILE follow-up, C0081)
+pub(crate) fn ai_cultist_ritual_spawn_after_dust(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    ftw: bool,
+) {
+    if p.ai[0] == 300.0 && p.ai[1] != -1.0 && p.wants_ritual_npc_spawn.is_some() {
+        roll_ritual_ftw(p, rng, ftw);
+    }
 }
 
 #[cfg(test)]
@@ -363,5 +429,74 @@ mod tests {
         ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng, false);
         assert_eq!(p.wants_sound, Some((2, 123, p.pos.x, p.pos.y, 0.0, 1.0)));
         assert_eq!(p.local_ai[1], 1.0);
+    }
+
+    /// C0081 — on For-the-Worthy worlds the FTW `Next(3)` draw
+    /// (`NPC.cs:81731`) must land AFTER the tick-300 ring/puff dust draws
+    /// (`Projectile.cs:32813-32868`) and BEFORE the spawn drain. The staged
+    /// pre/post-dust pair defers the draw to `ai_cultist_ritual_spawn_after_
+    /// dust`; here the dust draws are represented by two Recorder draws
+    /// between the phases.
+    #[test]
+    fn a5_c0081_ftw_roll_after_ring_and_puff_dust() {
+        let mut p = proj();
+        p.ai[1] = 0.0;
+        let npcs = vec![host()];
+        let mut rng = Recorder { draws: Vec::new() };
+        for _ in 0..299 {
+            ai_cultist_ritual_pre_dust(&mut p, &npcs, false, true);
+        }
+        assert!(rng.draws.is_empty(), "no FTW draw before tick 300");
+        // Tick 300: pre-dust queues the raw vanilla spawn, draws nothing.
+        ai_cultist_ritual_pre_dust(&mut p, &npcs, false, true);
+        assert_eq!(p.ai[0], 300.0);
+        let (cx, cy) = (
+            (p.pos.x + p.w * 0.5) as i32 as f32,
+            (p.pos.y + p.h * 0.5) as i32 as f32,
+        );
+        assert_eq!(
+            p.wants_ritual_npc_spawn,
+            Some((454u16, cx, cy)),
+            "the raw spawn is queued before the dust"
+        );
+        assert!(rng.draws.is_empty(), "the FTW Next(3) waits for the dust emitters");
+        // Stand-ins for the dispatch's ring + puff dust draws (this module
+        // does not own the dust pool); they must precede the Next(3).
+        rng.next_range(-10, 11);
+        rng.next_range(0, 8);
+        // Post-dust: the Next(3) roll lands after the dust draws.
+        ai_cultist_ritual_spawn_after_dust(&mut p, &mut rng, true);
+        assert_eq!(
+            rng.draws,
+            vec![(-10, 11), (0, 8), (0, 3)],
+            "Next(3) is drawn after the ring/puff dust"
+        );
+        assert_eq!(p.wants_ritual_npc_spawn.expect("spawn queued").0, 454);
+        // Tick 301: the post-dust hook is a no-op (no second Next(3) draw).
+        ai_cultist_ritual_pre_dust(&mut p, &npcs, false, true);
+        ai_cultist_ritual_spawn_after_dust(&mut p, &mut rng, true);
+        assert_eq!(
+            rng.draws,
+            vec![(-10, 11), (0, 8), (0, 3)],
+            "no extra FTW draw on tick 301"
+        );
+        assert!(p.active);
+    }
+
+    /// C0081 — the legacy single-call entry keeps its old immediate FTW
+    /// roll for existing callers (one `Next(3)` at tick 300, none before).
+    #[test]
+    fn a5_c0081_legacy_entry_draws_ftw_next3_once_at_tick_300() {
+        let mut p = proj();
+        p.ai[1] = 0.0;
+        let npcs = vec![host()];
+        let mut rng = Recorder { draws: Vec::new() };
+        for _ in 0..299 {
+            ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng, true);
+        }
+        assert!(rng.draws.is_empty(), "no draw before tick 300");
+        ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng, true);
+        assert_eq!(rng.draws, vec![(0, 3)], "legacy entry keeps the single call");
+        assert_eq!(p.wants_ritual_npc_spawn.expect("spawn queued").0, 454);
     }
 }

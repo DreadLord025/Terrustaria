@@ -5004,7 +5004,7 @@ static D_79_A1: TileObjectDef = TileObjectDef {
     alternates: &[],
     subtiles: &[],
     frame_important: true,
-    interaction: Interaction::None,
+    interaction: Interaction::Bed,
 };
 
 static D_79_S8_A1: TileObjectDef = TileObjectDef {
@@ -6411,6 +6411,62 @@ static D_90_S56: TileObjectDef = TileObjectDef {
     interaction: Interaction::None,
 };
 
+// C1097: tile 90 and tile 79 share the same C# alternate `Style4x2`
+// (`TileObjectData.cs:2565-2568, 2606-2607, 2646`), but `interaction` is the
+// port's per-tile-kind dispatch overlay: 79 is a Bed, 90 is a Dresser (None).
+// Give 90 its own copy so the overlay does not leak across the shared def.
+static D_90_A1: TileObjectDef = TileObjectDef {
+    kind: 0,
+    width: 4,
+    height: 2,
+    origin: Point16::new(1, 1),
+    direction: TileObjectDirection::PlaceRight,
+    random_style_range: 0,
+    specific_random_styles: &[],
+    flatten_anchors: false,
+    anchor_top: AnchorData::EMPTY,
+    anchor_bottom: AnchorData::new(11, 4, 0),
+    anchor_left: AnchorData::EMPTY,
+    anchor_right: AnchorData::EMPTY,
+    anchor_wall: false,
+    anchor_valid_tiles: &[],
+    anchor_invalid_tiles: &[],
+    anchor_alternate_tiles: &[],
+    anchor_valid_walls: &[],
+    water_placement: LiquidPlacement::Allowed,
+    lava_placement: LiquidPlacement::NotAllowed,
+    water_death: false,
+    lava_death: true,
+    uses_custom_can_place: true,
+    uses_global_liquid_checks: false,
+    get_style_override: GetStyleOverride::None,
+    hook_check_if_can_place: PlacementHook::EMPTY,
+    hook_place_override: PlacementHook::EMPTY,
+    hook_post_place_my_player: PlacementHook::EMPTY,
+    coordinate_heights: &[16, 16],
+    coordinate_width: 16,
+    coordinate_padding: 2,
+    coordinate_padding_fix: Point16::new(0, 0),
+    style: 1,
+    style_horizontal: true,
+    style_wrap_limit: 2,
+    style_multiplier: 2,
+    style_line_skip: 1,
+    draw_x_offset: 0,
+    draw_y_offset: 0,
+    draw_flip_horizontal: false,
+    draw_flip_vertical: false,
+    draw_step_down: 0,
+    draw_style_offset: 0,
+    draw_frame_offsets: &[],
+    style_wrap_limit_visual_override: None,
+    style_line_skip_visual_override: None,
+    alternates: &[],
+    subtiles: &[],
+    frame_important: true,
+    interaction: Interaction::None,
+};
+
 static D_90: TileObjectDef = TileObjectDef {
     kind: 90,
     width: 4,
@@ -6457,7 +6513,7 @@ static D_90: TileObjectDef = TileObjectDef {
     draw_frame_offsets: &[],
     style_wrap_limit_visual_override: None,
     style_line_skip_visual_override: None,
-    alternates: &[D_79_A1],
+    alternates: &[D_90_A1],
     subtiles: &[(25, &D_90_S25), (42, &D_90_S25), (56, &D_90_S56), (57, &D_90_S56), (58, &D_90_S56), (59, &D_90_S56), (60, &D_90_S56), (61, &D_90_S56), (62, &D_90_S56), (63, &D_90_S56), (64, &D_90_S56)],
     frame_important: true,
     interaction: Interaction::None,
@@ -32685,3 +32741,41 @@ pub static KILL_TILE_NO_CELL_DROP: [bool; TILE_COUNT] = [
     false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true,
     true, true,
 ];
+
+#[cfg(test)]
+mod low_b22_tests {
+    use super::*;
+    use crate::tileobject::{def_for_tile, get_tile_data, Interaction};
+
+    /// C1097: the C# alternate `Style4x2` is shared by beds 79 and dressers
+    /// 90 (`TileObjectData.cs:2565-2568, 2606-2607, 2646`), but the port's
+    /// per-kind interaction overlay must not let 90's None overwrite 79's
+    /// Bed. 79's alternate 1 answers Bed; 90's own alternate stays None.
+    #[test]
+    fn a5_c1097_bed79_alternate_keeps_bed_interaction() {
+        let bed_alt = get_tile_data(&D_79_A1, 0, 0).expect("D_79_A1");
+        assert_eq!(bed_alt.interaction, Interaction::Bed);
+        let bed = def_for_tile(79).expect("tile 79 registered");
+        assert_eq!(bed.interaction, Interaction::Bed);
+        assert_eq!(
+            get_tile_data(bed, 0, 1).expect("79 alternate 1").interaction,
+            Interaction::Bed,
+            "bed 79 alternate 1 must keep the Bed interaction"
+        );
+        assert_eq!(
+            get_tile_data(bed, 8, 1).expect("bed 79 sub 8 alternate 1").interaction,
+            Interaction::Bed
+        );
+        let dresser = def_for_tile(90).expect("tile 90 registered");
+        assert_eq!(dresser.interaction, Interaction::None);
+        assert_eq!(
+            get_tile_data(dresser, 0, 1).expect("90 alternate 1").interaction,
+            Interaction::None,
+            "dresser 90 alternate 1 stays None (own def, not shared with 79)"
+        );
+        assert!(
+            !core::ptr::eq(&D_79_A1, &D_90_A1),
+            "79 and 90 alternates are distinct static defs"
+        );
+    }
+}

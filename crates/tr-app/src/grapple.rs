@@ -302,9 +302,9 @@ pub(crate) fn is_hook_projectile(kind: u16) -> bool {
 /// slot (the misc-equip 4) first, then the inventory — the first item whose
 /// `shoot` is a grappling hook. Returns the hook kind.
 ///
-/// The C# scans the 58 inventory slots (the main 50 plus the coin and ammo
-/// rows); the coin and ammo rows carry no hook, so the port's main slots
-/// answer the same.
+/// Legacy 50-slot wrapper kept for callers that only hold the main grid; the
+/// C# scans all 58 carry slots (grid 0..49, coins 50..53, ammo 54..57) —
+/// use [`quick_grapple_item_kind_with_rows`] for the full scan.
 pub(crate) fn quick_grapple_item(
     misc_equips: &[crate::item::ItemSlot],
     inventory: &[crate::item::ItemSlot],
@@ -320,6 +320,18 @@ pub(crate) fn quick_grapple_item_kind(
     misc_equips: &[crate::item::ItemSlot],
     inventory: &[crate::item::ItemSlot],
 ) -> Option<(u16, u16)> {
+    quick_grapple_item_kind_with_rows(misc_equips, inventory, &[], &[])
+}
+
+/// Full `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`) over the 58
+/// carry slots in C# index order: the grapple misc-equip wins, then grid
+/// 0..49, coin rows 50..53 and ammo rows 54..57 (`Player.cs:6479-6486`).
+pub(crate) fn quick_grapple_item_kind_with_rows(
+    misc_equips: &[crate::item::ItemSlot],
+    inventory: &[crate::item::ItemSlot],
+    coins: &[crate::item::ItemSlot],
+    ammo: &[crate::item::ItemSlot],
+) -> Option<(u16, u16)> {
     let pick = |slot: &crate::item::ItemSlot| {
         let shoot = crate::itemdata::ITEMS.get(slot.kind as usize)?.projectile?;
         is_hook_projectile(shoot).then_some((slot.kind, shoot))
@@ -330,8 +342,12 @@ pub(crate) fn quick_grapple_item_kind(
             return Some(found);
         }
     }
-    // `:6479-6486` — the inventory scan.
-    inventory.iter().find_map(pick)
+    // `:6479-6486` — `for (int i = 0; i < 58; i++)` over the whole carry array.
+    inventory
+        .iter()
+        .chain(coins.iter())
+        .chain(ammo.iter())
+        .find_map(pick)
 }
 
 /// `Vector2.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec >> 4` — the
@@ -888,6 +904,62 @@ mod tests {
         let mut misc = misc;
         misc[4] = hook_slot;
         assert_eq!(quick_grapple_item(&misc, &inv), Some(13));
+    }
+
+    /// A05 c0749 — `Player.cs:6479-6486` scans all 58 carry slots in index
+    /// order: grid 0..49, coin rows 50..53, ammo rows 54..57.
+    #[test]
+    fn a5_c0749_quick_grapple_scans_coin_and_ammo_rows() {
+        let mut hooks = [0u16; 2];
+        let mut n = 0;
+        for (i, d) in crate::itemdata::ITEMS.iter().enumerate() {
+            if d.id as usize != i || d.id == 0 {
+                continue;
+            }
+            if d.projectile.is_some_and(is_hook_projectile) {
+                hooks[n] = d.id;
+                n += 1;
+                if n == 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(n, 2, "need two distinct hook items");
+        let shoot = |kind: u16| crate::itemdata::ITEMS[kind as usize].projectile.unwrap();
+        let slot = |kind: u16| crate::item::ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: 1,
+            prefix: 0,
+        };
+        let sword = crate::item::ItemSlot {
+            kind: 4,
+            name: "Iron Broadsword",
+            count: 1,
+            prefix: 0,
+        };
+        let misc = [crate::item::EMPTY_SLOT; crate::inv::MISC];
+        let mut inventory = [sword; crate::item::INV];
+        let mut coins = [crate::item::EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [crate::item::EMPTY_SLOT; crate::inv::AMMO];
+        // A hook parked only in an ammo row is still found.
+        ammo[2] = slot(hooks[0]);
+        assert_eq!(
+            quick_grapple_item_kind_with_rows(&misc, &inventory, &coins, &ammo),
+            Some((hooks[0], shoot(hooks[0])))
+        );
+        // Coin rows (50..53) come before ammo rows (54..57).
+        coins[1] = slot(hooks[1]);
+        assert_eq!(
+            quick_grapple_item_kind_with_rows(&misc, &inventory, &coins, &ammo),
+            Some((hooks[1], shoot(hooks[1])))
+        );
+        // Grid 0..49 comes before both rows.
+        inventory[7] = slot(hooks[0]);
+        assert_eq!(
+            quick_grapple_item_kind_with_rows(&misc, &inventory, &coins, &ammo),
+            Some((hooks[0], shoot(hooks[0])))
+        );
     }
 
     /// Spawn a hook the way `spawn_hook` does (a pool-free helper: the state

@@ -58,18 +58,45 @@
 //!   (the `xna_scale_color` convention, W4-d58's `special_tiles.rs`); the
 //!   481-483 arm's alpha restore matches the C# byte copy.
 
+/// `TileID.Count` (754): the C# `Main.tile*` lookup arrays are indexed by tile
+/// kind and never bounds-checked in practice; the port returns `false` for an
+/// out-of-range kind instead of panicking.
+const KINDSET_LEN: usize = 754;
+
+/// Build an O(1) membership table from a census row list (const-evaluated).
+const fn kind_set<const N: usize>(rows: [u16; N]) -> [bool; KINDSET_LEN] {
+    let mut table = [false; KINDSET_LEN];
+    let mut i = 0;
+    while i < N {
+        table[rows[i] as usize] = true;
+        i += 1;
+    }
+    table
+}
+
+/// O(1) replacement for the linear census scans of the static tables in the
+/// per-tile draw/light hot path (indexed `[bool; KINDSET_LEN]` lookups).
+#[inline]
+fn kind_in(table: &[bool; KINDSET_LEN], kind: u16) -> bool {
+    let k = kind as usize;
+    k < KINDSET_LEN && table[k]
+}
+
 /// `TileID.Sets.Boulders` (`TileID.cs:195`):
 /// `CreateBoolSet(138, 484, 664, 665, 711, 712, 713, 714, 715, 716)`.
 const BOULDERS: [u16; 10] = [138, 484, 664, 665, 711, 712, 713, 714, 715, 716];
+static BOULDERS_TABLE: [bool; KINDSET_LEN] = kind_set(BOULDERS);
 
 /// `TileID.Sets.TouchDamageImmediate[type] > 0` (`TileID.cs:393`):
 /// `CreateIntSet(0, 32,10, 69,17, 80,6, 352,10, 655,100, 48,60, 232,80,
 /// 484,25, 750,70)` — the positive rows only.
 const TOUCH_DAMAGE_IMMEDIATE: [u16; 9] = [32, 48, 69, 80, 232, 352, 484, 655, 750];
+static TOUCH_DAMAGE_IMMEDIATE_TABLE: [bool; KINDSET_LEN] = kind_set(TOUCH_DAMAGE_IMMEDIATE);
 
 /// `TileID.Sets.TouchDamageHot` (`TileID.cs:389`):
 /// `CreateBoolSet(37, 58, 76, 684, 230)`.
 const TOUCH_DAMAGE_HOT: [u16; 5] = [37, 58, 76, 684, 230];
+static TOUCH_DAMAGE_HOT_TABLE: [bool; KINDSET_LEN] = kind_set(TOUCH_DAMAGE_HOT);
 
 /// `Main.tileSpelunker[type]` (`Main.cs:9706-9753` + `:9937`): the 49 true
 /// rows, in source order (the order is immaterial to the lookup; kept for
@@ -79,24 +106,28 @@ const TILE_SPELUNKER: [u16; 49] = [
     168, 169, 178, 211, 221, 222, 223, 236, 702, 37, 407, 227, 84, 83, 404, 242, 240, 246, 245,
     105, 349, 337, 531, 506, 751, 752, 639,
 ];
+static TILE_SPELUNKER_TABLE: [bool; KINDSET_LEN] = kind_set(TILE_SPELUNKER);
 
 /// `TileID.Sets.CorruptBiomeSight` (`TileID.cs:331`):
 /// `CreateBoolSet(23, 661, 25, 112, 163, 398, 400, 636, 24, 32)`.
 const CORRUPT_BIOME_SIGHT: [u16; 10] = [23, 661, 25, 112, 163, 398, 400, 636, 24, 32];
+static CORRUPT_BIOME_SIGHT_TABLE: [bool; KINDSET_LEN] = kind_set(CORRUPT_BIOME_SIGHT);
 
 /// `TileID.Sets.CrimsonBiomeSight` (`TileID.cs:349`):
 /// `CreateBoolSet(199, 662, 203, 234, 200, 399, 401, 205, 201, 352)`.
 const CRIMSON_BIOME_SIGHT: [u16; 10] = [199, 662, 203, 234, 200, 399, 401, 205, 201, 352];
+static CRIMSON_BIOME_SIGHT_TABLE: [bool; KINDSET_LEN] = kind_set(CRIMSON_BIOME_SIGHT);
 
 /// `TileID.Sets.HallowBiomeSight` (`TileID.cs:339`):
 /// `CreateBoolSet(109, 492, 117, 116, 164, 402, 403, 115, 110, 113)`.
 const HALLOW_BIOME_SIGHT: [u16; 10] = [109, 492, 117, 116, 164, 402, 403, 115, 110, 113];
+static HALLOW_BIOME_SIGHT_TABLE: [bool; KINDSET_LEN] = kind_set(HALLOW_BIOME_SIGHT);
 
 /// `IsTileDangerous_CheckTouchDamage` (`TileDrawing.cs:4489-4497`): the
 /// immediate-touch-damage rows, minus cactus 80 outside the Don't Starve
 /// world (`!Main.dontStarveWorld` clears it).
 fn touch_damage(type_cache: u16, dont_starve_world: bool) -> bool {
-    let flag = TOUCH_DAMAGE_IMMEDIATE.contains(&type_cache);
+    let flag = kind_in(&TOUCH_DAMAGE_IMMEDIATE_TABLE, type_cache);
     if flag && type_cache == 80 && !dont_starve_world {
         return false;
     }
@@ -109,7 +140,7 @@ fn touch_hot(type_cache: u16, fire_walk: bool) -> bool {
     if fire_walk {
         return false;
     }
-    TOUCH_DAMAGE_HOT.contains(&type_cache)
+    kind_in(&TOUCH_DAMAGE_HOT_TABLE, type_cache)
 }
 
 /// `Minecart.IsPressurePlate` (`Minecart.cs:549-560`): a track cell whose
@@ -139,7 +170,7 @@ pub fn is_tile_dangerous(
     // `TileDrawing.cs:4475` — the unconditional list.
     let mut flag = type_cache == 135
         || type_cache == 137
-        || BOULDERS.contains(&type_cache)
+        || kind_in(&BOULDERS_TABLE, type_cache)
         || type_cache == 141
         || type_cache == 210
         || type_cache == 442
@@ -172,7 +203,7 @@ pub fn is_tile_dangerous(
 /// predicate — the `tileSpelunker` table plus the two 185/186 frame windows
 /// (the grave-marker and statue treasure rows).
 pub fn is_tile_spelunkable(type_cache: u16, frame_x: i16, frame_y: i16) -> bool {
-    if TILE_SPELUNKER.contains(&type_cache) {
+    if kind_in(&TILE_SPELUNKER_TABLE, type_cache) {
         return true;
     }
     if type_cache == 185 && frame_y == 18 && (576..=882).contains(&frame_x) {
@@ -189,13 +220,13 @@ pub fn is_tile_spelunkable(type_cache: u16, frame_x: i16, frame_y: i16) -> bool 
 /// a `Color` whose alpha defaults to 255) or `None`. The `remixWorld`
 /// exceptions: 474 counts corrupt, 195 crimson.
 pub fn is_tile_biome_sightable(type_cache: u16, remix_world: bool) -> Option<[u8; 3]> {
-    if CORRUPT_BIOME_SIGHT.contains(&type_cache) || (remix_world && type_cache == 474) {
+    if kind_in(&CORRUPT_BIOME_SIGHT_TABLE, type_cache) || (remix_world && type_cache == 474) {
         return Some([200, 100, 240]);
     }
-    if CRIMSON_BIOME_SIGHT.contains(&type_cache) || (remix_world && type_cache == 195) {
+    if kind_in(&CRIMSON_BIOME_SIGHT_TABLE, type_cache) || (remix_world && type_cache == 195) {
         return Some([255, 100, 100]);
     }
-    if HALLOW_BIOME_SIGHT.contains(&type_cache) {
+    if kind_in(&HALLOW_BIOME_SIGHT_TABLE, type_cache) {
         return Some([255, 160, 240]);
     }
     None
@@ -454,11 +485,14 @@ pub fn light_override(
 /// (the `tr-render` crate cannot read `tr-core::flame`); the census witness
 /// pins it against the C# assignments.
 const TILE_FLAME: [u16; 13] = [4, 33, 34, 35, 42, 49, 93, 98, 100, 173, 174, 372, 646];
+static TILE_FLAME_TABLE: [bool; KINDSET_LEN] = kind_set(TILE_FLAME);
 
 /// `TileID.Sets.IgnoreDrawLightConditions` (`TileID.cs:421`):
 /// `CreateBoolSet(144, 300, 303, 306)` — the timer / candle-family glows that
 /// draw regardless of light (`TileDrawing.cs:984`).
 const IGNORE_DRAW_LIGHT_CONDITIONS: [u16; 4] = [144, 300, 303, 306];
+static IGNORE_DRAW_LIGHT_CONDITIONS_TABLE: [bool; KINDSET_LEN] =
+    kind_set(IGNORE_DRAW_LIGHT_CONDITIONS);
 
 /// The `flag` light test's output (`TileDrawing.cs:979-1000`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -498,13 +532,14 @@ pub fn tile_draw_gate(
     draw_own_blacks: bool,
 ) -> DrawGate {
     // `TileDrawing.cs:980-983` — glow/flame types always draw.
-    let mut flag = has_glow_texture || glow_mask_id != -1 || TILE_FLAME.contains(&kind);
+    let mut flag =
+        has_glow_texture || glow_mask_id != -1 || kind_in(&TILE_FLAME_TABLE, kind);
     // `:984-987` — any lit channel, or the ignore-light set.
     flag = flag
         || light[0] >= 1
         || light[1] >= 1
         || light[2] >= 1
-        || IGNORE_DRAW_LIGHT_CONDITIONS.contains(&kind);
+        || kind_in(&IGNORE_DRAW_LIGHT_CONDITIONS_TABLE, kind);
     // `:988-991` — the echo wall (318) or a fullbright wall lifts a dark cell.
     if wall > 0 && (wall == 318 || fullbright_wall) {
         flag = true;
@@ -537,6 +572,7 @@ const TILE_SHINE2_STATIC: [u16; 59] = [
     64, 65, 66, 67, 68, 566, 107, 108, 111, 121, 122, 117, 211, 682, 681, 680, 685, 686, 178, 639,
     346, 347, 348, 370, 407, 147, 161, 163, 164, 204, 262, 263, 264, 265, 266, 267, 268,
 ];
+static TILE_SHINE2_STATIC_TABLE: [bool; KINDSET_LEN] = kind_set(TILE_SHINE2_STATIC);
 
 /// `Main.tileShine2[type]` including the two dynamic rows. The C# writes
 /// `tileShine2[185]`/`[186]` inside `GetTileDrawData`
@@ -558,7 +594,7 @@ pub fn tile_shine2(kind: u16, frame_x: i16, frame_y: i16) -> bool {
         // `TileDrawing.cs:5250-5259`.
         return (864..=1170).contains(&frame_x);
     }
-    TILE_SHINE2_STATIC.contains(&kind)
+    kind_in(&TILE_SHINE2_STATIC_TABLE, kind)
 }
 
 /// `TileDrawing.ShouldTileShine` (`TileDrawing.cs:4442-4471`): the
@@ -1286,5 +1322,60 @@ mod tests {
         assert!(tile_draw_gate(4, 0, 0, dark, false, -1, false, false, false, true).draw);
         let g = tile_draw_gate(326, 0, 0, dark, false, -1, false, false, false, true);
         assert!(!g.draw && g.draw_black);
+    }
+
+    /// A5 C1150 — the per-tile hot path looks the static census tables up
+    /// through O(1) indexed `[bool; KINDSET_LEN]` tables (like C#'s
+    /// `Main.tileShine2[type]`), never a linear `.contains(&kind)` scan, and
+    /// out-of-range kinds answer false instead of panicking.
+    #[test]
+    fn a5_c1150_hot_tables_use_o1_indexed_lookup() {
+        let src = include_str!("animated_tiles.rs").replace("\r\n", "\n");
+        let body = &src[..src.find("#[cfg(test)]").expect("test module marker")];
+        for scan in [
+            "TILE_SHINE2_STATIC.contains",
+            "TILE_FLAME.contains",
+            "IGNORE_DRAW_LIGHT_CONDITIONS.contains",
+            "BOULDERS.contains",
+            "TILE_SPELUNKER.contains",
+            "TILE_SPELUNKER_TABLE.contains",
+            ".contains(&kind)",
+            ".contains(&type_cache)",
+        ] {
+            assert!(!body.contains(scan), "hot path has no linear scan: {scan}");
+        }
+        for table in [
+            "static TILE_SHINE2_STATIC_TABLE",
+            "static TILE_FLAME_TABLE",
+            "static IGNORE_DRAW_LIGHT_CONDITIONS_TABLE",
+            "static BOULDERS_TABLE",
+            "static TILE_SPELUNKER_TABLE",
+        ] {
+            assert!(body.contains(table), "indexed table present: {table}");
+        }
+        // Every census row is true in its table; the boundary just past
+        // TileID.Count (754) and u16::MAX are false without panicking.
+        for k in TILE_SHINE2_STATIC {
+            assert!(kind_in(&TILE_SHINE2_STATIC_TABLE, k), "shine2 row {k}");
+        }
+        for k in TILE_FLAME {
+            assert!(kind_in(&TILE_FLAME_TABLE, k), "flame row {k}");
+        }
+        for k in IGNORE_DRAW_LIGHT_CONDITIONS {
+            assert!(kind_in(&IGNORE_DRAW_LIGHT_CONDITIONS_TABLE, k), "ignore row {k}");
+        }
+        for k in BOULDERS {
+            assert!(kind_in(&BOULDERS_TABLE, k), "boulder row {k}");
+        }
+        for k in TILE_SPELUNKER {
+            assert!(kind_in(&TILE_SPELUNKER_TABLE, k), "spelunker row {k}");
+        }
+        assert!(!kind_in(&TILE_SHINE2_STATIC_TABLE, 753));
+        assert!(!kind_in(&TILE_SHINE2_STATIC_TABLE, KINDSET_LEN as u16));
+        assert!(!kind_in(&TILE_SHINE2_STATIC_TABLE, u16::MAX));
+        assert!(!tile_shine2(u16::MAX, 0, 0));
+        assert!(!is_tile_spelunkable(u16::MAX, 0, 0));
+        assert!(is_tile_biome_sightable(u16::MAX, false).is_none());
+        assert!(!is_tile_dangerous(u16::MAX, 0, 0, false, false, false, false, false));
     }
 }

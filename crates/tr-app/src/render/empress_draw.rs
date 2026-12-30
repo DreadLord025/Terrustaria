@@ -540,12 +540,10 @@ pub(crate) fn lacewing_afterimage(
         + 0.5)
         .max(get_lerp_value(0.0, 60.0, ai2, true));
     let num58 = lerp_f(0.0, 3.0, get_lerp_value(0.0, 60.0, ai2, true));
-    // `new Color(127 - alpha, .., .., 0)` (`:23899`): the int argument is
-    // truncated to a byte by the XNA ctor, so alpha > 127 wraps to a bright
-    // grey instead of flooring at 0 (the `gore.rs` `byte` convention).
-    // `(127 - alpha) as u8` is that same modulo-256 subtraction (e.g. alpha
-    // 200 -> 183), not `saturating_sub` (-> 0).
-    let base_ch = (127 - alpha as i32) as u8;
+    // `new Color(127 - alpha, .., .., 0)` (`:23899`): FNA's `Color(int, int,
+    // int, int)` ctor clamps each channel into 0..=255, so alpha > 127
+    // floors the base channel at 0 instead of wrapping modulo 256.
+    let base_ch = (127 - alpha as i32).clamp(0, 255) as u8;
     let base = [base_ch, base_ch, base_ch, 0];
     let hue = hsl_bytes((global_time_wrapped_hourly + j as f32 / 6.0) % 1.0, 1.0, 0.5);
     // `Color.MultiplyRGBA` is the `Utils` extension, `(a*b)/255f`
@@ -965,14 +963,27 @@ mod tests {
                 [63, 0, 63, 0],
             ]
         );
-        // The alpha mask: alpha=255 -> the 127-alpha byte WRAPS to 128 (not
-        // 0); the zero RGB comes from GetAlpha's fade = (255-alpha)/255 = 0.
+        // The alpha mask: FNA `Color(int,..)` clamps `127 - alpha` into
+        // 0..=255, so alpha >= 127 gives a zero base channel (no modulo wrap);
+        // alpha=255 also zeroes the RGB via GetAlpha's fade = (255-alpha)/255.
         let (c255, _, _, _) = lacewing_afterimage(0.0, 0.0, 255, [255; 3], 0);
         assert_eq!(&c255[..3], &[0, 0, 0]);
-        // alpha=200 wraps to base 183 (saturating_sub would give 0):
-        // 183 * 255/255 = 183; fade = 55/255 -> 39; * (1 - 1.0*0.5) -> 19.
+        // alpha=200 clamps to base 0 (a wrapping byte would give 183 -> a
+        // visible red ghost).
         let (c200, _, _, _) = lacewing_afterimage(0.0, 0.0, 200, [255; 3], 0);
-        assert_eq!(c200, [19, 0, 0, 0]);
+        assert_eq!(c200, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a5_c0924_lacewing_afterimage_clamps_alpha_above_127() {
+        // FNA Color(int r,..) clamps: alpha > 127 must floor the base channel
+        // at 0 (not wrap to 128/183); alpha = 120 keeps base 7 -> 1,0,0,0.
+        let (c120, _, _, _) = lacewing_afterimage(0.0, 0.0, 120, [255; 3], 0);
+        assert_eq!(c120, [1, 0, 0, 0], "alpha 120 base=7 survives the fade");
+        for alpha in [128u8, 130, 200, 255] {
+            let (c, _, _, _) = lacewing_afterimage(0.0, 0.0, alpha, [255; 3], 0);
+            assert_eq!(c, [0, 0, 0, 0], "alpha {alpha} must clamp, not wrap");
+        }
     }
 
     /// The 3-D spin reproduces XNA's row-vector Forward transform: at

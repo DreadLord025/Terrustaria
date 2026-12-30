@@ -210,10 +210,19 @@ pub(crate) fn pylon_check_if_can_place(
     // unchecked cast value, and `TeleportPylonType : byte` truncates both the
     // request and the tile's `frameX / 54` to the low byte (a 597 tile of
     // style 11 matches 11, 267 or -245; 256 matches style 0).
-    let already = crate::pylons::scan_pylons(world).iter().any(|p| {
-        world
-            .tile(p.x as i32, p.y as i32)
-            .is_some_and(|t| (((t.frame_x as i32) / 54) as u8) == style as u8)
+    // Iterate the tile-entity book directly (no `scan_pylons` Vec): the C#
+    // `HasPylonOfType` asks the already-built `_pylons` list
+    // (`TeleportPylonsSystem.cs:41-44`); the port's equivalent is the live TE
+    // book. Same filter as `scan_pylons` (`pylons.rs:493-518`): only active
+    // 597 tiles under a `TeleportationPylon` entity, compared by the low byte
+    // of `frameX / 54`.
+    let already = world.tile_entities.entities().any(|e| {
+        e.kind == crate::tile_entities::TeKind::TeleportationPylon
+            && world.tile(e.x as i32, e.y as i32).is_some_and(|t| {
+                t.active()
+                    && t.kind == 597
+                    && (((t.frame_x as i32) / 54) as u8) == style as u8
+            })
     });
     if already {
         1
@@ -458,5 +467,46 @@ mod tests {
         assert_eq!(plant_check_can_place_hook(&w, 5, 5, 703, 0, 1, 0), 1);
         // Empty cell below -> not solid -> refused.
         assert_eq!(plant_check_can_place_hook(&w, 6, 5, 703, 0, 1, 0), 0);
+    }
+
+    /// C1096: the pylon placement hook reads the tile-entity book directly
+    /// (no `scan_pylons` Vec) with the same filter: only an active 597 tile
+    /// under a `TeleportationPylon` entity with the matching style counts.
+    #[test]
+    fn a5_c1096_pylon_hook_walks_tile_entities_without_vec() {
+        let src = include_str!("hooks.rs").replace("\r\n", "\n");
+        let prod = src.split("#[cfg(test)]").next().expect("production section");
+        assert!(
+            !prod.contains("scan_pylons(world)"),
+            "the hook must not allocate a Vec via scan_pylons"
+        );
+        assert!(
+            src.contains("world.tile_entities.entities().any(|e|"),
+            "the hook iterates the tile-entity book directly"
+        );
+        let mut world = World::new("t".into(), 16, 16);
+        let i = world.index(5, 5);
+        world.tiles[i] = Tile {
+            kind: 597,
+            frame_x: 3 * 54,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        world
+            .tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 5, 5);
+        assert_eq!(pylon_check_if_can_place(&world, 5, 5, 597, 3, 1, 0), 1);
+        assert_eq!(pylon_check_if_can_place(&world, 5, 5, 597, 4, 1, 0), 0);
+        // An inactive pylon tile is skipped, exactly like scan_pylons.
+        world.tiles[i] = Tile {
+            kind: 597,
+            frame_x: 3 * 54,
+            ..Default::default()
+        };
+        assert_eq!(pylon_check_if_can_place(&world, 5, 5, 597, 3, 1, 0), 0);
+        // A non-pylon tile under the entity is skipped too.
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        world.tiles[i].kind = 1;
+        assert_eq!(pylon_check_if_can_place(&world, 5, 5, 597, 3, 1, 0), 0);
     }
 }

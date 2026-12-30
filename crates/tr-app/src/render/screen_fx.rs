@@ -1108,6 +1108,10 @@ fn flare_visibilities(
 /// `(int)(screen.x * (1 / bg_zoom))`, `PlayerInput.cs:2585-2586`) and the background matrix
 /// scales it by `bg_zoom` (`Main.cs:63703,63738-63739`); the fx range is
 /// device px. `sunModY`/`moonModY` are 0 outside the title screen.
+/// C0946 — `mod_y` is the active `Main.sunModY`/`Main.moonModY`
+/// (`Main.cs:64659`/`:64678`/`:64741`): added to the body's LOGICAL Y
+/// before the background matrix scales it to device px, exactly like
+/// `render/sky.rs::celestial_body_device`.
 fn flare_sun(
     screen: Vec2,
     bg_zoom: f32,
@@ -1115,13 +1119,14 @@ fn flare_sun(
     period: f64,
     bg_top_y: i32,
     tex_w: f32,
+    mod_y: f32,
 ) -> [f32; 2] {
     // `PlayerInput.SetZoom_Background` → `SetZoom_Scaled` (`PlayerInput.cs:2585`):
     // `Main.screenWidth = (int)((float)_originalScreenWidth * (1 / RenderZoom.X))`
     // — an int-truncated logical width feeds `SceneArea.totalWidth` (`Main.cs:63754`).
     let logical_w = (screen.x * (1.0 / bg_zoom)) as i32 as f32;
     let body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, logical_w);
-    [body.x * bg_zoom, body.y * bg_zoom]
+    [body.x * bg_zoom, (body.y + mod_y) * bg_zoom]
 }
 
 /// `Main.DrawLensFlare` (`Main.cs:64220-64225`) →
@@ -1161,6 +1166,12 @@ pub(crate) fn draw_lens_flare(
     game_menu: bool,
     server_host: bool,
 ) {
+    // C0947 — `WorldGen.drunkWorldGen` is generation-only; the persisted
+    // `world.seeds` DRUNK bit is NOT it (A07-0106). This signature stays
+    // source-compatible with its callers (`draw.rs`, `capture_render.rs`);
+    // they pass the generation-only flag `false` outside active worldgen
+    // (see the cross-file note: draw.rs should thread
+    // `generation_flags.contains(SeedFlags::DRUNK)` into the seam).
     draw_lens_flare_with_visibility(
         r,
         lookups,
@@ -1176,6 +1187,7 @@ pub(crate) fn draw_lens_flare(
         sun_visibility_enabled,
         game_menu,
         server_host,
+        false,
         1.0,
     );
 }
@@ -1203,6 +1215,7 @@ pub(crate) fn draw_lens_flare_with_visibility(
     sun_visibility_enabled: bool,
     game_menu: bool,
     server_host: bool,
+    drunk_world_gen: bool,
     sun_visibility: f32,
 ) {
     if !should_draw_surface_bg || !sun_visibility_enabled {
@@ -1218,7 +1231,9 @@ pub(crate) fn draw_lens_flare_with_visibility(
         // `Main.gameMenu` (`Main.cs:63825` title-screen call vs the in-world
         // `:64220` call); the `:235-238` drunk-menu kill keys on it.
         game_menu,
-        world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+        // C0947 / A07-0106: `WorldGen.drunkWorldGen` is generation-only,
+        // never the persisted `world.seeds` DRUNK bit.
+        drunk_world_gen,
     );
     let sun_scorch = player.map_or(0, |p| p.sun_scorch_counter);
     let sunrise_intensity = adjust_flare_intensity(sunrise_vis, celestial_vis, sun_scorch);
@@ -1243,7 +1258,19 @@ pub(crate) fn draw_lens_flare_with_visibility(
     } else {
         (tr_core::sky::NIGHT_LENGTH, 50.0)
     };
-    let sun = flare_sun(screen, bg_zoom, world.time, period, bg_top_y, tex_w);
+    let sun = flare_sun(
+        screen,
+        bg_zoom,
+        world.time,
+        period,
+        bg_top_y,
+        tex_w,
+        (if world.day_time {
+            world.sun_mod_y
+        } else {
+            world.moon_mod_y
+        }) as f32,
+    );
     let center = [screen.x * 0.5, screen.y * 0.5];
     // `LensFlareElement.cs:47-49`: the screen-Y drift uses the RESTORED
     // `Main.screenPosition.Y` (`Main.cs:63816`), the unscaled view top-left
@@ -1618,7 +1645,7 @@ mod w4_d70_screen_effect_tests {
     fn the_flare_sun_uses_the_logical_background_width() {
         let screen = glam::Vec2::new(2560.0, 1440.0);
         let bg_zoom = 1.5f32;
-        let sun = flare_sun(screen, bg_zoom, 27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0);
+        let sun = flare_sun(screen, bg_zoom, 27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, 0.0);
         // logical total_width = (int)(2560 * (1/1.5)) = 1706 (truncated like
         // C# `PlayerInput.SetZoom_Scaled`); noon x = (0.5 * (1706 + 228)) as
         // i32 - 114 = 853 → device 853 * 1.5 = 1279.5; y = 180 logical → 270 device.
@@ -1627,12 +1654,72 @@ mod w4_d70_screen_effect_tests {
         // At 40505.4 (t = 0.7501) the truncation is visible: 1706 gives
         // 1450.69 → 1450 → (1450 - 114) * 1.5 = 2004, while the old raw
         // 1706.667 gave 1451.19 → 1451 → 2005.5 (1 logical px off).
-        let dusk = flare_sun(screen, bg_zoom, 40505.4, tr_core::sky::DAY_LENGTH, 0, 114.0);
+        let dusk = flare_sun(screen, bg_zoom, 40505.4, tr_core::sky::DAY_LENGTH, 0, 114.0, 0.0);
         assert!((dusk[0] - 2004.0).abs() < 1e-3, "{dusk:?}");
         // The old physical-width call returned 1280 logical px unscaled.
         let raw =
             tr_core::sky::celestial_body(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen.x);
         assert_eq!(raw.x, 1280.0);
+    }
+
+    /// C0946 — `Main.cs:64659`/`:64678`/`:64741`: `LastCelestialBodyPosition`
+    /// adds `sunModY` (day) / `moonModY` (night) to the body's logical Y
+    /// before the background matrix scales it; the lens flare anchor reads
+    /// that position, so `flare_sun` must add the active offset.
+    #[test]
+    fn a5_c0946_flare_sun_applies_active_mod_y() {
+        let screen = glam::Vec2::new(2560.0, 1440.0);
+        let bg_zoom = 1.5f32;
+        let base = flare_sun(screen, bg_zoom, 27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, 0.0);
+        let offset =
+            flare_sun(screen, bg_zoom, 27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, 20.0);
+        assert!((offset[0] - base[0]).abs() < 1e-3, "mod_y is vertical only");
+        assert!(
+            (offset[1] - base[1] - 20.0 * bg_zoom).abs() < 1e-3,
+            "sunModY scales by bg_zoom: {base:?} vs {offset:?}"
+        );
+        let moon0 =
+            flare_sun(screen, bg_zoom, 16200.0, tr_core::sky::NIGHT_LENGTH, 0, 50.0, 0.0);
+        let moon1 =
+            flare_sun(screen, bg_zoom, 16200.0, tr_core::sky::NIGHT_LENGTH, 0, 50.0, -8.0);
+        assert!(
+            (moon1[1] - moon0[1] + 8.0 * bg_zoom).abs() < 1e-3,
+            "moonModY applies to the night body too"
+        );
+    }
+
+    /// C0947 / A07-0106 — `NextHorizonRenderer.cs:235-238` keys the
+    /// drunk-menu kill on generation-only `WorldGen.drunkWorldGen`, never
+    /// the persisted `world.seeds` DRUNK bit. The lens-flare path must not
+    /// read `world.seeds` for it; the flush wrapper feeds the seam a
+    /// generation bool (`false` outside active worldgen).
+    #[test]
+    fn a5_c0947_lens_flare_uses_generation_only_drunk_flag() {
+        let src = include_str!("screen_fx.rs");
+        let prod_end = src.find("#[cfg(test)]").expect("test module");
+        let prod = &src[..prod_end];
+        let wrapper = &prod[prod.find("pub(crate) fn draw_lens_flare(").unwrap()
+            ..prod.find("pub(crate) fn draw_lens_flare_with_visibility(").unwrap()];
+        let vis = &prod[prod.find("pub(crate) fn draw_lens_flare_with_visibility(").unwrap()..];
+        assert!(
+            !prod.contains("world.seeds.contains"),
+            "flare path must not feed persisted seed bits as generation flags"
+        );
+        assert!(
+            vis.contains("drunk_world_gen,"),
+            "flare_visibilities receives the generation-only drunk flag"
+        );
+        assert!(
+            wrapper.contains("false,"),
+            "the compatibility wrapper passes generation-only false"
+        );
+        // The generation flag still zeroes the temporal visibilities.
+        let (sunset, sunrise, _) =
+            flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false, true, true);
+        assert_eq!((sunset, sunrise), (0.0, 0.0));
+        let (sunset, _, _) =
+            flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false, true, false);
+        assert!((sunset - 0.5).abs() < 1e-4, "non-drunk menu keeps the wash: {sunset}");
     }
 
     /// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4` is floor

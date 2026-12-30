@@ -738,6 +738,61 @@ pub(crate) fn spawn_webs(
     }
 }
 
+/// `:75256-75270` — the 424-426 death PREFIX: 8× dust-31 alpha 100 scale 1.5
+/// (gravity ON) + 32 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then
+/// scale 1.5 vel×2 noGravity) on the `(int)(128*scale)` recentred box.
+/// A05 C0417: C# runs this BEFORE the two 61-63 gores and `Damage()`
+/// (`:75271-75284`); the pool drains it inline before `gore_death_arms`.
+pub(crate) fn death_424_prefix(
+    s: &DeathSnapshot,
+    dust: &mut DustPool,
+    rng: &mut UnifiedRandom,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    let size = (128.0 * s.scale) as i32;
+    let center = resize_center(s);
+    let pos = center - Vec2::splat((size / 2) as f32);
+    for _ in 0..8 {
+        dust.new_dust(rng, ctx, world, pos, size, size, 31, 0.0, 0.0, 100, Color::default(), 1.5);
+    }
+    for _ in 0..32 {
+        let idx = dust.new_dust(rng, ctx, world, pos, size, size, 6, 0.0, 0.0, 100, Color::default(), 2.5);
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity *= 3.0;
+        let idx = dust.new_dust(rng, ctx, world, pos, size, size, 6, 0.0, 0.0, 100, Color::default(), 1.5);
+        let d = dust.slot_mut(idx);
+        d.velocity *= 2.0;
+        d.no_gravity = true;
+    }
+}
+
+/// `:75285-75294` — the 424-426 death TAIL: 5× `SelectRandom(6,259,158)`
+/// dust with velocity (2.5×direction, −2.5), alpha 200, vel×2.4 and the
+/// per-dust `NextFloat` scale bump (the type pick draws BEFORE the spawn
+/// internals). A05 C0417: C# runs this AFTER the gores and `Damage()`
+/// (`:75279-75284`); the pool drains it at the end of the 424-426 gore arm.
+pub(crate) fn death_424_tail(
+    s: &DeathSnapshot,
+    dust: &mut DustPool,
+    rng: &mut UnifiedRandom,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    let size = (128.0 * s.scale) as i32;
+    let center = resize_center(s);
+    let pos = center - Vec2::splat((size / 2) as f32);
+    for _ in 0..5 {
+        let dust_type = rng.next_from_slice(&[6, 259, 158]);
+        let idx = dust.new_dust(rng, ctx, world, pos, size, size, dust_type, 2.5 * s.direction as f32, -2.5, 0, Color::default(), 1.0);
+        let d = dust.slot_mut(idx);
+        d.alpha = 200;
+        d.velocity *= 2.4;
+        d.scale += rng.next_float();
+    }
+}
+
 /// `Projectile.Kill()`'s per-kind death-dust bursts for one dying slot. Takes
 /// every explicit `Main.rand` draw on `rng` in C# order, then emits the bodies
 /// through `dust.new_dust` and applies the arm's post-spawn writes. Kind-gated;
@@ -2232,8 +2287,13 @@ fn death_bursts(
         // vel×0.5 + kick×(0.6+0.6×NextFloat).
         634 | 635 => {
             let is635 = s.kind == 635;
-            // The head roll (`:73269`/`:73282`) already ran in the death hook
-            // BEFORE `Damage()`; only the 40-loop picks remain here.
+            // A05 C0417 — this arm is ONLY the trailing 40-loop + 20-loop
+            // (`:73295-73328`); the lead SelectRandom (`:73269`/`:73282`),
+            // resize and Damage() (`:73294`) live in
+            // `nebula_spirit_onyx_kill`. The pool must late-flush this
+            // snapshot AFTER that Damage() (projectile.rs, C# order:
+            // lead -> resize -> Damage -> 40-loop -> 20-loop); the inline
+            // death-hook drain currently runs it before the lead pick.
             let mid_type = if is635 { 88 } else { 255 };
             let (big_scale, mid_scale, tail_scale) = if is635 { (3.7, 1.5, 2.2) } else { (1.7, 0.8, 2.0) };
             let mut kick = rotation_vector(s.rot - std::f32::consts::FRAC_PI_2) * s.vel.length() * s.max_updates;
@@ -2949,38 +3009,18 @@ fn death_bursts(
         // `:75247-75295` — the 424-426: the box recentres on the old centre
         // at (int)(128×scale); 8× dust-31 alpha 100 scale 1.5 (gravity ON);
         // 32 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then scale
-        // 1.5 vel×2 noGravity); 2 gores census; the owner-gated
-        // localAI[1]=-1 + Damage are unported state (no draws); THEN 5×
+        // 1.5 vel×2 noGravity); 2 gores; owner-gated localAI[1]=-1 +
+        // maxPenetrate=0 + Damage() (gore_death_arms); THEN 5×
         // SelectRandom(6,259,158) dust speed (2.5×direction, −2.5) alpha
-        // 200 vel×2.4 scale += NextFloat (the type argument draws BEFORE
-        // the spawn internals).
+        // 200 vel×2.4 scale += NextFloat.
+        // A05 C0417 — split into the prefix (inline before `gore_death_arms`)
+        // and the tail (after its `Damage()`): the full drain runs both in
+        // order so the pass-tail/queued lane is unchanged.
         424..=426 => {
-            let size = (128.0 * s.scale) as i32;
-            let center = resize_center(s);
-            let pos = center - Vec2::splat((size / 2) as f32);
-            for _ in 0..8 {
-                dust.new_dust(rng, ctx, world, pos, size, size, 31, 0.0, 0.0, 100, Color::default(), 1.5);
-            }
-            for _ in 0..32 {
-                let idx = dust.new_dust(rng, ctx, world, pos, size, size, 6, 0.0, 0.0, 100, Color::default(), 2.5);
-                let d = dust.slot_mut(idx);
-                d.no_gravity = true;
-                d.velocity *= 3.0;
-                let idx = dust.new_dust(rng, ctx, world, pos, size, size, 6, 0.0, 0.0, 100, Color::default(), 1.5);
-                let d = dust.slot_mut(idx);
-                d.velocity *= 2.0;
-                d.no_gravity = true;
-            }
-            // The TWO 61-63 gores (`:75271-75278`) are `gore_death_arms`'s
-            // 424-426 arm (`kill448_616_424_gores` count 2).
-            for _ in 0..5 {
-                let dust_type = rng.next_from_slice(&[6, 259, 158]);
-                let idx = dust.new_dust(rng, ctx, world, pos, size, size, dust_type, 2.5 * s.direction as f32, -2.5, 0, Color::default(), 1.0);
-                let d = dust.slot_mut(idx);
-                d.alpha = 200;
-                d.velocity *= 2.4;
-                d.scale += rng.next_float();
-            }
+            death_424_prefix(s, dust, rng, ctx, world);
+            // The TWO 61-63 gores + `Damage()` (`:75271-75284`) sit between
+            // the two halves in `gore_death_arms`'s 424-426 arm.
+            death_424_tail(s, dust, rng, ctx, world);
         }
         // `:75296-75360` — the 1037/1049 cursed-flame death: the double
         // resize (192×scale then 64/112), 6 dust-31 + 3 circular-scatter
@@ -3743,28 +3783,17 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 13, 0.0, 0.0, 0, Color::default(), 1.0);
             }
         }
-        // `:78571-78594` — the 1023 Dead Cells barrel: resize 192×192
-        // centred; the `ParticleOrchestrator.RequestParticleSpawn(DeadCells
-        // BarrelExplosion, Center)` (`:78580-78583`) runs FIRST (c18894:
-        // `dead_cells_barrel_explosion`, 2 + 75 + 49 Main.rand draws + 7
-        // dust-267); then 40× dust-31 Direct at the resized box,
-        // vel = DirectionTo(own pos).SafeNormalize(Zero)×NextFloat×8. The 8
-        // gore-Direct rows (`:78584-78588`: the Circular(192,192)×0.125
-        // position, the 61+Next(3) type, the kicks, the NextFloat velocity)
-        // are `gore_death_arms`'s `barrel_gores` (projectile.rs:37900-37907,
-        // which applies the 192 resize first) — no census here. The Damage
-        // is `gore_death_arms`'s 1023 arm (owner-gated).
-        1023 => {
-            let center = resize_center(s);
-            crate::orch_dust_boulder::dead_cells_barrel_explosion(rng, dust, ctx, world, center);
-            let pos = center - Vec2::splat(96.0);
-            for _ in 0..40 {
-                let idx = dust.new_dust_direct(rng, ctx, world, pos, 192, 192, 31, 0.0, 0.0, 0, Color::default(), 1.0);
-                let d = dust.slot_mut(idx);
-                let dir = safe_normalize(d.position - center);
-                d.velocity = dir * rng.next_float() * 8.0;
-            }
-        }
+        // `:78571-78594` — the 1023 Dead Cells barrel: the ENTIRE body
+        // (192×192 resize → `DeadCellsBarrelExplosion` particle → 8 gores →
+        // 40× dust-31 Direct → Damage) is emitted inline by
+        // `gore_death_arms`'s 1023 arm (`projectile.rs:60726-60753`), which
+        // already resizes, runs `queue_orchestra(DEAD_CELLS_BARREL_EXPLOSION)`
+        // and `barrel_gores`. This lane must emit NOTHING for 1023 (C0082:
+        // the old arm re-ran the 126-draw particle body a second time and
+        // drew the 40 dust BEFORE the 8 gores and Damage). The 40-dust loop
+        // is [`dead_cells_barrel_dust_inline`], to run between `barrel_gores`
+        // and the owner-gated Damage.
+        1023 => {}
         // `:78596-78655` — the 312: resize 22×22 centred BEFORE the dust;
         // 30× dust-31 alpha 100 scale 1.5 vel×1.4; 20 PAIRS dust-6 alpha
         // 100 (scale 3.5 noGravity vel×7, then scale 1.5 vel×3 GRAVITY).
@@ -4996,6 +5025,33 @@ pub(crate) fn crystal_pulse_dust_inline<R: tr_core::particles::DustRng>(
     world: &World,
 ) {
     crystal_spark_burst(s, dust, rng, ctx, world, 20, 254, 1.1, 0.35, 0.01, 1.2, 0.01, 2.5, true);
+}
+
+/// `:78589-78593` — the 1023 DeadCellsBarrel's 40× dust-31 Direct loop,
+/// emitted inline by `gore_death_arms`'s 1023 arm AFTER the 192×192 resize +
+/// `DeadCellsBarrelExplosion` particle (`:78580-78583`) + `barrel_gores`
+/// (`:78584-78588`) and BEFORE the owner-gated `Damage()` (`:78594`), so the
+/// shared stream reads particle → 8 gores → 40 dust → Damage (C0082). `s`
+/// must be snapshotted from the slot AFTER the 192×192 resize (`s.pos` is
+/// the resized `position`, `s.w`/`s.h` the resized box). The deferred
+/// death-dust lane emits nothing for 1023 so the dust is not drawn twice.
+#[allow(dead_code)] // wired into projectile.rs's 1023 gore arm (CROSS_FILE follow-up)
+pub(crate) fn dead_cells_barrel_dust_inline<R: tr_core::particles::DustRng>(
+    s: &DeathSnapshot,
+    dust: &mut DustPool,
+    rng: &mut R,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+    for _ in 0..40 {
+        let idx = dust.new_dust_direct(
+            rng, ctx, world, s.pos, s.w, s.h, 31, 0.0, 0.0, 0, Color::default(), 1.0,
+        );
+        let d = dust.slot_mut(idx);
+        let dir = safe_normalize(d.position - center);
+        d.velocity = dir * rng.next_float() * 8.0;
+    }
 }
 
 /// XNA `Color.Crimson` = (220, 20, 60, 255).
@@ -7153,6 +7209,38 @@ mod tests {
         }
     }
 
+    /// A05 C0417 — the 424-426 burst is split into the pre-gore prefix
+    /// (`:75256-75270`: 8 dust-31 + 32 dust-6 pairs = 72) and the post-Damage
+    /// trailing fan (`:75285-75294`: 5 SelectRandom(6,259,158) alpha 200).
+    /// The pool drains `death_424_prefix` before the 2 gores + Damage() and
+    /// `death_424_tail` after; running both in order equals the full drain.
+    #[test]
+    fn a5_c0417_424_split_prefix_and_tail() {
+        let w = world();
+        let s = snap(424);
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        death_424_prefix(&s, &mut dust, &mut rng, &ctx(), &w);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 72, "prefix: 8 dust-31 + 32 pairs of dust-6");
+        assert!(active[..8].iter().all(|d| d.dust_type == 31 && !d.no_gravity));
+        assert!(active[8..].iter().all(|d| d.dust_type == 6 && d.no_gravity));
+        assert!(active.iter().all(|d| d.alpha != 200), "fan is not in the prefix");
+
+        death_424_tail(&s, &mut dust, &mut rng, &ctx(), &w);
+        let all: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(all.len(), 77);
+        assert!(all[72..].iter().all(|d| matches!(d.dust_type, 6 | 259 | 158)
+            && d.alpha == 200
+            && !d.no_gravity));
+
+        let mut dust2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(7);
+        drain(&[s], &mut dust2, &mut rng2, &ctx(), &w);
+        assert_eq!(dust.slots(), dust2.slots(), "prefix + tail == full drain");
+        assert_eq!(rng, rng2, "prefix + tail draws == full drain draws");
+    }
+
     /// The 1037/1049: dry → 6 + 48 + 4 = 58 dust; wet → only the 6 dust-31
     /// (the gore census draws ride either way — determinism pins them).
     #[test]
@@ -7783,10 +7871,12 @@ mod tests {
         }
     }
 
-    /// The 1023/312: 40 dust-31 (+ the 7 dust-267 of the barrel explosion
-    /// orchestrator, c18894) / 30 dust-31 + 40 dust-6 = 70; determinism over
-    /// the dust-only arms (the gores are `gore_death_arms`'s `barrel_gores` /
-    /// `kill312_gores`).
+    /// The 1023/312: 1023 emits NOTHING on the deferred death-dust lane
+    /// (C0082: its particle + 8 gores + 40 dust-31 + Damage are all inline in
+    /// `gore_death_arms`'s 1023 arm; see
+    /// `a5_c0082_dead_cells_barrel_dust_inline_and_dead_lane_silent`); the
+    /// 312 is 30 dust-31 + 40 dust-6 = 70; determinism over the arms (the
+    /// gores are `gore_death_arms`'s `barrel_gores` / `kill312_gores`).
     #[test]
     fn w4_g65_the_1023_312_bursts() {
         let w = world();
@@ -7794,19 +7884,70 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         drain(&[snap(1023)], &mut dust, &mut rng, &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert_eq!(active.iter().filter(|d| d.dust_type == 31).count(), 40);
-        assert_eq!(active.iter().filter(|d| d.dust_type == 267).count(), 7);
-        assert_eq!(active.len(), 47);
-        let mut dust2 = DustPool::new();
-        let mut rng2 = UnifiedRandom::new(7);
-        drain(&[snap(1023)], &mut dust2, &mut rng2, &ctx(), &w);
-        assert_eq!(rng, rng2);
+        assert_eq!(active.len(), 0, "1023 death-dust lane is silent (C0082)");
+        assert_eq!(rng, UnifiedRandom::new(7), "1023 death-dust lane spends no RNG");
         let mut dust = DustPool::new();
         drain(&[snap(312)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 70);
         assert_eq!(active.iter().filter(|d| d.dust_type == 31).count(), 30);
         assert_eq!(active.iter().filter(|d| d.dust_type == 6).count(), 40);
+    }
+
+    /// C0082 — the 1023 DeadCellsBarrel's 40-dust-31 loop is owned inline by
+    /// `gore_death_arms`'s 1023 arm (after `barrel_gores`, before `Damage`):
+    /// `death_bursts` emits no dust and spends no RNG for 1023 (the old arm
+    /// re-ran the 126-draw DeadCellsBarrelExplosion body and drew the dust
+    /// before the 8 gores), and [`dead_cells_barrel_dust_inline`] replays the
+    /// C# `:78589-78593` loop (40× Direct dust-31 at the resized box,
+    /// velocity = SafeNormalize(position - Center) × NextFloat × 8) on the
+    /// shared stream.
+    #[test]
+    fn a5_c0082_dead_cells_barrel_dust_inline_and_dead_lane_silent() {
+        let w = world();
+        let c = ctx();
+        // The deferred death-dust lane emits nothing and draws nothing.
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        drain(&[snap(1023)], &mut dust, &mut rng, &c, &w);
+        assert!(
+            dust.slots().iter().all(|d| !d.active),
+            "1023 death-dust lane must stay silent (C0082)"
+        );
+        assert_eq!(
+            rng,
+            UnifiedRandom::new(7),
+            "1023 death-dust lane must spend no RNG (no duplicate particle body)"
+        );
+        // Inline helper: snapshot from the 192×192 resized slot (`position` /
+        // `width` / `height` read after `:78574-78579`).
+        let mut s = snap(1023);
+        s.pos = Vec2::new(82.0, 97.0);
+        s.w = 192;
+        s.h = 192;
+        let center = Vec2::new(s.pos.x + 96.0, s.pos.y + 96.0);
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        dead_cells_barrel_dust_inline(&s, &mut dust, &mut rng, &c, &w);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 40, "40× dust-31 at the resized box");
+        assert!(active.iter().all(|d| d.dust_type == 31));
+        // Independent replay of the C# `:78589-78593` body on the same stream.
+        let mut ref_dust = DustPool::new();
+        let mut ref_rng = UnifiedRandom::new(7);
+        for _ in 0..40 {
+            let idx = ref_dust.new_dust_direct(
+                &mut ref_rng, &c, &w, s.pos, 192, 192, 31, 0.0, 0.0, 0, Color::default(), 1.0,
+            );
+            let d = ref_dust.slot_mut(idx);
+            let dir = safe_normalize(d.position - center);
+            d.velocity = dir * ref_rng.next_float() * 8.0;
+        }
+        assert_eq!(
+            rng, ref_rng,
+            "1023 inline dust spends Direct internals + one NextFloat per dust"
+        );
+        assert_eq!(dust.slots(), ref_dust.slots());
     }
 
     /// The 936: 40 dust-4 (20 pairs), the second of each pair noGravity.

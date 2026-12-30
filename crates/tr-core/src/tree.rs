@@ -102,38 +102,40 @@ pub fn wood_item_for(tree_type: TreeType) -> u16 {
 pub fn tree_bottom(world: &World, x: i32, y: i32) -> (i32, i32) {
     let mut bx = x;
     let mut by = y;
-    let Some(cell) = world.tile(x, y) else {
-        return (bx, by);
-    };
-    if cell.kind == 323 {
-        // The palm: `while (y < maxTilesY - 1 && (!tile.active() || tile.type == 323))`.
-        while by < world.height as i32 - 1 {
-            let cont = match world.tile(bx, by) {
-                None => true,
-                Some(t) => !t.active() || t.kind == 323,
-            };
-            if !cont {
-                break;
+    // `Framing.GetTileSafely` (`Framing.cs:426-439`) returns a default
+    // (type 0, inactive) Tile out of world: no palm branch, `num = num2 = 0`
+    // (no column shift), and the downward walk still runs (C1098).
+    if let Some(cell) = world.tile(x, y) {
+        if cell.kind == 323 {
+            // The palm: `while (y < maxTilesY - 1 && (!tile.active() || tile.type == 323))`.
+            while by < world.height as i32 - 1 {
+                let cont = match world.tile(bx, by) {
+                    None => true,
+                    Some(t) => !t.active() || t.kind == 323,
+                };
+                if !cont {
+                    break;
+                }
+                by += 1;
             }
-            by += 1;
+            return (bx, by);
         }
-        return (bx, by);
-    }
-    // The marker frame picks the trunk column: `frameX / 22` and `frameY / 22`.
-    let num = i32::from(cell.frame_x) / 22;
-    let num2 = i32::from(cell.frame_y) / 22;
-    if num == 3 && num2 <= 2 {
-        bx += 1;
-    } else if num == 4 && (3..=5).contains(&num2) {
-        bx -= 1;
-    } else if num == 1 && (6..=8).contains(&num2) {
-        bx -= 1;
-    } else if num == 2 && (6..=8).contains(&num2) {
-        bx += 1;
-    } else if num == 2 && num2 >= 9 {
-        bx += 1;
-    } else if num == 3 && num2 >= 9 {
-        bx -= 1;
+        // The marker frame picks the trunk column: `frameX / 22` and `frameY / 22`.
+        let num = i32::from(cell.frame_x) / 22;
+        let num2 = i32::from(cell.frame_y) / 22;
+        if num == 3 && num2 <= 2 {
+            bx += 1;
+        } else if num == 4 && (3..=5).contains(&num2) {
+            bx -= 1;
+        } else if num == 1 && (6..=8).contains(&num2) {
+            bx -= 1;
+        } else if num == 2 && (6..=8).contains(&num2) {
+            bx += 1;
+        } else if num == 2 && num2 >= 9 {
+            bx += 1;
+        } else if num == 3 && num2 >= 9 {
+            bx -= 1;
+        }
     }
     // The walk down over the trunk cells.
     while by < world.height as i32 - 1 {
@@ -1614,5 +1616,27 @@ mod tests {
             "the marker base is killed"
         );
         assert_eq!(w2.tile(30, 21).unwrap().kind, 2, "no ground write on the kill arm");
+    }
+
+    /// C1098 / `WorldGen.cs:64064-64110` + `Framing.cs:426-439`:
+    /// `GetTreeBottom` reads `GetTileSafely`, whose out-of-world answer is a
+    /// default inactive Tile: no early return, the downward walk still runs.
+    #[test]
+    fn a5_c1098_tree_bottom_oob_start_walks_down_like_get_tile_safely() {
+        let mut w = World::new("t".into(), 64, 64);
+        for x in 0..64 {
+            put(&mut w, x, 30, 2);
+        }
+        // y < 0, x in world: walks down to the ground row (family resolves).
+        assert_eq!(tree_bottom(&w, 10, -3), (10, 30));
+        // x out of world: every cell is GetTileSafely's default inactive, so
+        // the walk ends at maxTilesY - 1.
+        assert_eq!(tree_bottom(&w, 100, 5), (100, 63));
+        assert_eq!(tree_bottom(&w, -2, 5), (-2, 63));
+        // In-world marker shift still applies before the walk.
+        put(&mut w, 20, 25, 5);
+        let i = w.index(20, 25);
+        w.tiles[i].frame_x = 66; // num = 3, num2 = 0 -> bx = 21
+        assert_eq!(tree_bottom(&w, 20, 25), (21, 30));
     }
 }

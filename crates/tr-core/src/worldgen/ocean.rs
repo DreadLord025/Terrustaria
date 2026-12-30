@@ -993,6 +993,26 @@ fn live_solid(world: &World, kind: u16) -> bool {
 /// `TileID.ShellPile` = 495 (`TileID.cs:1619`).
 const TILE_SHELL_PILE: u16 = 495;
 
+/// Pre-laid terrain walls the port writes under every solid row
+/// (`terrain.rs::fill_terrain`: dirt 2 / stone 1, plus sandstone 187 / hardened
+/// sand 216). The C# `TerrainPass` leaves these cells at `wall == 0` until the
+/// cave-walls pass, so `wall == 0` / `wall != 0` gates in `PlaceOasis` must read
+/// them as wall 0 (AUDIT-5 C0151; same set as `spider_gem_moss::BASELINE_WALLS`).
+const BASELINE_WALLS: [u16; 4] = [1, 2, 187, 216];
+
+/// `tile.wall == 0 || baseline` — the port's C#-equivalent "wall-free" read.
+fn wall_is_baseline(wall: u16) -> bool {
+    wall == 0 || BASELINE_WALLS.contains(&wall)
+}
+
+/// `tile.wall != 0` with the pre-laid baseline walls read as wall 0.
+fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
+    match world.tile(x, y) {
+        Some(t) => !wall_is_baseline(t.wall),
+        None => true,
+    }
+}
+
 /// `WorldGen.PlaceOasis(X, Y)` (`WorldGen.cs:10727-10958`): the desert
 /// oasis basin — the sand-floor scan, the 350-tile spacing gate against
 /// `GenVars.oasisPosition`, the `Next(45, 61)` width roll, the sand-only
@@ -1014,12 +1034,12 @@ pub(crate) fn place_oasis(
         return false;
     }
     let mut i = y;
-    if world.tiles[world.index(x, i)].active() || world.tiles[world.index(x, i)].wall != 0 {
+    if world.tiles[world.index(x, i)].active() || has_real_wall(world, x, i) {
         return false;
     }
     // The scan reads the tile first, then the surface bound (`:10712`).
     while !world.tiles[world.index(x, i)].active()
-        && world.tiles[world.index(x, i)].wall == 0
+        && !has_real_wall(world, x, i)
         && (i as f64) <= world_surface
     {
         i += 1;
@@ -1069,7 +1089,7 @@ pub(crate) fn place_oasis(
                         return false;
                     }
                 }
-            } else if (tile.liquid > 0 || tile.wall > 0)
+            } else if (tile.liquid > 0 || !wall_is_baseline(tile.wall))
                 && (k - x).abs() < num2
                 && (l - i).abs() < oasis_height / 2
             {
@@ -1090,7 +1110,11 @@ pub(crate) fn place_oasis(
         }
         let lt = world.tiles[world.index(lx, i + num5)];
         let rt = world.tiles[world.index(rx, i + num5)];
-        if lt.active() && lt.wall == 0 && rt.active() && rt.wall == 0 {
+        if lt.active()
+            && !has_real_wall(world, lx, i + num5)
+            && rt.active()
+            && !has_real_wall(world, rx, i + num5)
+        {
             break;
         }
         i += 1;
@@ -1132,7 +1156,7 @@ pub(crate) fn place_oasis(
                 }
             } else if n >= i
                 && num12 < num15 + (n - i).abs() as f64 * num16
-                && world.tiles[idx].wall == 0
+                && wall_is_baseline(world.tiles[idx].wall)
             {
                 let kind = world.tiles[idx].kind;
                 if world.tiles[idx].active()
@@ -1173,7 +1197,7 @@ pub(crate) fn place_oasis(
                 continue;
             }
             let here = world.tiles[world.index(num18, num19)];
-            if here.active() || here.wall != 0 {
+            if here.active() || !wall_is_baseline(here.wall) {
                 continue;
             }
             let mut num22 = -1i32;
@@ -1186,7 +1210,7 @@ pub(crate) fn place_oasis(
                 if !(below.active()
                     && (below.kind as usize) < td::TILE_COUNT
                     && live_solid(world, below.kind)
-                    && cell.wall == 0)
+                    && wall_is_baseline(cell.wall))
                 {
                     break;
                 }
@@ -1210,7 +1234,7 @@ pub(crate) fn place_oasis(
                 if !(below.active()
                     && (below.kind as usize) < td::TILE_COUNT
                     && live_solid(world, below.kind)
-                    && cell.wall == 0)
+                    && wall_is_baseline(cell.wall))
                 {
                     break;
                 }
@@ -4750,5 +4774,22 @@ mod tests {
             );
         }
         assert!(placed > 0, "some seed places the stacked bamboo segment");
+    }
+
+    /// A05-C0151 — `PlaceOasis`'s wall gates must read the port's pre-laid
+    /// terrain walls (1/2/187/216) as wall 0 (`terrain.rs::fill_terrain`), while
+    /// any real wall (cave/jungle/… e.g. 3) still blocks.
+    #[test]
+    fn a5_c0151_oasis_reads_baseline_walls_as_zero() {
+        let mut w = World::new("oasis-baseline".into(), 64, 64);
+        let i = w.index(10, 20);
+        for baseline in [0u16, 1, 2, 187, 216] {
+            w.tiles[i].wall = baseline;
+            assert!(wall_is_baseline(baseline), "wall {baseline} reads as wall 0");
+            assert!(!has_real_wall(&w, 10, 20), "wall {baseline} is not a real wall");
+        }
+        w.tiles[i].wall = 3;
+        assert!(!wall_is_baseline(3));
+        assert!(has_real_wall(&w, 10, 20), "a real wall still blocks the oasis");
     }
 }

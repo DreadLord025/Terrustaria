@@ -1528,9 +1528,9 @@ mod w4_f28_tests {
         let c = tooltip_name_color(0, true, 1, &TooltipWorld::STOCK);
         assert_eq!(c, [1.0, 0.6, 0.0, 1.0]);
         // diff 2: the hardcore red, over the master pulse too.
-        // `new Color(1, 0.15f, 0.1f)` (`Main.cs:986`) truncates each
-        // channel to a byte: 0.15*255=38.25 -> 38, 0.1*255=25.5 -> 25.
-        let hc = [1.0, 38.0 / 255.0, 25.0 / 255.0, 1.0];
+        // `new Color(1, 0.15f, 0.1f)` (`Main.cs:986`) rounds each channel to
+        // a byte (C0996): 0.15*255=38.25 -> 38, 0.1*255=25.5 -> 26.
+        let hc = [1.0, 38.0 / 255.0, 26.0 / 255.0, 1.0];
         let c = tooltip_name_color(-13, false, 2, &TooltipWorld { master_color: 0.5, ..TooltipWorld::STOCK });
         assert_eq!(c, hc);
         // The item tooltip's own call passes diff 0 (`:46588-46592`): the

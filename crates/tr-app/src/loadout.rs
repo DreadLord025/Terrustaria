@@ -134,6 +134,25 @@ fn scalar_or_missing(v: &serde_json::Value, key: &str) -> bool {
     get_ci(v, key).is_none_or(|x| !x.is_array() && !x.is_object())
 }
 
+/// Newtonsoft's `string` binding (`ConvertUtils.ConvertOrCast`): a string
+/// passes through, a number/bool coerces to its invariant string (`"5"`,
+/// `"True"`/`"False"`); `null` and containers stay `None` (the record skip /
+/// the C# throw). Used for buff `Type` so `"Type": 5` reaches the failed
+/// `BuffID.Search.GetId` rejection instead of being silently skipped.
+fn string_value_of(x: &serde_json::Value) -> Option<String> {
+    match x {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(
+            n.as_i64()
+                .map(|i| i.to_string())
+                .or_else(|| n.as_u64().map(|u| u.to_string()))
+                .unwrap_or_else(|| format!("{}", n.as_f64().unwrap_or(0.0))),
+        ),
+        serde_json::Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_string()),
+        _ => None,
+    }
+}
+
 /// `Convert.ToInt32(double)`: banker's rounding, rejecting NaN/∞ and
 /// anything outside the `int` range (C# `OverflowException`).
 fn int_from_f64(f: f64) -> Option<i32> {
@@ -326,7 +345,7 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
             {
                 return None;
             }
-            let Some(kind_name) = get_ci(e, "Type").and_then(|x| x.as_str()) else {
+            let Some(kind_name) = get_ci(e, "Type").and_then(string_value_of) else {
                 continue;
             };
             let index = usize::try_from(int_value(e, "Index").unwrap_or(0)).ok()?;
@@ -334,12 +353,12 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
             // (`:165`): an out-of-range index or an unknown name throws in the
             // C#; the port rejects the file (`None`) instead of skipping it or
             // storing id 0.
-            if index >= crate::buffs::MAX_BUFFS || buff_id_for_name(kind_name).is_none() {
+            if index >= crate::buffs::MAX_BUFFS || buff_id_for_name(&kind_name).is_none() {
                 return None;
             }
             buffs.push(BuffRecord {
                 index,
-                kind_name: kind_name.to_string(),
+                kind_name,
                 time: int_value(e, "Time").unwrap_or(0),
             });
         }
@@ -527,12 +546,28 @@ pub fn find_all(dir: &Path) -> Vec<PathBuf> {
 /// rejected-multiplier retry), so a negative sentinel is never wrapped and a
 /// prefix with no visible effect is rerolled instead of kept.
 fn record_slot(id: u16, record: &ItemRecord, rng: &mut tr_core::UnifiedRandom) -> ItemSlot {
+    // A05 c0241: `new Item(type)` runs the `Item.SetDefaults` epilogue — the
+    // 226/1803-1807 redirects map to the canonical target (`Item.cs:41107-
+    // 41110`, `itemdata::canonical_type`) and an `ItemID.Sets.Deprecated` id
+    // airs through `TurnToAir()` -> `SetDefaults(0)` (`:41112-41115`). The
+    // prefix roll then runs on the canonical non-air kind (`CanHavePrefixes`
+    // is false for air, so an aired record draws nothing).
+    let id = itemdata::canonical_type(id);
+    // `item.stack = record.Stack` (`:194`): a negative C# int stack is
+    // `IsAir` (`Item.cs:385-388`), the port's 0.
+    let count = u32::try_from(record.stack).unwrap_or(0);
+    if crate::item_sorting::DEPRECATED_ITEMS.contains(&id) {
+        return ItemSlot {
+            kind: 0,
+            name: "",
+            count,
+            prefix: 0,
+        };
+    }
     ItemSlot {
         kind: id,
         name: crate::registry::name(id),
-        // `item.stack = record.Stack` (`:194`): a negative C# int stack is
-        // `IsAir` (`Item.cs:385-388`), the port's 0.
-        count: u32::try_from(record.stack).unwrap_or(0),
+        count,
         prefix: crate::prefix::roll_prefix(id, record.prefix, rng) as u8 as u16,
     }
 }
@@ -566,7 +601,9 @@ pub fn apply_items(
 /// `Index` is absolute. The port's split arrays cover the same space: grid
 /// `0..50` → `inventory`, coins `50..54` → `equip.coins`, ammo `54..58` →
 /// `equip.ammo` (`inv::INV_SLOTS`), and the 59th slot `58` →
-/// `equip.trash` (`inventory[58]`). `Prepare` only fills 0..10 and 54..58
+/// `Main.mouseItem` (`Player.cs:5125/5140`; A05 c0242) — NOT `equip.trash`,
+/// the separate `Player.trashItem` (`Player.cs:1480`).
+/// `Prepare` only fills 0..10 and 54..58
 /// (`:87-88`), but `Apply` honours whatever a file carries.
 /// `Apply(Item[] items, List<ItemRecord>)` (`ScenarioTestLoadout.cs:185-198`)
 /// walks the list ONCE in JSON record order and writes `items[record.Index]`,
@@ -576,6 +613,7 @@ fn apply_inventory_records(
     records: &[ItemRecord],
     inventory: &mut [ItemSlot; crate::item::INV],
     equip: &mut inv::EquipSlots,
+    mouse_item: &mut ItemSlot,
     rng: &mut tr_core::UnifiedRandom,
 ) {
     for record in records {
@@ -589,7 +627,7 @@ fn apply_inventory_records(
             i if i < inv::INV_SLOTS => {
                 equip.ammo[i - crate::item::INV - inv::COINS] = slot
             }
-            i if i == inv::INV_SLOTS => equip.trash = slot,
+            i if i == inv::INV_SLOTS => *mouse_item = slot,
             _ => {}
         }
     }
@@ -622,12 +660,13 @@ pub fn apply_items_sparse(
 /// `Item.IsAir` (`Item.cs:385-388`): `type <= 0 || stack <= 0`, read at a
 /// vanilla inventory index. The C# reads the whole 59-slot array
 /// (`Player.cs:498`), so the port's split arrays answer by index: the
-/// `inv::INV_SLOTS` carry slots then `equip.trash` for index 58; an
-/// out-of-range index counts as air.
+/// `inv::INV_SLOTS` carry slots then `mouse_item` for index 58 (A05 c0242);
+/// an out-of-range index counts as air.
 fn is_air_at(
     index: usize,
     inventory: &[ItemSlot; crate::item::INV],
     equip: &inv::EquipSlots,
+    mouse_item: &ItemSlot,
 ) -> bool {
     let slot = match index {
         i if i < crate::item::INV => inventory.get(i).copied(),
@@ -637,7 +676,7 @@ fn is_air_at(
         i if i < inv::INV_SLOTS => {
             equip.ammo.get(i - crate::item::INV - inv::COINS).copied()
         }
-        i if i == inv::INV_SLOTS => Some(equip.trash),
+        i if i == inv::INV_SLOTS => Some(*mouse_item),
         _ => None,
     };
     slot.is_none_or(|s| s.kind == 0 || s.count == 0)
@@ -668,6 +707,48 @@ pub fn apply(
     cursor_world: glam::Vec2,
     rng: &mut tr_core::UnifiedRandom,
 ) -> bool {
+    // Compatibility wrapper for callers that do not thread `Main.mouseItem`
+    // yet: index-58 records land in a scratch mirror instead of `equip.trash`
+    // (A05 c0242). Callers holding the cursor slot (the App's `mouse_item`)
+    // should call [`apply_with_mouse`] so inventory[58] updates persist.
+    let mut mouse_item = ItemSlot { kind: 0, name: "", count: 0, prefix: 0 };
+    apply_with_mouse(
+        loadout,
+        player,
+        inventory,
+        equip,
+        &mut mouse_item,
+        world,
+        projectiles,
+        my_player,
+        selection,
+        selected,
+        is_client,
+        cursor_world,
+        rng,
+    )
+}
+
+/// [`apply`] with `Main.mouseItem` (`Player.inventory[58]`, `Player.cs:5125/
+/// 5140`) threaded: index-58 records and the `SelectedItem == 58` air check
+/// read/write `mouse_item`, never `equip.trash` (`Player.trashItem`,
+/// `Player.cs:1480`; A05 c0242).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_with_mouse(
+    loadout: &ScenarioTestLoadout,
+    player: &mut Player,
+    inventory: &mut [ItemSlot; crate::item::INV],
+    equip: &mut inv::EquipSlots,
+    mouse_item: &mut ItemSlot,
+    world: &mut tr_core::World,
+    projectiles: &mut crate::projectile::ProjectilePool,
+    my_player: u8,
+    selection: &mut crate::hotbar::SelectionState,
+    selected: usize,
+    is_client: bool,
+    cursor_world: glam::Vec2,
+    rng: &mut tr_core::UnifiedRandom,
+) -> bool {
     // `:90-94`: the clock writes only off-client.
     if !is_client {
         world.day_time = loadout.day_time;
@@ -689,7 +770,7 @@ pub fn apply(
     // stored raw in `buffered` (so `HasBufferedChange` stays false) and
     // resets the afk counters (`Player.cs:470-502`; `A01-0039`).
     let item = loadout.selected_item;
-    let air = item >= 0 && is_air_at(item as usize, inventory, equip);
+    let air = item >= 0 && is_air_at(item as usize, inventory, equip, mouse_item);
     // `:506` — the answer is the `Menu_Tick` cue (`SoundEngine.PlaySound(12)`).
     // Returned to the caller (`App::apply_loadout`), which owns the audio handle.
     let plays_cue = selection.select(selected, item, air);
@@ -701,9 +782,10 @@ pub fn apply(
         player.afk_counter_for_kiting = 0;
     }
     // `:100-101`: both lists write the whole 59-slot `player.inventory`
-    // (grid + coins + ammo), then the armor/equip arrays (`:102-103`).
-    apply_inventory_records(&loadout.items_inventory, inventory, equip, rng);
-    apply_inventory_records(&loadout.items_ammo, inventory, equip, rng);
+    // (grid + coins + ammo + `mouseItem`[58]), then the armor/equip arrays
+    // (`:102-103`).
+    apply_inventory_records(&loadout.items_inventory, inventory, equip, mouse_item, rng);
+    apply_inventory_records(&loadout.items_ammo, inventory, equip, mouse_item, rng);
     apply_items(&mut equip.armor, &loadout.items_armor, 0, rng);
     apply_items(&mut equip.misc_equips, &loadout.items_equipment, 0, rng);
     // `Apply(player, Minions)` (`:124-137`): every owned minion dies, then
@@ -1622,29 +1704,107 @@ mod tests {
         assert_eq!(buff_id_for_name("NotABuff"), None);
     }
 
-    /// c6186/c6187/c6188/c6189 — the 59th `player.inventory` slot (absolute
-    /// index 58, `Player.cs:1560`) is the port's `equip.trash`: an
-    /// `Items_Inventory`/`Items_Ammo` record at 58 lands there and
-    /// `is_air_at(58)` reads it (`Player.cs:5125/5157`).
+    /// A05 c0242 — the 59th `player.inventory` slot (absolute index 58,
+    /// `Player.cs:1560`) mirrors `Main.mouseItem` (`Player.cs:5125/5140`),
+    /// NOT `Player.trashItem` (`Player.cs:1480`, `equip.trash`). An
+    /// `Items_Inventory`/`Items_Ammo` record at 58 writes the mouse item and
+    /// `is_air_at(58)` reads it, leaving `equip.trash` untouched.
     #[test]
-    fn index_58_lands_in_the_trash_slot_and_is_not_air() {
+    fn a5_c0242_index_58_writes_mouse_item_not_trash() {
+        let sword = item_id_for_name("CopperShortsword").unwrap();
         let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
         let mut equip = inv::EquipSlots::empty();
-        assert!(is_air_at(58, &inv, &equip), "an empty slot 58 is air");
+        let mut mouse = crate::item::EMPTY_SLOT;
+        equip.trash = ItemSlot { kind: sword, name: crate::registry::name(sword), count: 1, prefix: 0 };
+        // `is_air_at(58)` reads the mouse item, not `equip.trash`.
+        assert!(is_air_at(58, &inv, &equip, &mouse), "an empty mouse slot is air even with trash filled");
         let records = vec![ItemRecord {
             index: 58,
             kind_name: "CopperShortsword".into(),
             prefix: 0,
             stack: 1,
         }];
-        apply_inventory_records(&records, &mut inv, &mut equip, &mut tr_core::UnifiedRandom::new(1));
-        assert_eq!(
-            equip.trash.kind,
-            item_id_for_name("CopperShortsword").unwrap(),
-            "index 58 writes equip.trash (inventory[58])"
+        apply_inventory_records(
+            &records,
+            &mut inv,
+            &mut equip,
+            &mut mouse,
+            &mut tr_core::UnifiedRandom::new(1),
         );
-        assert!(!is_air_at(58, &inv, &equip), "the trash slot now holds an item");
+        assert_eq!(mouse.kind, sword, "index 58 writes Main.mouseItem (inventory[58])");
+        assert_eq!(equip.trash.kind, sword, "equip.trash is not rewritten by index 58");
+        equip.trash = crate::item::EMPTY_SLOT;
+        assert_eq!(equip.trash, crate::item::EMPTY_SLOT, "trash stays empty after clearing");
+        assert!(!is_air_at(58, &inv, &equip, &mouse), "the mouse slot now holds an item");
         assert_eq!(inv[0], crate::item::EMPTY_SLOT, "the grid is untouched");
+    }
+
+    /// A05 c0241 — `new Item(type)` in `Apply` runs the `Item.SetDefaults`
+    /// epilogue: redirected ids (226->227, 1803-1807 key moulds -> 1533-1537)
+    /// become the canonical kind and deprecated ids (`ItemID.Sets.Deprecated`,
+    /// e.g. 6160) air without rolling a prefix.
+    #[test]
+    fn a5_c0241_loadout_applies_set_defaults_redirect_and_deprecated() {
+        assert_eq!(item_id_for_name("LesserRestorationPotion"), Some(226));
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut want_rng = rng.clone();
+        let redirected = vec![ItemRecord {
+            index: 0,
+            kind_name: "LesserRestorationPotion".into(),
+            prefix: -1,
+            stack: 3,
+        }];
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        apply_items(&mut inv, &redirected, 0, &mut rng);
+        let want_prefix = crate::prefix::roll_prefix(227, -1, &mut want_rng) as u8 as u16;
+        assert_eq!(inv[0].kind, 227, "226 redirects to 227 (Item.cs:3747-3749)");
+        assert_eq!(inv[0].name, crate::registry::name(227));
+        assert_eq!(inv[0].prefix, want_prefix, "prefix rolls on the canonical id");
+        assert_eq!(rng.peek(), want_rng.peek());
+        // 1803 key mould -> 1533.
+        let mould_name = itemdata::NAMES[1803];
+        let mould = vec![ItemRecord {
+            index: 1,
+            kind_name: mould_name.into(),
+            prefix: 0,
+            stack: 1,
+        }];
+        apply_items(&mut inv, &mould, 0, &mut rng);
+        assert_eq!(inv[1].kind, 1533, "1803 redirects to 1533");
+        // 6160 (deprecated) -> air, no prefix draw.
+        let dep_name = itemdata::NAMES[6160];
+        assert!(crate::item_sorting::DEPRECATED_ITEMS.contains(&6160));
+        let before = rng.peek();
+        let dep = vec![ItemRecord {
+            index: 2,
+            kind_name: dep_name.into(),
+            prefix: -1,
+            stack: 5,
+        }];
+        apply_items(&mut inv, &dep, 0, &mut rng);
+        assert_eq!(inv[2].kind, 0, "deprecated id turns to air (Item.cs:41112-41115)");
+        assert_eq!(inv[2].prefix, 0, "air keeps no prefix");
+        assert_eq!(rng.peek(), before, "air does not roll a prefix");
+    }
+
+    /// A05 c0758 — Newtonsoft coerces a numeric/bool `Type` to a string and
+    /// `BuffID.Search.GetId` then fails (`ScenarioTestLoadout.cs:165`), so a
+    /// buff record with `"Type": 5` / `true` rejects the file like `"Type": "5"`
+    /// instead of silently dropping the buff.
+    #[test]
+    fn a5_c0758_buff_type_numeric_or_bool_is_rejected_not_skipped() {
+        for ty in ["5", "0", "true"] {
+            let json = format!(r#"{{ "Buffs": [ {{ "Index": 0, "Type": {ty}, "Time": 10 }} ] }}"#);
+            assert!(
+                deserialize(&json).is_none(),
+                "non-string buff Type {ty} must reject the loadout"
+            );
+        }
+        assert!(
+            deserialize(r#"{ "Buffs": [ { "Index": 0, "Type": "WellFed", "Time": 10 } ] }"#)
+                .is_some(),
+            "a valid named buff still parses"
+        );
     }
 
     /// c6186 — a resolvable record index outside its C# array (inventory
@@ -2173,7 +2333,8 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(7);
         let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
         let mut equip = inv::EquipSlots::empty();
-        apply_inventory_records(&records, &mut inv, &mut equip, &mut rng);
+        let mut mouse = crate::item::EMPTY_SLOT;
+        apply_inventory_records(&records, &mut inv, &mut equip, &mut mouse, &mut rng);
         assert_eq!(equip.ammo[1].prefix, want_sword, "the first list record (index 55) draws first");
         assert_eq!(inv[0].prefix, want_arrow, "the second list record (index 0) draws second");
         assert_eq!(equip.ammo[1].kind, sword);

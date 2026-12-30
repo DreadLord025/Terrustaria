@@ -95,6 +95,71 @@ pub const STATUS_PET_ARMS: &[StatusPetArm] = &[
     StatusPetArm { buff: 136, flag: "miniMinotaur", proj: 398 },   // `:11768-11781`
 ];
 
+/// Fixed-capacity inline list for the per-slot pet writes: one status arm
+/// runs per slot (`Player.cs:11553-11563` writes the bool/spawns directly), so
+/// neither list ever allocates on the heap.
+#[derive(Clone, Debug)]
+pub struct InlineList<T: Copy, const N: usize> {
+    items: [T; N],
+    len: usize,
+}
+
+impl<T: Copy + Default, const N: usize> Default for InlineList<T, N> {
+    fn default() -> Self {
+        Self {
+            items: [T::default(); N],
+            len: 0,
+        }
+    }
+}
+
+impl<T: Copy + PartialEq, const N: usize> PartialEq for InlineList<T, N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Copy + Eq, const N: usize> Eq for InlineList<T, N> {}
+
+impl<T: Copy, const N: usize> InlineList<T, N> {
+    pub fn push(&mut self, value: T) {
+        assert!(self.len < N, "InlineList capacity exceeded");
+        self.items[self.len] = value;
+        self.len += 1;
+    }
+
+    pub fn as_slice(&self) -> &[T] {
+        &self.items[..self.len]
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.as_slice().iter()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl<'a, T: Copy, const N: usize> IntoIterator for &'a InlineList<T, N> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl<T: Copy + PartialEq, const N: usize> PartialEq<Vec<T>> for InlineList<T, N> {
+    fn eq(&self, other: &Vec<T>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
 /// One tick's accumulated writes of the block. Flags OR, stats ADD per
 /// slot exactly like the C# chain (two Hungry slots stack); the `Option`
 /// setters are assignments (`buffTime[j] = …`, `fallStart = …`).
@@ -108,11 +173,11 @@ pub struct StatusEffects {
     /// `buffTime[j] = …` — 18000 (pets), 60/6 (Shimmering).
     pub buff_time_set: Option<i32>,
     /// The pet flags the arms set (the C# bool field name, one per row).
-    pub pet_flags: Vec<&'static str>,
+    pub pet_flags: InlineList<&'static str, 1>,
     /// `Projectile.NewProjectile(source, position.X + width/2,
     /// position.Y + height/2, 0, 0, kind, 0, 0f, whoAmI)` requests
     /// (`:11492` etc.) — only when the owned count is 0.
-    pub pet_spawns: Vec<u16>,
+    pub pet_spawns: InlineList<u16, 1>,
     /// Crystal Leaf (60): kill every owned 226 beyond the first
     /// (`:11738-11748`); the pool walk itself rides the wiring step.
     pub crystal_leaf_dedupe: bool,
@@ -777,5 +842,32 @@ mod tests {
         assert_eq!(slots.buff_time[1], -1, "the dead slot did not arm");
         assert_eq!(slots.buff_type[2], 80);
         assert_eq!(slots.buff_time[2], 299);
+    }
+
+    #[test]
+    fn a5_c0724_pet_lists_are_inline_without_heap_alloc() {
+        // C0724: per-slot pet flags/spawns use fixed inline storage (no Vec
+        // allocation in the hot arm) while iterating like before for the fold.
+        let owned = vec![0i32; 1000];
+        let c = ctx(&owned, &NO_SOLID);
+        let e = run(84, &c);
+        assert_eq!(e.pet_flags.as_slice(), &["blackCat"]);
+        assert_eq!(e.pet_spawns.as_slice(), &[319]);
+        let flags: Vec<&'static str> = (&e.pet_flags).into_iter().copied().collect();
+        let spawns: Vec<u16> = (&e.pet_spawns).into_iter().copied().collect();
+        assert_eq!(flags, vec!["blackCat"]);
+        assert_eq!(spawns, vec![319]);
+
+        let src = include_str!("buff_effects_status.rs");
+        let head = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        assert!(head.contains("pub pet_flags: InlineList<&'static str, 1>"));
+        assert!(head.contains("pub pet_spawns: InlineList<u16, 1>"));
+        assert!(!head.contains("pub pet_flags: Vec"));
+        assert!(!head.contains("pub pet_spawns: Vec"));
+        // Inline storage is just the item array + length (no heap pointer).
+        assert_eq!(
+            std::mem::size_of::<InlineList<u16, 1>>(),
+            std::mem::size_of::<[u16; 1]>().max(std::mem::size_of::<usize>()) * 2
+        );
     }
 }

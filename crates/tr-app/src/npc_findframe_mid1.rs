@@ -322,6 +322,7 @@ pub fn find_frame_mid1_with(
             // call satisfies the `vy == 0` half.
             let can_talk = kind == FindFrameMid1Kind::Truffle;
             humanoid_frame_mid1(
+                kind.vanilla_type() as i32,
                 s,
                 i,
                 kind.frame_count(),
@@ -408,12 +409,12 @@ pub fn find_frame_mid1_with(
     }
 }
 
-/// `NPC.GetShootingFrame` (`NPC.cs:67314-67345`) for the 142/160/453
-/// town kinds: the post-shift block (`:67333-67343`) lists types
-/// 228/229/209/22/368 only, so these kinds return the raw four-threshold
-/// value (`-4` inside `[-0.1, 0.1]`; the two `< -0.3` / `< -0.1` ifs
-/// are sequential, so any circle below `-0.1` ends on 0).
-fn town_shooting_frame(circle_y: f32) -> i32 {
+/// `NPC.GetShootingFrame` (`NPC.cs:67314-67345`): the four raw bands
+/// (`-4` inside `[-0.1, 0.1]`; the two `< -0.3` / `< -0.1` ifs are
+/// sequential, so any circle below `-0.1` ends on 0) plus the
+/// type-specific post-shift for 228/229/209/22/368 (`:67333-67343`):
+/// `-4` becomes 1 and every `circle_y >= -0.1` gains one row.
+fn town_shooting_frame(type_id: i32, circle_y: f32) -> i32 {
     let mut num: i32 = -4;
     if circle_y < -0.3 {
         num = 1;
@@ -426,6 +427,14 @@ fn town_shooting_frame(circle_y: f32) -> i32 {
     }
     if circle_y > 0.3 {
         num = 3;
+    }
+    if matches!(type_id, 228 | 229 | 209 | 22 | 368) {
+        if num == -4 {
+            num = 1;
+        }
+        if circle_y >= -0.1 {
+            num += 1;
+        }
     }
     num
 }
@@ -457,6 +466,36 @@ fn town_shooting_frame(circle_y: f32) -> i32 {
 /// are not taken.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn humanoid_town_pose_full(
+    ai0: f32,
+    ai1: f32,
+    ai2: f32,
+    row: u32,
+    // A02-0033: C# `frameCounter` is a `double` (`NPC.cs:6499`) — the pose
+    // chain rides f64 (the caller's mirror).
+    counter: f64,
+    count: u32,
+    attack: u32,
+    attack_time: i32,
+    can_talk: bool,
+    env: &FrameEnv,
+) -> Option<(u32, f64)> {
+    humanoid_town_pose_full_typed(
+        0, ai0, ai1, ai2, row, counter, count, attack, attack_time, can_talk, env,
+    )
+}
+
+/// The type-aware variant of [`humanoid_town_pose_full`] (C# `NPC.type`
+/// is `type_id`; `0` = no type-specific override):
+/// * `ai[0] == 10/13`: `num80 = 10, num81 = 6`, overridden to `0/2`
+///   for the Zoologist 633 (`NPC.cs:70007-70015`);
+/// * `ai[0] == 12`: `GetShootingFrame(ai[2])` carries the 228/229/209/
+///   22/368 post-shift (`NPC.cs:67333-67343`, `:70058`).
+///
+/// The live `Npc::humanoid_town_frame` bridge must call this variant with
+/// `self.kind.net_id()` (C0331/C0332 cross-file wiring).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn humanoid_town_pose_full_typed(
+    type_id: i32,
     ai0: f32,
     ai1: f32,
     ai2: f32,
@@ -640,8 +679,8 @@ pub(crate) fn humanoid_town_pose_full(
     }
     if ai0 == 10.0 || ai0 == 13.0 {
         // `:69997-70017` — a 10-tick lead-in then the 6-tick sweep over
-        // `num60..=num60 + 3` (the type-633 0/2 override is not these
-        // kinds).
+        // `num60..=num60 + 3`; the Zoologist 633 overrides num80/num81
+        // to 0/2 (thresholds 0/2/4/6/8, `:70007-70013`).
         counter += 1.0;
         if row != 0 {
             let d = row.wrapping_sub(num60);
@@ -650,16 +689,17 @@ pub(crate) fn humanoid_town_pose_full(
                 counter = 0.0;
             }
         }
+        let (num80, num81): (f64, f64) = if type_id == 633 { (0.0, 2.0) } else { (10.0, 6.0) };
         let c = counter;
-        row = if c < 10.0 {
+        row = if c < num80 {
             0
-        } else if c < 16.0 {
+        } else if c < num80 + num81 {
             num60
-        } else if c < 22.0 {
+        } else if c < num80 + num81 * 2.0 {
             num60 + 1
-        } else if c < 28.0 {
+        } else if c < num80 + num81 * 3.0 {
             num60 + 2
-        } else if c < 34.0 {
+        } else if c < num80 + num81 * 4.0 {
             num60 + 3
         } else {
             0
@@ -705,7 +745,7 @@ pub(crate) fn humanoid_town_pose_full(
                 counter = 0.0;
             }
         }
-        row = (num60 as i32 + town_shooting_frame(ai2)) as u32;
+        row = (num60 as i32 + town_shooting_frame(type_id, ai2)) as u32;
         return Some((row, counter));
     }
     if ai0 == 14.0 || ai0 == 24.0 {
@@ -772,7 +812,7 @@ pub(crate) fn humanoid_town_pose_full(
 }
 
 /// The legacy five-argument shape kept for `npc_findframe_low1::OldMan`
-/// (37): delegates to [`humanoid_town_pose_full`] with the Old Man's
+/// (37): delegates to [`humanoid_town_pose_full_typed`] with the Old Man's
 /// land defaults — `AttackFrameCount[37]` = 0 (`NPCID.cs:4839`),
 /// `AttackTime[37]` = the default -1 (`NPCID.cs:4851`), `CanTalk` true
 /// (`townNPC = true`, aiStyle 7, `NPC.cs` SetDefaults 37) and the
@@ -785,7 +825,8 @@ pub(crate) fn humanoid_town_pose(
     counter: f64,
     num58: u32,
 ) -> Option<(u32, f64)> {
-    humanoid_town_pose_full(
+    humanoid_town_pose_full_typed(
+        37,
         ai0,
         ai1,
         0.0,
@@ -810,6 +851,7 @@ pub(crate) fn humanoid_town_pose(
 /// tail (`:70559-70565`).
 #[allow(clippy::too_many_arguments)]
 fn humanoid_frame_mid1(
+    type_id: i32,
     s: &mut FrameState,
     i: &FrameInput,
     count: u32,
@@ -830,7 +872,8 @@ fn humanoid_frame_mid1(
         // `:69540` — `num60`; the pose chain sits BETWEEN the flip and
         // the walk/idle tail (`:69541-70403`), so a pose tick skips the
         // walk entirely.
-        if let Some((row, counter)) = humanoid_town_pose_full(
+        if let Some((row, counter)) = humanoid_town_pose_full_typed(
+            type_id,
             i.ai[0],
             i.ai[1],
             i.ai[2],
@@ -931,6 +974,35 @@ pub(crate) fn town_pose_fx_tail(
     // 0, 0)]` view (local session player or nearest synced peer).
     emote_player: &crate::emotes::NpcEmotePlayer,
     // A08-0066: `Main.expertMode` (`Main.cs:2899`), the emote-59 gate.
+    expert_mode: bool,
+    party_is_up: bool,
+    cloud_bg_active: f32,
+) -> TownPoseFx {
+    town_pose_fx_tail_with_partner(
+        npc, self_index, prev_row, rng, dust, dust_ctx, gore, world, npcs,
+        emote_player, None, expert_mode, party_is_up, cloud_bg_active,
+    )
+}
+
+/// C0834 — [`town_pose_fx_tail`] with the partner-anchored player probe:
+/// the `counter == 70` bubble is anchored on the partner NPC
+/// (`EmoteBubble.NewBubbleNPC(new WorldUIAnchor(nPC), 90, new WorldUIAnchor(this))`,
+/// `NPC.cs:70186`) and `PickNPCEmote` resolves `Player.FindClosest` from the
+/// PARTNER's centre (`EmoteBubble.cs:241`). The caller passes the partner's
+/// nearest-player view; `None` falls back to the speaker view.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn town_pose_fx_tail_with_partner(
+    npc: &crate::npc::Npc,
+    self_index: u32,
+    prev_row: u32,
+    rng: &mut tr_core::UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
+    world: &tr_core::World,
+    npcs: &[crate::npc::Npc],
+    emote_player: &crate::emotes::NpcEmotePlayer,
+    partner_emote_player: Option<&crate::emotes::NpcEmotePlayer>,
     expert_mode: bool,
     party_is_up: bool,
     cloud_bg_active: f32,
@@ -1083,9 +1155,17 @@ pub(crate) fn town_pose_fx_tail(
                     && pn.kind.ai_style() == 7
                     && !pn.kind.is_town_pet();
                 if partner_can_talk {
+                    let partner_probe = crate::emotes::NpcEmoteProbe {
+                        world: probe.world,
+                        player: *partner_emote_player.unwrap_or(emote_player),
+                        npcs: probe.npcs,
+                        party_is_up: probe.party_is_up,
+                        cloud_bg_active: probe.cloud_bg_active,
+                        expert_mode: probe.expert_mode,
+                    };
                     let emote = crate::emotes::pick_npc_emote(
                         rng,
-                        &probe,
+                        &partner_probe,
                         partner_index as u32,
                         Some(self_index),
                     );
@@ -1785,5 +1865,180 @@ mod tests {
             );
             assert_eq!(fx.bubbles, vec![(89, 0, 90)], "{kind:?}: exactly one emote 89");
         }
+    }
+
+    /// C0331 — `NPC.cs:70007-70015`: the Zoologist (type 633) overrides
+    /// `num80/num81` to 0/2 in the `ai[0] == 10/13` attack ladder
+    /// (thresholds 0/2/4/6/8) instead of the default 10/6.
+    #[test]
+    fn a5_c0331_zoologist_633_uses_the_zero_two_attack_ladder() {
+        let env = FrameEnv::default();
+        // Real Zoologist row: npcFrameCount 23, AttackFrameCount 4 -> num60 = 19.
+        let mut state = (0u32, 0.0f64);
+        let expect = [
+            (19u32, 1.0f64),
+            (20, 2.0),
+            (20, 3.0),
+            (21, 4.0),
+            (21, 5.0),
+            (22, 6.0),
+            (22, 7.0),
+            (0, 8.0),
+        ];
+        for (i, want) in expect.into_iter().enumerate() {
+            let ai0 = if i == 0 { 10.0 } else if i == 4 { 13.0 } else { 10.0 };
+            let got = humanoid_town_pose_full_typed(
+                633, ai0, 0.0, 0.0, state.0, state.1, 23, 4, 34, true, &env,
+            )
+            .expect("ai[0] 10/13 owns the tick");
+            state = got;
+            assert_eq!(state, want, "633 tick {}", i + 1);
+        }
+        // Counter 9.. keeps falling in the >= 8 row-0 tail.
+        let got = humanoid_town_pose_full_typed(
+            633, 10.0, 0.0, 0.0, state.0, state.1, 23, 4, 34, true, &env,
+        )
+        .unwrap();
+        assert_eq!(got, (0, 9.0));
+        // Off-band row still resets the counter first, then lands on num60.
+        let got = humanoid_town_pose_full_typed(
+            633, 10.0, 0.0, 0.0, 5, 9.0, 23, 4, 34, true, &env,
+        )
+        .unwrap();
+        assert_eq!(got, (19, 0.0));
+
+        // Other types keep the 10/6 ladder (num60 = 19 with count 23, attack 4).
+        let got = humanoid_town_pose_full_typed(
+            0, 10.0, 0.0, 0.0, 0, 8.0, 23, 4, 34, true, &env,
+        )
+        .unwrap();
+        assert_eq!(got, (0, 9.0), "default type: counter 9 is still the lead-in");
+        let got = humanoid_town_pose_full_typed(
+            0, 10.0, 0.0, 0.0, 0, 9.0, 23, 4, 34, true, &env,
+        )
+        .unwrap();
+        assert_eq!(got, (19, 10.0), "default type: counter 10 -> num60");
+        let got = humanoid_town_pose_full_typed(
+            0, 10.0, 0.0, 0.0, 0, 15.0, 23, 4, 34, true, &env,
+        )
+        .unwrap();
+        assert_eq!(got, (20, 16.0), "default type: counter 16 -> num60 + 1");
+        let got = humanoid_town_pose_full_typed(
+            160, 10.0, 0.0, 0.0, 0, 33.0, 23, 2, 60, true, &env,
+        )
+        .unwrap();
+        assert_eq!(got, (0, 34.0), "Truffle 160 keeps the >= 34 fallback");
+    }
+
+    /// C0332 — `NPC.cs:67333-67343` + `:70058`: GetShootingFrame adds the
+    /// type-specific post-shift for 228/229/209/22/368 (`-4` -> 1, then
+    /// `circle_y >= -0.1` -> `num++`), while the other humanoid types
+    /// keep the raw `-4/0/2/3` values.
+    #[test]
+    fn a5_c0332_shooters_get_the_type_specific_shooting_frame_shift() {
+        let env = FrameEnv::default();
+        // All five types: npcFrameCount 26, AttackFrameCount 5 -> num60 = 21.
+        for ty in [228i32, 229, 209, 22, 368] {
+            for (ai2, raw_row, shifted_row) in [
+                // `-0.5` lands on the sequential `< -0.1` override (`num = 0`)
+                // for the non-shooter, so raw row 21.
+                (-0.5f32, 21u32, 21u32),
+                (-0.2, 21, 21),
+                (-0.1, 17, 23),
+                (0.0, 17, 23),
+                (0.1, 17, 23),
+                (0.2, 23, 24),
+                (0.3, 23, 24),
+                (0.4, 24, 25),
+            ] {
+                let (row, counter) = humanoid_town_pose_full_typed(
+                    ty, 12.0, 0.0, ai2, 0, 0.0, 26, 5, 34, true, &env,
+                )
+                .expect("ai[0] == 12 owns the tick");
+                assert_eq!(counter, 1.0);
+                assert_eq!(row, shifted_row, "type {ty} ai[2] = {ai2}");
+                // Control: a non-shooter keeps the raw GetShootingFrame row.
+                let (raw, _) = humanoid_town_pose_full_typed(
+                    160, 12.0, 0.0, ai2, 0, 0.0, 26, 5, 34, true, &env,
+                )
+                .unwrap();
+                assert_eq!(raw, raw_row, "non-shooter ai[2] = {ai2}");
+                // The legacy typeless wrapper is the raw ladder too.
+                let (wrapped, _) = humanoid_town_pose_full(
+                    12.0, 0.0, ai2, 0, 0.0, 26, 5, 34, true, &env,
+                )
+                .unwrap();
+                assert_eq!(wrapped, raw_row, "typeless wrapper ai[2] = {ai2}");
+            }
+        }
+    }
+
+    /// C0834 — `NPC.cs:70186`: the `counter == 70` bubble is anchored on the
+    /// partner NPC, so `PickNPCEmote` resolves `FindClosest` from the
+    /// partner's centre (`EmoteBubble.cs:241`), not the speaker's.
+    #[test]
+    fn a5_c0834_partner_emote_uses_partner_anchored_player_probe() {
+        use crate::npc::{Npc, NpcKind};
+        let world = tr_core::World::new("c0834".into(), 80, 80);
+        let dctx = crate::npc::permissive_dust_ctx(&world);
+        let emote_player = crate::emotes::NpcEmotePlayer {
+            hp: 100,
+            stat_life_max2: 100,
+            ..Default::default()
+        };
+        let partner_player = crate::emotes::NpcEmotePlayer {
+            hp: 10,
+            stat_life_max2: 100,
+            ..Default::default()
+        };
+        let mut a = Npc::new(NpcKind::DD2Bartender, 100.0, 100.0, 1, 0.0);
+        a.vy = 0.0;
+        a.ai[0] = 3.0;
+        a.ai[2] = 1.0;
+        a.frame_counter = 70.0;
+        let p = Npc::new(NpcKind::SkeletonMerchant, 160.0, 100.0, -1, 0.0);
+        let npcs = [a, p];
+        let mut chosen = None;
+        for seed in 1..=256 {
+            let probe_s = crate::emotes::NpcEmoteProbe {
+                world: &world,
+                player: emote_player,
+                npcs: &npcs,
+                party_is_up: false,
+                cloud_bg_active: 0.0,
+                expert_mode: false,
+            };
+            let mut r_s = tr_core::UnifiedRandom::new(seed);
+            let e_s = crate::emotes::pick_npc_emote(&mut r_s, &probe_s, 1, Some(0));
+            let probe_p = crate::emotes::NpcEmoteProbe {
+                player: partner_player,
+                ..probe_s
+            };
+            let mut r_p = tr_core::UnifiedRandom::new(seed);
+            let e_p = crate::emotes::pick_npc_emote(&mut r_p, &probe_p, 1, Some(0));
+            if e_s != e_p {
+                chosen = Some((seed, e_s, e_p));
+                break;
+            }
+        }
+        let (seed, e_speaker, e_partner) = chosen.expect("some seed distinguishes the probes");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
+        let fx = town_pose_fx_tail_with_partner(
+            &npcs[0], 0, 0, &mut rng, &mut dust, &dctx, &mut gore, &world, &npcs,
+            &emote_player, Some(&partner_player), false, false, 0.0,
+        );
+        assert_eq!(fx.bubbles, vec![(e_partner, 1, 90)], "partner-anchored probe");
+        // The legacy wrapper keeps the speaker fallback until the live caller
+        // (world_sim/npcs.rs) supplies the partner view.
+        let mut rng_w = tr_core::UnifiedRandom::new(seed);
+        let mut dust_w = tr_core::particles::DustPool::new();
+        let mut gore_w = tr_core::gore::GorePool::new();
+        let fx_w = town_pose_fx_tail(
+            &npcs[0], 0, 0, &mut rng_w, &mut dust_w, &dctx, &mut gore_w, &world, &npcs,
+            &emote_player, false, false, 0.0,
+        );
+        assert_eq!(fx_w.bubbles, vec![(e_speaker, 1, 90)], "fallback speaker probe");
     }
 }

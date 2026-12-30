@@ -94,8 +94,9 @@
 //! # Numeric conventions
 //!
 //! `MathHelper.Lerp(a,b,t) = a + (b-a)*t` (`:1827`,`:1877`). XNA
-//! `Vector2.Normalize` divides by the length with NO zero guard (`:891`,`:918`,`:2173`); the
-//! port mirrors that (`v / v.length()`), not glam's `normalize_or_zero`.
+//! `Vector2.Normalize` uses `inv = 1f / (float)Math.Sqrt(X*X+Y*Y)` then
+//! reciprocal multiplies, with NO zero guard (`:891`,`:918`,`:2173`); the port
+//! mirrors that (`xna_normalize`), not glam's `normalize_or_zero`.
 //! `rotation++`/`--` are `+= 1.0`/`-= 1.0` (the C# `float` field). The
 //! `1.0050251f` / `0.0043982295f` literals are transcribed verbatim.
 
@@ -189,10 +190,12 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// XNA `Vector2.Normalize` — divide by the length, NO zero guard (`:2173`).
+/// XNA `Vector2.Normalize` — `inv = 1f / (float)Math.Sqrt(X*X + Y*Y)`, then
+/// `X *= inv; Y *= inv`; NO zero guard (`:2173`).
 #[inline]
 fn xna_normalize(v: Vec2) -> Vec2 {
-    v / v.length()
+    let inv = 1.0 / xna_length(v);
+    Vec2::new(v.x * inv, v.y * inv)
 }
 
 /// XNA `Vector2.Length`: `X*X + Y*Y` in f32, `Math.Sqrt` in double, cast to
@@ -1346,7 +1349,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     .copied()
                     .unwrap_or(Vec2::new(10.0, 21.0));
                 let mut vector6 = d.position - center;
-                let num79 = 100.0 - vector6.length();
+                let num79 = 100.0 - xna_length(vector6);
                 if num79 > 0.0 {
                     d.scale -= num79 * 0.0015;
                 }
@@ -3325,5 +3328,39 @@ mod tests {
             d.fade_in = 0.0;
         }
         assert!(saw_child, "a 159 gravity child spawned and drained noGravity");
+    }
+
+    /// C1069 — Dust 235's homing radius reads XNA `Vector2.Length`
+    /// (`Dust.cs:2167`): `(float)Math.Sqrt(X*X + Y*Y)` in double, not glam's
+    /// f32 `Vec2::length`.
+    #[test]
+    fn a5_c1069_type_235_radius_uses_xna_double_sqrt_length() {
+        let samples = [
+            Vec2::new(-177.379_455_566_406_25, -166.051_208_496_093_75),
+            Vec2::new(80.0, 0.0),
+            Vec2::new(3.0, 4.0),
+            Vec2::new(-12.5, 7.25),
+        ];
+        for v in samples {
+            let expected = ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+            assert_eq!(xna_length(v).to_bits(), expected.to_bits(), "v={v:?}");
+        }
+    }
+
+    /// C1070 — XNA `Vector2.Normalize` (`Dust.cs:2173`) is reciprocal multiply
+    /// by `1f / (float)Math.Sqrt(X*X + Y*Y)`, not component division.
+    #[test]
+    fn a5_c1070_xna_normalize_uses_reciprocal_multiply() {
+        let v = Vec2::new(-177.379_455_566_406_25, -166.051_208_496_093_75);
+        let len = xna_length(v);
+        let inv = 1.0 / len;
+        let expected = Vec2::new(v.x * inv, v.y * inv);
+        let got = xna_normalize(v);
+        assert_eq!(got.x.to_bits(), expected.x.to_bits());
+        assert_eq!(got.y.to_bits(), expected.y.to_bits());
+        // Pin the vector where component division differs by 1 ulp in Y.
+        assert_eq!(got.y.to_bits(), 0xbf2e_f403_u32);
+        // Zero passes through without a guard (NaN), matching XNA.
+        assert!(xna_normalize(Vec2::ZERO).x.is_nan());
     }
 }

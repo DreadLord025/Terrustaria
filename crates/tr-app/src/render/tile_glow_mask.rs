@@ -594,12 +594,10 @@ pub(crate) fn draw_glow_mask(
 ) -> u32 {
     let mut pushed = 0;
     // Every quad of a plan shares one `Main.tileGlowMask[type]` mask (the
-    // 129 ring's four copies and the slope ladder are the same sheet), so the
-    // `Glow_{mask}` name is built once instead of once per quad.
-    let glow_name = plan.quads().iter().find_map(|q| match q.sheet {
-        GlowMaskSheet::Glow(mask) => Some(format!("Glow_{mask}")),
-        GlowMaskSheet::Tile => None,
-    });
+    // 129 ring's four copies and the slope ladder are the same sheet); the
+    // numeric mask goes straight to the static `Glow_{mask}` name table
+    // (`tile_glow::glow_mask_uv`), with no per-cell `format!` heap String
+    // (A5-C0470 / `TileDrawing.cs:1198-1201`).
     for q in plan.quads() {
         let [sx, sy, sw, sh] = q.src;
         if sw <= 0 || sh <= 0 {
@@ -610,10 +608,19 @@ pub(crate) fn draw_glow_mask(
         // the `-2`/129/429/445 arms keep the painted TILE sheet
         // (`GetTileDrawTexture`), so only those carry the paint shader.
         let (uv, paint) = match q.sheet {
-            GlowMaskSheet::Glow(_) => (
-                glow_name
-                    .as_deref()
-                    .and_then(|n| lookups.glow_uv(n, sx, sy, sw as u32, sh as u32)),
+            GlowMaskSheet::Glow(mask) => (
+                if mask < 0 {
+                    None
+                } else {
+                    crate::render::tile_glow::glow_mask_uv(
+                        lookups,
+                        mask as u16,
+                        sx,
+                        sy,
+                        sw as u32,
+                        sh as u32,
+                    )
+                },
                 0,
             ),
             GlowMaskSheet::Tile => {
@@ -950,5 +957,34 @@ mod tests {
             (noise[0] - ((tr_core::UnifiedRandom::new(0).next_double() * 2.0 - 1.0) as f32)).abs()
                 < 1e-7
         );
+    }
+
+    /// A5-C0470 / `TileDrawing.cs:1198-1201`: `draw_glow_mask` resolves the
+    /// numeric `TextureAssets.GlowMask[mask]` index through the static
+    /// `Glow_{mask}` name table — no per-cell `format!` String allocation.
+    #[test]
+    fn a5_c0470_draw_glow_mask_avoids_format_per_tile() {
+        let src = include_str!("tile_glow_mask.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw_glow_mask(").unwrap();
+        let rest = &src[at..];
+        let body = &rest[..rest.find("\n}\n").unwrap()];
+        assert!(
+            !body.contains(&["format", "!("].concat()),
+            "draw_glow_mask must not format Glow_ names per plan/tile"
+        );
+        assert!(
+            body.contains("glow_mask_uv("),
+            "draw_glow_mask resolves the mask through the numeric helper"
+        );
+        // Every tileGlowMask record has a static literal name ready.
+        for &(_, mask) in tr_core::glowmask::TILE_GLOW_RECORDS {
+            if mask >= 0 {
+                assert_eq!(
+                    crate::render::tile_glow::glow_sheet_name(mask as u16),
+                    Some(format!("Glow_{mask}").as_str()),
+                    "record mask {mask}"
+                );
+            }
+        }
     }
 }

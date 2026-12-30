@@ -173,7 +173,9 @@ fn vanilla_rules() -> &'static FishDropRuleList {
 /// `UpdateProjectiles` stream (`Main.cs:17775`). `chums_at` is the pool's
 /// last-frame chum book (`GetChumsInLocation`, the W4-d17 doc-sweep — the
 /// pond scan sums it into `chums_in_water`, `:21603`). Returns `true` when the
-/// slot is still active (the caller integrates movement only for a live slot).
+/// caller must schedule movement — always, including the kill tick: C#
+/// `Update` runs `HandleMovement` after `AI()` and only then checks `!active`
+/// (`:17025-17040`).
 pub(crate) fn bobber_step(
     p: &mut Projectile,
     world: &World,
@@ -208,14 +210,18 @@ pub(crate) fn bobber_step(
         || inputs.pulley
         || inputs.dead;
     if kill {
+        // `:54605-54606` — `Kill(); return;` exits AI() only: `Update` still
+        // runs `HandleMovement` on the death tick (`:17025`), so the caller
+        // must still schedule movement (return true) even though the slot is
+        // inactive.
         p.active = false;
         p.time_left = 0;
-        return false;
+        return true;
     }
     let Some((pcx, pcy)) = owner else {
         p.active = false;
         p.time_left = 0;
-        return false;
+        return true;
     };
     // `:54609-54616` — a reeled catch clears localAI[1] + splashes.
     if p.ai[1] > 0.0 && p.local_ai[1] != 0.0 {
@@ -250,9 +256,10 @@ pub(crate) fn bobber_step(
         let mut dy = pcy - cy;
         let mut dist = (dx * dx + dy * dy).sqrt();
         if dist > 3000.0 {
+            // `:54643-54645` — `Kill()` does NOT return: the velocity lerp /
+            // rotation and the hitbox intersect below still run on this tick.
             p.active = false;
             p.time_left = 0;
-            return false;
         }
         // `:54647-54651` — the velocity lerp toward the owner at 15.9/dist.
         dist = 15.9 / dist;
@@ -283,8 +290,9 @@ pub(crate) fn bobber_step(
         {
             p.active = false;
             p.time_left = 0;
-            return false;
         }
+        // Return true: `Update` runs HandleMovement before `if (!active) return`
+        // (`:17025-17040`), even when the reel/hitbox killed the slot.
         return true;
     }
     // `:54659-54667` — the cast state: the rotation faces the owner, and a
@@ -791,16 +799,19 @@ mod tests {
         let mut ins = inputs();
         let mut p = bobber(100.0, 100.0);
         ins.held_pole_power = 0;
-        assert!(!bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
+        assert!(bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
         assert!(!p.active);
+        assert_eq!(p.time_left, 0);
         // The shoot mismatch kills a plain bobber but not a glow one.
         let mut p = bobber(100.0, 100.0);
         ins.held_pole_power = 5;
         ins.held_shoot = 999;
-        assert!(!bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
+        assert!(bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
+        assert!(!p.active);
         let mut g = bobber(100.0, 100.0);
         g.kind = 986;
         assert!(bobber_step(&mut g, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
+        assert!(g.active);
     }
 
     #[test]
@@ -816,10 +827,11 @@ mod tests {
         assert!(bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
         assert!(p.vel.x < 0.0, "pulled toward the owner at -x");
         assert!(!p.tile_collide);
-        // Owner on top of the bobber: the intersect kills.
+        // Owner on top of the bobber: the intersect kills (movement still
+        // scheduled on the death tick, `Projectile.cs:17025-17040`).
         let mut p2 = bobber(100.0, 100.0);
         p2.ai[0] = 1.0;
-        assert!(!bobber_step(&mut p2, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
+        assert!(bobber_step(&mut p2, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0));
         assert!(!p2.active);
     }
 
@@ -1232,6 +1244,49 @@ mod tests {
                 }
             )),
             "the entry splash fires from the pre-move wet_block"
+        );
+    }
+
+    /// C0913 — `Projectile.cs:17025-17040, 54603-54606, 54643-54657`: the
+    /// bobber's kill paths must not cancel `HandleMovement` on the death tick,
+    /// and the `> 3000` reel branch still runs its velocity lerp + rotation
+    /// after `Kill()`.
+    #[test]
+    fn a5_c0913_bobber_kill_tick_still_schedules_movement() {
+        let w = world();
+        let mut rng = FastRandom::new(1);
+        let ins = inputs();
+        // Kill gate (`:54603-54606`): slot dies, movement still scheduled.
+        let mut p = bobber(100.0, 100.0);
+        let mut dead = ins;
+        dead.dead = true;
+        assert!(
+            bobber_step(&mut p, &w, Some((100.0, 100.0)), &dead, &mut rng, &|_, _| 0),
+            "movement is still scheduled on the kill tick"
+        );
+        assert!(!p.active, "the kill gate deactivates the slot");
+        assert_eq!(p.time_left, 0);
+        // Reel distance > 3000 (`:54643-54652`): Kill() does not return, so
+        // the velocity lerp and rotation are still written.
+        let mut p = bobber(100.0, 100.0);
+        p.ai[0] = 1.0;
+        p.vel = glam::Vec2::ZERO;
+        let owner = (3100.0 + 107.0, 107.0);
+        assert!(
+            bobber_step(&mut p, &w, Some(owner), &ins, &mut rng, &|_, _| 0),
+            "movement is still scheduled after the >3000 Kill"
+        );
+        assert!(!p.active, ">3000 kills the bobber");
+        assert_eq!(p.time_left, 0);
+        assert!(
+            (p.vel.x - 1.59).abs() < 1e-3,
+            "velocity lerp still ran after Kill: {:?}",
+            p.vel
+        );
+        assert!(
+            (p.rot - 1.57).abs() < 1e-3,
+            "rotation still written after Kill: {}",
+            p.rot
         );
     }
 }

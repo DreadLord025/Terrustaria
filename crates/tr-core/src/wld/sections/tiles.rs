@@ -34,6 +34,13 @@ pub struct WireBits {
     pub yellow: bool,
 }
 
+/// Wire bit masks of the per-tile wire snapshot (`wire_grid`) — the same
+/// order as [`crate::wiring::WireState::write_in_bounds`]'s colour passes.
+const WIRE_RED: u8 = 1;
+const WIRE_BLUE: u8 = 2;
+const WIRE_GREEN: u8 = 4;
+const WIRE_YELLOW: u8 = 8;
+
 impl WireBits {
     /// The four colours of the tile at (x, y) as the world's wire table holds
     /// them.
@@ -62,6 +69,59 @@ impl WireBits {
     }
 }
 
+/// C0650 — per-tile wire bits for the whole save, indexed by [`World::index`]:
+/// bit 0 red, bit 1 blue, bit 2 green, bit 3 yellow. The C# reads these bits
+/// straight out of `sTileHeader`/`bTileHeader` (`Tile.cs:155-197`, `:437-452`,
+/// `:623-672`); the port's sparse `World.wires` sets answer through four
+/// `HashSet` probes per tile. Building this dense snapshot once per `write()`
+/// from the table's own `write_in_bounds` stream (the shape `WireState::read`
+/// consumes, only in-bounds cells) replaces the per-tile/per-RLE-probe hashing
+/// with one array read. Empty when the world carries no in-bounds wire, so an
+/// unwired world pays no grid allocation at all.
+fn wire_grid(world: &World) -> Vec<u8> {
+    let mut buf = Writer::new();
+    world.wires.write_in_bounds(&mut buf, world.width, world.height);
+    let bytes = buf.into_inner();
+    let mut r = crate::binio::Reader::new(&bytes);
+    let mut cells: Vec<(usize, u8)> = Vec::new();
+    for mask in [WIRE_RED, WIRE_BLUE, WIRE_GREEN, WIRE_YELLOW] {
+        let Some(count) = r.u32() else {
+            break;
+        };
+        for _ in 0..count {
+            let (Some(x), Some(y)) = (r.i32(), r.i32()) else {
+                break;
+            };
+            if x >= 0 && y >= 0 && x < world.width && y < world.height {
+                cells.push((world.index(x, y), mask));
+            }
+        }
+    }
+    if cells.is_empty() {
+        return Vec::new();
+    }
+    let mut grid = vec![0u8; world.tiles.len()];
+    for (idx, mask) in cells {
+        if let Some(slot) = grid.get_mut(idx) {
+            *slot |= mask;
+        }
+    }
+    grid
+}
+
+/// The wire colours of tile `idx` from the [`wire_grid`] snapshot (all false
+/// when the snapshot is empty).
+#[inline]
+fn wire_bits(grid: &[u8], idx: usize) -> WireBits {
+    let b = grid.get(idx).copied().unwrap_or(0);
+    WireBits {
+        red: b & WIRE_RED != 0,
+        blue: b & WIRE_BLUE != 0,
+        green: b & WIRE_GREEN != 0,
+        yellow: b & WIRE_YELLOW != 0,
+    }
+}
+
 pub fn implemented() -> bool {
     true
 }
@@ -69,13 +129,14 @@ pub fn implemented() -> bool {
 /// Ports `SaveWorldTiles:1450-1630`: one record per (tile, run) pair, columns
 /// in order, RLE counts one or two bytes.
 pub fn write(w: &mut Writer, world: &World) {
+    let wires = wire_grid(world);
     for x in 0..world.width {
         let mut y = 0;
         while y < world.height {
             let idx = world.index(x, y);
             let tile = world.tiles[idx];
             let extras = world.extras_at(idx);
-            y += write_tile_record(w, world, x, y, tile, extras);
+            y += write_tile_record(w, world, x, y, tile, extras, &wires);
         }
     }
 }
@@ -83,7 +144,15 @@ pub fn write(w: &mut Writer, world: &World) {
 /// Writes one tile's record (header chain + payload + RLE count) and returns
 /// how many rows it covers: the tile itself plus its identical run below
 /// (`SaveWorldTiles:1600-1608`'s `while` loop advancing `num2`).
-fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, extras: u8) -> i32 {
+fn write_tile_record(
+    w: &mut Writer,
+    world: &World,
+    x: i32,
+    y: i32,
+    tile: Tile,
+    extras: u8,
+    wire_grid: &[u8],
+) -> i32 {
     // `WorldFile.cs:1452-1461`: the C# keeps one `byte[] array = new byte[16]`
     // outside the loops, the payload starts at index 4 (`num3`) and the header
     // chain is filled backwards from index 3 (`num5`). The port reuses one
@@ -158,7 +227,7 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
 
     // WorldFile.cs:1533-1544: the three `sTileHeader` wire colours —
     // `wire()` 0x02, `wire2()` 0x04, `wire3()` 0x08.
-    let wires = WireBits::at(world, x, y);
+    let wires = wire_bits(wire_grid, world.index(x, y));
     if wires.red {
         b2 |= 0x02;
     }
@@ -221,7 +290,7 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
         let next_idx = world.index(x, next);
         let next_tile = world.tiles[next_idx];
         let next_extras = world.extras_at(next_idx);
-        let next_wires = WireBits::at(world, x, next);
+        let next_wires = wire_bits(wire_grid, next_idx);
         if !encoded_same(
             &tile,
             extras,
@@ -395,5 +464,65 @@ mod tests {
         write(&mut w, &world);
         // One record: active header, kind 3, the two frame shorts (`:1482-1492`).
         assert_eq!(w.into_inner(), vec![0x02, 3, 90, 0, 18, 0]);
+    }
+
+    /// C0650 — the save encodes the four wire colours from the one-shot
+    /// `wire_grid` snapshot (red/blue/green on the second header byte, yellow
+    /// on the third) and the RLE probe reads the same snapshot: an identical
+    /// run merges, a prop change breaks the run.
+    #[test]
+    fn a5_c0650_write_wire_grid_matches_wire_bits_and_rle() {
+        let mut world = World::new("T".into(), 1, 3);
+        for y in 0..3 {
+            world.wires.set(0, y, WireColor::Red, true);
+        }
+        let mut w = Writer::new();
+        write(&mut w, &world);
+        // One 3-tile run: b = run-in-byte 0x40 | chain bit 0x01, b2 = red
+        // 0x02, RLE count 2.
+        assert_eq!(w.into_inner(), vec![0x41, 0x02, 0x02]);
+
+        // Middle tile becomes blue only: every row is now its own record and
+        // the header follows the snapshot (red 0x02, blue 0x04, red 0x02).
+        world.wires.set(0, 1, WireColor::Red, false);
+        world.wires.set(0, 1, WireColor::Blue, true);
+        let mut w = Writer::new();
+        write(&mut w, &world);
+        assert_eq!(
+            w.into_inner(),
+            vec![0x01, 0x02, 0x01, 0x04, 0x01, 0x02],
+            "a wire change inside the RLE probe is visible"
+        );
+
+        // Yellow rides b3 (header byte 0x20), green b2 byte 0x08, and cells
+        // outside the grid never produce a record.
+        world.wires.set(0, 2, WireColor::Red, false);
+        world.wires.set(0, 2, WireColor::Yellow, true);
+        world.wires.set(0, 2, WireColor::Green, true);
+        world.wires.set(-1, 0, WireColor::Red, true);
+        let mut w = Writer::new();
+        write(&mut w, &world);
+        let out = w.into_inner();
+        assert_eq!(
+            &out[out.len() - 3..],
+            &[0x01, 0x09, 0x20],
+            "b = 0x01, b2 = chain 0x01 | green 0x08, b3 = yellow 0x20"
+        );
+        assert!(
+            WireBits::at(&world, 0, 2).green && WireBits::at(&world, 0, 2).yellow,
+            "the table itself still answers"
+        );
+    }
+
+    /// C0650 — the per-tile save path reads the `wire_grid` snapshot, never
+    /// the sparse `HashSet` table (`WireBits::at` has no caller in `write`).
+    #[test]
+    fn a5_c0650_write_path_has_no_wire_table_probes() {
+        let src = include_str!("tiles.rs");
+        let needle = ["WireBits::", "at(world"].concat();
+        assert!(
+            !src.contains(&needle),
+            "write/write_tile_record must read wire_grid, not WireBits::at"
+        );
     }
 }

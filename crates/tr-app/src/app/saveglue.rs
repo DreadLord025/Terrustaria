@@ -291,6 +291,46 @@ fn rolling_backups(
     Ok(())
 }
 
+/// C0223 (AUDIT-5) — keeps `<path>.plr.bak` out of
+/// `read_player_file_with_rng`'s reach while a SAVE reads the old `.plr` as
+/// its preserved-row base. That reader owns `Player.GetFileData`'s LOAD-time
+/// `.bak` promotion (`Player.cs:56600-56602`); on a save a corrupt `.plr`
+/// must not swap the stale backup in as a side effect (`InternalSavePlayerFile`
+/// only copies the old file to `.bak`, `:55453-55456`). `Drop` restores the
+/// backup before `write_player_file` runs.
+struct BackupHold {
+    paths: Option<(std::path::PathBuf, std::path::PathBuf)>,
+}
+
+impl BackupHold {
+    fn take(path: &std::path::Path) -> Self {
+        let bak = crate::player_file::backup_path(path);
+        if !bak.exists() {
+            return Self { paths: None };
+        }
+        let mut tmp = bak.as_os_str().to_os_string();
+        tmp.push(".savehold");
+        let tmp = std::path::PathBuf::from(tmp);
+        if std::fs::rename(&bak, &tmp).is_ok() {
+            Self {
+                paths: Some((bak, tmp)),
+            }
+        } else {
+            Self { paths: None }
+        }
+    }
+}
+
+impl Drop for BackupHold {
+    fn drop(&mut self) {
+        if let Some((bak, tmp)) = self.paths.take() {
+            if let Err(e) = std::fs::rename(&tmp, &bak) {
+                log::warn!("could not restore {}: {e}", bak.display());
+            }
+        }
+    }
+}
+
 impl App {
     /// `WorldGen.saveToonWhilePlaying` (`Main.cs:20028`/:20042, the client
     /// 5-min toon save): achievements + the explored map + the character `.plr`,
@@ -703,9 +743,18 @@ impl App {
                     // re-read the written bytes and validate them through the full
                     // parser; a broken write restores the previous world file, a
                     // good one rotates it into the `.bak` chain (S1-J-4, L6-1).
-                    finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
+                    // C0713: a false result (backup rotation failure / restore
+                    // write failure) aborts the save like the C# exception out of
+                    // `InternalSaveWorld` — sidecars are not written over it.
+                    if !finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
                         save::parse(b).is_ok()
-                    });
+                    }) {
+                        log::warn!(
+                            "save aborted: world validation/backup failed: {}",
+                            self.world_path.display()
+                        );
+                        return;
+                    }
                 }
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
@@ -792,9 +841,17 @@ impl App {
             let sections = self.wld_sections();
             match tr_core::wld::save(&self.world_path, &mut self.world, &sections) {
                 Ok(()) => {
-                    finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
+                    // C0713: same abort on a false finish result as the `.trwld`
+                    // arm above (the C# `InternalSaveWorld` exception shape).
+                    if !finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
                         tr_core::wld::parse(b).is_ok()
-                    });
+                    }) {
+                        log::warn!(
+                            "save aborted: world validation/backup failed: {}",
+                            self.world_path.display()
+                        );
+                        return;
+                    }
                 }
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
@@ -904,9 +961,35 @@ impl App {
         // The existing file's stats/inventory halves are preserved (the
         // port's writer is the created-character one); only the
         // research/powers fields are refreshed from the live state.
-        // A01-0059: the re-read draws a rejected-prefix re-roll on the shared
-        // `Main.rand` (`rngs.global()`), like the C# `LoadPlayer`.
-        let read = crate::player_file::read_player_file_with_rng(&path, self.rngs.global());
+        // C0223 (AUDIT-5): C# `InternalSavePlayerFile` serialises the live
+        // `Player` (`Player.cs:55440-55471`); it never re-reads the `.plr`
+        // and never draws `Main.rand` on save. The port's base read only
+        // supplies the preserved rows the live App does not model, so:
+        // - a missing `.plr` must not hit the reader (which would promote a
+        //   stale `.plr.bak` over it as a save side effect);
+        // - the read gets a local deterministic stream, so a rejected saved
+        //   prefix cannot advance the shared `Main.rand` on every save
+        //   (load-time re-rolls stay on the load path, A01-0059).
+        // TODO(cross-file): cache the loaded `PlayerFile` on `App`
+        // (`app/mod.rs` / `apply_loaded_character`) and use that snapshot here
+        // instead of touching the disk at all.
+        let backup_hold = if path.exists() {
+            BackupHold::take(&path)
+        } else {
+            BackupHold { paths: None }
+        };
+        let read = if path.exists() {
+            let mut local_rng = tr_core::UnifiedRandom::new(0);
+            crate::player_file::read_player_file_with_rng(&path, &mut local_rng)
+        } else {
+            Err(crate::player_file::PlayerFileError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "player file not created yet",
+            )))
+        };
+        // Restore the old `.bak` BEFORE the write re-copies the old `.plr`
+        // into it (`write_player_file`).
+        drop(backup_hold);
         let mut file = match read {
             Ok(f) => crate::player_file::PlayerFileWrite {
                 // W4-f44 SEAL: the whole read `.plr` rides the re-save so the
@@ -1017,15 +1100,15 @@ impl App {
             {
                 crate::player_file::PlayerFileWrite::default()
             }
-            // The C# serialises the already-loaded `Player` and never re-reads
-            // the file (`Player.cs:55440-55471`), so a re-read failure is not a
-            // vanilla path. `write_player_file` keeps the old bytes as `.bak`,
-            // but a silent `Default` fallback would still replace a
-            // corrupt-but-present character; leave the file and its `.bak`
-            // untouched for the next load's `.bak` promotion.
+            // C0223 (AUDIT-5): C# saves the already-loaded `Player` and never
+            // re-reads the file (`Player.cs:55440-55471`), so a re-read
+            // failure is not a vanilla path. A silent skip would lose the
+            // whole session's progress; fall back to the created-character
+            // base and still write the LIVE fields over it (the error is
+            // logged, and `write_player_file` keeps the old bytes as `.bak`).
             Err(e) => {
                 log::error!("could not re-read {} before saving: {e}", path.display());
-                return;
+                crate::player_file::PlayerFileWrite::default()
             }
         };
         file.name = name;
@@ -1690,16 +1773,33 @@ impl App {
                     log::warn!("map folder create failed: {e}");
                 }
                 let vanilla = folder.join(format!("{name}.map"));
-                if let Err(e) = map.save_map(&self.world, &vanilla) {
-                    log::warn!("map save failed: {e}");
-                    crash_log(&e);
-                }
+                // C0712: one revision bump per `save_map` call, like the single
+                // C# `MapHelper.SaveMap` -> `IncrementAndWrite` (`MapHelper.cs:
+                // 3039`, `:3079`). The vanilla write increments the in-memory
+                // metadata once; the port-only K5-7 world-stem carrier below is
+                // then a byte copy of that freshly written file (same revision,
+                // same favourite bit) instead of a second `save_map` call that
+                // bumped the counter again.
+                let vanilla_ok = match map.save_map(&self.world, &vanilla) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!("map save failed: {e}");
+                        crash_log(&e);
+                        false
+                    }
+                };
                 // K5-7: the listing cannot parse the v6 ids from its 8 KiB
                 // header slice, so the world-stem sidecar is also written as
                 // the `has_been_played` carrier (documented port stand-in).
                 let stem = persist::map_path_for_player(&self.world_path, player);
                 if stem != vanilla {
-                    if let Err(e) = map.save_map(&self.world, &stem) {
+                    if vanilla_ok {
+                        tr_core::save::remove_read_only(&stem);
+                        if let Err(e) = std::fs::copy(&vanilla, &stem) {
+                            log::warn!("map save failed: {e}");
+                            crash_log(&e);
+                        }
+                    } else if let Err(e) = map.save_map(&self.world, &stem) {
                         log::warn!("map save failed: {e}");
                         crash_log(&e);
                     }
@@ -5009,5 +5109,211 @@ mod chest_save_tests {
         assert_eq!(back.name, "B", "B's .plr keeps its own name");
         assert_eq!(back.difficulty, 0, "B's difficulty is not overwritten by A's draft");
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0223 (AUDIT-5): saving must not silently drop the session when the
+    /// old `.plr` cannot be re-read — C# serialises the already-loaded
+    /// `Player` (`Player.cs:55440-55471`); the live fields still land over the
+    /// created-character base and the corrupt bytes are kept as `.bak`.
+    #[test]
+    fn a5_c0223_save_keeps_progress_when_plr_is_unreadable() {
+        let dir = scratch("c0223-corrupt");
+        let bound = dir.join("Broken.plr");
+        std::fs::write(&bound, b"not a player file").expect("seed corrupt bytes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.player_name = "Broken".into();
+        if let Some(p) = app.player.as_mut() {
+            p.hp = 77;
+        }
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound)
+            .expect("the live save replaced the unreadable file");
+        assert_eq!(back.name, "Broken");
+        assert_eq!(back.life, 77, "the session's live life was written");
+        assert!(
+            crate::player_file::backup_path(&bound).exists(),
+            "the old corrupt bytes stay in .bak"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0223 (AUDIT-5): a rejected saved prefix in the old `.plr` must not
+    /// draw `Main.rand` on every save (`Player.Serialize` never loads or
+    /// re-rolls prefixes; that draw belongs to `LoadPlayer` only).
+    #[test]
+    fn a5_c0223_save_does_not_advance_global_rng_on_rejected_prefix() {
+        use tr_core::UnifiedRandom;
+        let kind = 3507u16;
+        let rejected = (1u8..=120)
+            .find(|&p| {
+                let mut rng = UnifiedRandom::new(1234);
+                let before = rng.clone();
+                let _ = crate::prefix::apply_loaded_prefix(kind, p, &mut rng);
+                rng != before
+            })
+            .expect("a prefix rejected by the sword");
+        let dir = scratch("c0223-rng");
+        let bound = dir.join("Prefix.plr");
+        let mut seeded = crate::player_file::PlayerFileWrite {
+            name: "Prefix".into(),
+            ..Default::default()
+        };
+        seeded.inventory[0] = (kind as i32, 1, rejected);
+        crate::player_file::write_player_file(&bound, &seeded).expect("seed .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.player = None; // no live block: the read base would be written back
+        app.player_name = "Prefix".into();
+        *app.rngs.global() = UnifiedRandom::new(424242);
+        let before = app.rngs.global().clone();
+        app.save_player_plr();
+        assert_eq!(
+            *app.rngs.global(),
+            before,
+            "saving must not draw Main.rand for a rejected saved prefix"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0223 (AUDIT-5): a missing `.plr` with a stale `.plr.bak` is a first
+    /// save, not a load — the save must not promote/consume the `.bak` as a
+    /// side effect of re-reading the file (`Player.cs:55453-55456` copies the
+    /// old file to `.bak` only when it exists).
+    #[test]
+    fn a5_c0223_missing_plr_does_not_promote_backup_on_save() {
+        let dir = scratch("c0223-missing-bak");
+        let bound = dir.join("Fresh.plr");
+        let bak = crate::player_file::backup_path(&bound);
+        let backup = crate::player_file::PlayerFileWrite {
+            name: "Backup".into(),
+            life: 222,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bak, &backup).expect("stale .bak writes");
+        let bak_bytes = std::fs::read(&bak).expect("bak bytes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.player = None;
+        app.player_name = "Fresh".into();
+        app.save_player_plr();
+        assert_eq!(
+            std::fs::read(&bak).expect("bak still present"),
+            bak_bytes,
+            "save must leave the stale .bak untouched"
+        );
+        let back = crate::player_file::read_player_file(&bound).expect("fresh .plr reads");
+        assert_eq!(back.name, "Fresh");
+        assert_eq!(back.life, 100, "first save uses the fresh base, not the .bak");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0223 (AUDIT-5): a corrupt `.plr` must not promote its stale `.bak` as
+    /// a save side effect (`Player.GetFileData`'s `.bak` promotion is a LOAD
+    /// step; `InternalSavePlayerFile` copies the old `.plr` to `.bak`). The
+    /// live save still lands instead of aborting silently.
+    #[test]
+    fn a5_c0223_corrupt_plr_save_does_not_promote_backup() {
+        let dir = scratch("c0223-corrupt-bak");
+        let bound = dir.join("Corrupt.plr");
+        let bak = crate::player_file::backup_path(&bound);
+        let backup = crate::player_file::PlayerFileWrite {
+            name: "Backup".into(),
+            life: 222,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bak, &backup).expect("stale .bak writes");
+        std::fs::write(&bound, b"corrupt-bytes").expect("seed corrupt .plr");
+        let corrupt_bytes = std::fs::read(&bound).expect("corrupt bytes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.player = None;
+        app.player_name = "Live".into();
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("live save is readable");
+        assert_eq!(back.name, "Live");
+        assert_eq!(back.life, 100, "the stale .bak was not promoted as the base");
+        assert_eq!(
+            std::fs::read(&bak).expect("bak bytes"),
+            corrupt_bytes,
+            "InternalSavePlayerFile copies the previous .plr bytes into .bak"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0712: one `save_map` call increments the map-file revision ONCE (the
+    /// single C# `IncrementAndWrite`, `MapHelper.cs:3079`); the K5-7 world-stem
+    /// carrier mirrors the vanilla bytes and shares the same revision.
+    #[test]
+    fn a5_c0712_save_map_increments_revision_once() {
+        let dir = scratch("a5-c0712-map-rev");
+        let mut app =
+            crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.settings.map_enabled = true;
+        app.world_path = dir.join("RevWorld.wld");
+        app.world.world_id = 4242;
+        app.world.generator_version = 0;
+        let player = dir.join("Players").join("Alice.plr");
+        app.play_player = Some(player.clone());
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.save_map();
+        let vanilla = tr_core::map::vanilla_map_paths(&player, 4242, 0, &app.world.unique_id)
+            .into_iter()
+            .next()
+            .expect("a vanilla path candidate");
+        let stem = crate::persist::map_path_for_player(&app.world_path, &player);
+        assert_ne!(vanilla, stem, "the stem carrier is a distinct file");
+        let v = std::fs::read(&vanilla).expect("vanilla .map written");
+        let s = std::fs::read(&stem).expect("stem carrier written");
+        assert_eq!(v, s, "the K5-7 carrier is a byte copy of the vanilla .map");
+        let meta = |b: &[u8]| tr_core::map::read_map_metadata(b).expect("map metadata");
+        assert_eq!(meta(&v), (1, false), "first save: revision 1, not 2");
+        assert_eq!(meta(&s), (1, false), "carrier shares the single revision");
+        app.save_map();
+        let v2 = std::fs::read(&vanilla).expect("vanilla .map re-written");
+        assert_eq!(meta(&v2), (2, false), "second save: revision 2, not 4");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0713: `save_world` checks the `finish_world_write` result at both
+    /// format branches and aborts (returns) when the write did not validate or
+    /// the backup rotation failed, instead of discarding the bool.
+    #[test]
+    fn a5_c0713_save_world_checks_finish_world_write_result() {
+        let src = include_str!("saveglue.rs").replace("\r\n", "\n");
+        let at = src
+            .find("pub(crate) fn save_world(&mut self)")
+            .expect("save_world");
+        let end = src[at..]
+            .find("fn wld_sections(&mut self)")
+            .map(|i| at + i)
+            .expect("wld_sections follows save_world");
+        let body = &src[at..end];
+        assert_eq!(
+            body.matches("finish_world_write(").count(),
+            2,
+            "two world format call sites"
+        );
+        assert_eq!(
+            body.matches("if !finish_world_write(").count(),
+            2,
+            "both call sites check the result (C0713)"
+        );
     }
 }

@@ -125,9 +125,16 @@
 //!   `Collision.SolidCollision` rides `Player::solid_collision`.
 //! * The expert reflection + the stuff-cannon item spawns are
 //!   REQUESTS — the projectile/item passes own their draws.
-//! * `netMode` is the classic solo 0 (the port's session), the
-//!   `Main.netMode != 1` gates fold true; the client branches are
-//!   cited no-ops.
+//! * `Main.netMode` is read from the live NPC mirror (`NpcBuffs::net_mode`,
+//!   the style3/style59 convention — audit 5 c0324): every C#
+//!   `Main.netMode != 1` gate (the head strike hook `:82289`, state-0 wake
+//!   `:37905`, state-1 timer `:37915`, state-2 bail `:37925` and hop
+//!   `:37945`, attack roll `:37974`, state-3 timer `:38008`, state-4
+//!   dive/latch `:38045`/`:38056`, state-4.1 timer `:38080`, state-5 exit
+//!   `:38121`, state-6 exit `:38193`, state-8 cannon `:38223`) folds
+//!   `net_mode != 1`; a client (`1`) skips those RNG rolls, transitions and
+//!   requests while still running the deterministic motion (damping, the
+//!   `ai[]` increments, steers).
 //!
 //! See docs/ANALYSIS.md "The Big Mimics (W4-d32 aiStyle-87, code-only)".
 
@@ -346,18 +353,21 @@ fn shoot_item(npc: &Npc, env: &mut Style87Env<'_>, item_type: i32, out: &mut Sty
 /// after `AI()` (the outcome's flags) and drains the requests.
 pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87Outcome {
     let mut out = Style87Outcome::default();
+    // Audit 5 c0324 — `Main.netMode != 1` read from the NPC's stamped mirror
+    // (the style3/style59 convention; 0 solo/host, 1 client, 2 host).
+    let host = npc.buffs.net_mode != 1;
     // `NPC.cs:82289-82294` — `StrikeNPC_Inner`'s aiStyle-87 hook: a strike
-    // on a dormant mimic (`aiStyle == 87 && ai[0] == 0f`, `netMode != 1`
-    // folds true) flips `ai[0] = 1f`, `ai[1] = 0f`, `netUpdate = true`
-    // BEFORE `AI()` runs. The port's strike paths live in `npc.rs` (out of
-    // this module) and arm the one-tick `just_hit` flag (`NPC.cs:82258`,
-    // cleared at the update tail `:91755`), so the hook's write is folded
-    // here at the AI head — still before every state arm, so on the strike
-    // tick the state-1 arm's `ai[1]++` (`:37914`) is the only timer write
-    // and the state-0 arm (`TargetClosest()` at `:37903`, the facing it
-    // sets) never runs. c1132: when `npc.rs` grows the real hook, delete
-    // this fold and the `just_hit` term in the state-0 wake below.
-    if npc.just_hit && npc.ai[0] == 0.0 {
+    // on a dormant mimic (`netMode != 1 && aiStyle == 87 && ai[0] == 0f`)
+    // flips `ai[0] = 1f`, `ai[1] = 0f`, `netUpdate = true` BEFORE `AI()`
+    // runs. The port's strike paths live in `npc.rs` (out of this module)
+    // and arm the one-tick `just_hit` flag (`NPC.cs:82258`, cleared at the
+    // update tail `:91755`), so the hook's write is folded here at the AI
+    // head — still before every state arm, so on the strike tick the
+    // state-1 arm's `ai[1]++` (`:37914`) is the only timer write and the
+    // state-0 arm (`TargetClosest()` at `:37903`, the facing it sets)
+    // never runs. c1132: when `npc.rs` grows the real hook, delete this
+    // fold and the `just_hit` term in the state-0 wake below.
+    if host && npc.just_hit && npc.ai[0] == 0.0 {
         npc.ai[0] = 1.0;
         npc.ai[1] = 0.0;
         npc.net_update = true;
@@ -394,8 +404,8 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
         let (pcx, pcy) = candidate_center(p);
         let (cx, cy) = npc.center();
         let len = sqrt_f32(pcx - cx, pcy - cy);
-        // `Main.netMode != 1` folds true (the solo session).
-        if npc.vx != 0.0 || npc.vy > 100.0 || npc.just_hit || len < 80.0 {
+        // `:37905` — `Main.netMode != 1 && (...)`: a client never wakes.
+        if host && (npc.vx != 0.0 || npc.vy > 100.0 || npc.just_hit || len < 80.0) {
             // `:37907-37909` — `ai[0] = 1f; ai[1] = 0f; netUpdate = true`.
             // The C# writes `ai[1] = 0` unconditionally; a `justHit` wake
             // was already flipped to state 1 at the AI head (the
@@ -406,9 +416,10 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             npc.net_update = true;
         }
     } else if npc.ai[0] == 1.0 {
-        // `:37912-37921` — the awakening timer.
+        // `:37912-37921` — the awakening timer (`:37915` netMode gate: the
+        // client still increments `ai[1]` but never advances to state 2).
         npc.ai[1] += 1.0;
-        if npc.ai[1] > 36.0 {
+        if host && npc.ai[1] > 36.0 {
             npc.ai[0] = 2.0;
             npc.ai[1] = 0.0;
             npc.net_update = true;
@@ -419,7 +430,8 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             let p = target_of(npc, env.players);
             let (pcx, pcy) = candidate_center(p);
             let (cx, cy) = npc.center();
-            if sqrt_f32(pcx - cx, pcy - cy) > 600.0 {
+            // `:37925` — `Main.netMode != 1 &&` the >600 px bail.
+            if host && sqrt_f32(pcx - cx, pcy - cy) > 600.0 {
                 npc.ai[0] = 5.0;
                 npc.ai[1] = 0.0;
                 npc.ai[2] = 0.0;
@@ -440,7 +452,9 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             if !can_hit_player(npc, env, p) {
                 num1228 += 2.0;
             }
-            if npc.ai[1] > num1226 {
+            // `:37945` — `Main.netMode != 1 && ai[1] > num1299`: a client
+            // increments `ai[1]` (:37937) but never hops.
+            if host && npc.ai[1] > num1226 {
                 npc.ai[3] += 1.0;
                 if npc.ai[3] >= 3.0 {
                     npc.ai[3] = 0.0;
@@ -464,8 +478,9 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             }
         }
         npc.ai[2] += 1.0;
-        // `:37974-38001` — the attack roll (>210 as f64, grounded).
-        if (npc.ai[2] as f64) > 210.0 && npc.vy == 0.0 {
+        // `:37974-38001` — the attack roll (>210 as f64, grounded,
+        // `Main.netMode != 1`: no client draw, no state transition).
+        if host && (npc.ai[2] as f64) > 210.0 && npc.vy == 0.0 {
             match env.rng.next_max(3) {
                 0 => npc.ai[0] = 3.0,
                 1 => {
@@ -491,7 +506,8 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
         npc.dont_take_damage = true;
         out.dont_take_damage = true;
         npc.ai[1] += 1.0;
-        if npc.ai[1] >= 180.0 {
+        // `:38008` — `Main.netMode != 1 && ai[1] >= 180f`.
+        if host && npc.ai[1] >= 180.0 {
             npc.ai[0] = 2.0;
             npc.ai[1] = 0.0;
             npc.net_update = true;
@@ -523,7 +539,8 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             let (tx, ty2) = (nx * 8.0, ny * 8.0);
             npc.vx = (npc.vx * 4.0 + tx) / 5.0;
             npc.vy = (npc.vy * 4.0 + ty2) / 5.0;
-            if npc.ai[1] > 6.0 {
+            // `:38045` — `Main.netMode != 1 && ai[1] > 6f`.
+            if host && npc.ai[1] > 6.0 {
                 npc.ai[1] = 0.0;
                 npc.ai[0] = 4.1;
                 npc.ai[2] = 0.0;
@@ -532,10 +549,12 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
                 npc.net_update = true;
             }
         } else if (cx - pcx).abs() < 40.0 && cy < pcy - 300.0 {
-            // `:38054-38062` — the latch.
-            npc.ai[1] = 0.0;
-            npc.ai[2] = 1.0;
-            npc.net_update = true;
+            // `:38054-38062` — the latch (`:38056` `if (Main.netMode != 1)`).
+            if host {
+                npc.ai[1] = 0.0;
+                npc.ai[2] = 1.0;
+                npc.net_update = true;
+            }
         } else {
             // `:38063-38068` — the ×12 / 6-weight hover steer.
             let (nx, ny) = normalize_xna(dx, dy);
@@ -551,7 +570,8 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
         }
         if npc.y + npc.size().1 >= p.y || npc.vy <= 0.0 {
             npc.ai[1] += 1.0;
-            if npc.ai[1] > 10.0 {
+            // `:38080` — `Main.netMode != 1 && ai[1] > 10f`.
+            if host && npc.ai[1] > 10.0 {
                 npc.ai[0] = 2.0;
                 npc.ai[1] = 0.0;
                 npc.ai[2] = 0.0;
@@ -584,7 +604,8 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
         let mut dy = pcy - cy;
         dy -= 4.0;
         let len = sqrt_f32(dx, dy);
-        if len < 200.0 && !solid_collision(npc, env.world) {
+        // `:38121` — `Main.netMode != 1 && vector167.Length() < 200f &&`.
+        if host && len < 200.0 && !solid_collision(npc, env.world) {
             npc.ai[0] = 2.0;
             npc.ai[1] = 0.0;
             npc.ai[2] = 0.0;
@@ -649,8 +670,9 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
                 npc.vx = 8.0;
             }
         }
-        // `:38193-38200` — 3 hops grounded → back to the hop cycle.
-        if npc.ai[2] >= 3.0 && npc.vy == 0.0 {
+        // `:38193-38200` — 3 hops grounded → back to the hop cycle
+        // (`Main.netMode != 1`).
+        if host && npc.ai[2] >= 3.0 && npc.vy == 0.0 {
             npc.ai[0] = 2.0;
             npc.ai[1] = 0.0;
             npc.ai[2] = 0.0;
@@ -670,18 +692,22 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
         npc.alpha = npc.alpha.saturating_add(7);
         npc.vx *= 0.98;
     } else if npc.ai[0] == 8.0 {
-        // `:38215-38236` — the stuff cannon.
+        // `:38215-38236` — the stuff cannon. `vx *= 0.85` and `ai[1]++` are
+        // outside the gate; the exit / burst block is under `:38223`
+        // `if (Main.netMode != 1)`.
         npc.vx *= 0.85;
         npc.ai[1] += 1.0;
-        if !env.tenth_anniversary || npc.ai[1] >= 180.0 {
-            npc.ai[0] = 2.0;
-            npc.ai[1] = 0.0;
-            npc.net_update = true;
-        } else if npc.ai[1] % 20.0 == 0.0 {
-            // `AI_87_BigMimic_FireStuffCannonBurst` (`:45334-45341`).
-            for _ in 0..10 {
-                let item = ITEMS_FOR_STUFF_CANNON[env.rng.next_max(50) as usize];
-                shoot_item(npc, env, item, &mut out);
+        if host {
+            if !env.tenth_anniversary || npc.ai[1] >= 180.0 {
+                npc.ai[0] = 2.0;
+                npc.ai[1] = 0.0;
+                npc.net_update = true;
+            } else if npc.ai[1] % 20.0 == 0.0 {
+                // `AI_87_BigMimic_FireStuffCannonBurst` (`:45334-45341`).
+                for _ in 0..10 {
+                    let item = ITEMS_FOR_STUFF_CANNON[env.rng.next_max(50) as usize];
+                    shoot_item(npc, env, item, &mut out);
+                }
             }
         }
     }
@@ -1127,5 +1153,212 @@ mod tests {
             n.ai[2] = 0.0;
         }
         assert_eq!(rng.peek(), UnifiedRandom::new(87).peek(), "no draws");
+    }
+
+    /// Audit 5 c0324 — `Main.netMode != 1` gates of aiStyle 87 read the
+    /// NPC's stamped `NpcBuffs::net_mode` mirror: a client (`1`) skips the
+    /// host-only RNG rolls, state transitions and stuff-cannon requests
+    /// while still running the deterministic motion; the host (`0`) runs
+    /// the same states verbatim.
+    #[test]
+    fn a5_c0324_style87_client_skips_host_only_gates() {
+        let w = air();
+        let players = [cand(300.0, 100.0)];
+
+        // State 2: the attack roll (`:37974`) — client: no Next(3), no state
+        // change; host: one draw and a new state.
+        let mut rng_c = UnifiedRandom::new(87);
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 2.0;
+        n.ai[2] = 210.0;
+        n.target = 0;
+        let mut e = env(&w, &players, &mut rng_c);
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!(rng_c.peek(), UnifiedRandom::new(87).peek(), "client: no attack roll draw");
+        assert_eq!(n.ai[0], 2.0, "client: state stays 2");
+        assert_eq!(n.ai[2], 211.0, "client: ai[2]++ still runs (:37973)");
+        let mut rng_h = UnifiedRandom::new(87);
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 2.0;
+        nh.ai[2] = 210.0;
+        nh.target = 0;
+        let mut eh = env(&w, &players, &mut rng_h);
+        let _ = style87_step(&mut nh, 473, &mut eh);
+        assert_ne!(rng_h.peek(), UnifiedRandom::new(87).peek(), "host: the attack roll draws");
+        assert_ne!(nh.ai[0], 2.0, "host: the roll picks the next state");
+
+        // State 2 hop (`:37945`): client increments ai[1] but never hops.
+        let mut rng_c = UnifiedRandom::new(7);
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 2.0;
+        n.ai[1] = 45.0; // next grounded tick would hop
+        n.target = 0;
+        let mut e = env(&w, &players, &mut rng_c);
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!(n.ai[1], 46.0, "client: hop timer keeps counting");
+        assert_eq!(n.vy, 0.0, "client: no hop velocity");
+        assert_eq!(n.ai[3], 0.0, "client: no hop-cycle bump");
+
+        // State 1 (`:37915`): client timer never advances to state 2.
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 1.0;
+        n.ai[1] = 36.0;
+        let mut e = env(&w, &players, &mut rng);
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!((n.ai[0], n.ai[1]), (1.0, 37.0), "client: state 1 holds");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 1.0;
+        nh.ai[1] = 36.0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!((nh.ai[0], nh.ai[1]), (2.0, 0.0), "host: advances to state 2");
+
+        // State 0 wake (`:37905`): client never wakes on motion.
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.vx = 1.0;
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!(n.ai[0], 0.0, "client: dormant wake gated");
+        let mut nh = mimic(100.0, 100.0);
+        nh.vx = 1.0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!(nh.ai[0], 1.0, "host: wakes on motion");
+
+        // State 3 shell timer (`:38008`): client stays in the shell.
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 3.0;
+        n.ai[1] = 179.0;
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!((n.ai[0], n.ai[1]), (3.0, 180.0), "client: shell holds");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 3.0;
+        nh.ai[1] = 179.0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!(nh.ai[0], 2.0, "host: shell exits after 180");
+
+        // State 4 dive (`:38045`): client bumps ai[1] but never enters 4.1.
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 4.0;
+        n.ai[1] = 6.0;
+        n.ai[2] = 1.0;
+        n.target = 0;
+        n.vx = 5.0;
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!((n.ai[0], n.ai[1], n.ai[2]), (4.0, 7.0, 1.0), "client: dive holds");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 4.0;
+        nh.ai[1] = 6.0;
+        nh.ai[2] = 1.0;
+        nh.target = 0;
+        nh.vx = 5.0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!((nh.ai[0], nh.ai[1], nh.ai[2]), (4.1, 0.0, 0.0), "host: enters 4.1");
+
+        // State 4 latch (`:38056`): client does not set the dive latch. The
+        // mimic centre is (114, 122); the player centre (110, 471) is within
+        // 40 px in X and more than 300 px below.
+        let below = [cand(100.0, 450.0)];
+        let mut rng_l = UnifiedRandom::new(7);
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 4.0;
+        n.ai[2] = 0.0;
+        n.target = 0;
+        let mut e2 = env(&w, &below, &mut rng_l);
+        let _ = style87_step(&mut n, 473, &mut e2);
+        assert_eq!(n.ai[2], 0.0, "client: dive latch gated");
+        assert_eq!(n.ai[1], 0.0, "client: latch timer untouched");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 4.0;
+        nh.ai[2] = 0.0;
+        nh.target = 0;
+        let _ = style87_step(&mut nh, 473, &mut e2);
+        assert_eq!(nh.ai[2], 1.0, "host: the dive latch arms");
+
+        // State 4.1 timer (`:38080`): client stays in 4.1.
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 4.1;
+        n.ai[1] = 10.0;
+        n.ai[2] = 1.0;
+        n.vy = 1.0;
+        n.target = 0;
+        let mut e = env(&w, &players, &mut rng_c);
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!((n.ai[0], n.ai[1]), (4.1, 11.0), "client: 4.1 holds");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 4.1;
+        nh.ai[1] = 10.0;
+        nh.ai[2] = 1.0;
+        nh.vy = 1.0;
+        nh.target = 0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!(nh.ai[0], 2.0, "host: 4.1 exits to state 2");
+
+        // State 5 retreat (`:38121`): client stays in 5.
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 5.0;
+        n.target = 0;
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!(n.ai[0], 5.0, "client: retreat exit gated");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 5.0;
+        nh.target = 0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!(nh.ai[0], 2.0, "host: retreat exits to state 2");
+
+        // State 6 exit (`:38193`): client stays in 6 after 3 hops.
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 6.0;
+        n.ai[1] = 0.0;
+        n.ai[2] = 3.0;
+        n.vy = 0.0;
+        n.target = 0;
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!((n.ai[0], n.ai[2]), (6.0, 3.0), "client: charge exit gated");
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 6.0;
+        nh.ai[1] = 0.0;
+        nh.ai[2] = 3.0;
+        nh.vy = 0.0;
+        nh.target = 0;
+        let _ = style87_step(&mut nh, 473, &mut e);
+        assert_eq!(nh.ai[0], 2.0, "host: 3 hops exit to state 2");
+
+        // State 8 stuff cannon (`:38223`): client advances the timer/damps
+        // vx but fires nothing and draws nothing; host fires 10 × 6 draws.
+        let mut rng_c = UnifiedRandom::new(476);
+        let mut n = mimic(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 8.0;
+        n.ai[1] = 19.0;
+        n.vx = 2.0;
+        n.target = 0;
+        let mut ec = env(&w, &players, &mut rng_c);
+        ec.tenth_anniversary = true;
+        let out = style87_step(&mut n, 476, &mut ec);
+        assert_eq!(n.vx, 2.0 * 0.85, "client: vx damp still runs (:38221)");
+        assert_eq!(n.ai[1], 20.0, "client: ai[1]++ still runs (:38222)");
+        assert_eq!(n.ai[0], 8.0, "client: cannon block gated");
+        assert!(out.stuff_cannon_items.is_empty(), "client: no item spawns");
+        assert_eq!(rng_c.peek(), UnifiedRandom::new(476).peek(), "client: no cannon draws");
+        let mut rng_h = UnifiedRandom::new(476);
+        let mut nh = mimic(100.0, 100.0);
+        nh.ai[0] = 8.0;
+        nh.ai[1] = 19.0;
+        nh.vx = 2.0;
+        nh.target = 0;
+        let mut eh = env(&w, &players, &mut rng_h);
+        eh.tenth_anniversary = true;
+        let out = style87_step(&mut nh, 476, &mut eh);
+        assert_eq!(out.stuff_cannon_items.len(), 10, "host: the burst fires");
+        assert_ne!(rng_h.peek(), UnifiedRandom::new(476).peek(), "host: the burst draws");
     }
 }

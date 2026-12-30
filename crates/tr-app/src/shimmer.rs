@@ -613,6 +613,10 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 // drop borrow ends first.
                 let (c, v) = (drop_mut.center(), drop_mut.vel);
                 app.world.unlocked_slime_rainbow_spawn = true;
+                // A5-C0487 / `WorldItem.cs:1765-1766`: `NPC.unlockedSlimeRainbowSpawn
+                // = true; NetMessage.SendData(7);` — the `7 WorldData` re-push is
+                // the host-only `net_world_repush` seam (SP/client: no-op).
+                app.net_world_repush();
                 let spawned = crate::world_sim::npcs::spawn_shimmer_new_npc(
                     app,
                     681,
@@ -646,11 +650,22 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 // the item path is `!Main.raining`-gated by the caller only
                 // in vanilla, so pass the live rain state.
                 let raining = app.rain.is_raining();
-                crate::world_sim::weather::start_slime_rain(
+                let started = crate::world_sim::weather::start_slime_rain(
                     &mut app.world,
                     raining,
                     app.rngs.stream(crate::app::RngKey::UpdateItems),
                 );
+                if started {
+                    // A5-C0488 / `Main.cs:66615-66619`: on a host the announce
+                    // arm arms the warning locally and sends `7 WorldData`
+                    // (`net_world_repush` is the host-only seam; SP/client
+                    // no-op). A refused start sends nothing.
+                    app.net_world_repush();
+                }
+                // Re-borrow the drop after the whole-`app` re-push.
+                let Some(drop_mut) = app.items.get_mut(idx as usize) else {
+                    continue;
+                };
                 drop_mut.count = drop_mut.count.saturating_sub(1);
                 if drop_mut.count == 0 {
                     air_out(app, idx);
@@ -732,7 +747,7 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
     // item inactive and the item array's compaction drops it): the zeroed
     // entries leave once every arm of this step has run, so the collected
     // indices stay valid during the applies.
-    app.items.retain(|d| !(d.kind == 0 && d.count == 0));
+    app.items.retain(|d| d.instanced || !(d.kind == 0 && d.count == 0));
 }
 
 /// The 16x16 item box in pixels (`ItemDrop::SIZE`).
@@ -1477,6 +1492,103 @@ mod tests {
             *sp.rngs.stream(crate::app::RngKey::UpdateItems),
             tr_core::UnifiedRandom::new(0),
             "SP drew the effect on the UpdateItems stream"
+        );
+    }
+
+    // --- AUDIT-5 fix7 md-85: C0487 / C0488 WorldData re-push on a host -----
+
+    /// A host-role app with one due drop at slot 0, applied while a loopback
+    /// peer is registered `IN_WORLD`; returns the frames the peer received.
+    fn host_shimmer_frames(kind: u16, stack: u32, slime_rain: bool) -> Vec<crate::net::S2c> {
+        use std::io::Read;
+        let mut w = tr_core::World::new("sh".into(), 100, 100);
+        w.world_surface = 300.0;
+        w.slime_rain = slime_rain;
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = w;
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let mut peer = std::net::TcpStream::connect(server.addr()).expect("loopback peer");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the loopback peer registered");
+        // The `SendData` fan-out gate: State 10 opens `slot.broadcast`.
+        server.set_state(1, crate::net::slot_state::IN_WORLD);
+        app.net = crate::app::NetRole::Host(server);
+        let mut a = ItemDrop::new(kind, stack, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        a.shimmer_time = 1.0;
+        app.items.push(a);
+        apply_due_transforms(&mut app, &[0]);
+        peer.set_read_timeout(Some(std::time::Duration::from_millis(400)))
+            .unwrap();
+        let mut frames = Vec::new();
+        loop {
+            let mut hdr = [0u8; 2];
+            if peer.read_exact(&mut hdr).is_err() {
+                break;
+            }
+            let len = u16::from_le_bytes(hdr) as usize;
+            if len < 3 {
+                break;
+            }
+            let mut body = vec![0u8; len - 2];
+            if peer.read_exact(&mut body).is_err() {
+                break;
+            }
+            if let Some(f) = crate::net::S2c::decode(
+                body[0],
+                &mut crate::net::NetReader::new(&body[1..]),
+            ) {
+                frames.push(f);
+            }
+        }
+        frames
+    }
+
+    /// A5-C0487 — `WorldItem.cs:1765-1766`: the 4986 arm sets
+    /// `NPC.unlockedSlimeRainbowSpawn = true` and sends `7 WorldData`. The
+    /// loopback client must receive a `WorldInfo` carrying bit 3 of flag byte
+    /// 8 (`MessageBuffer.cs` f[8]: unlockedSlimeRainbowSpawn).
+    #[test]
+    fn a5_c0487_4986_unlock_repushes_world_data_on_host() {
+        let frames = host_shimmer_frames(4986, 1, false);
+        let info = frames.iter().find_map(|f| match f {
+            crate::net::S2c::WorldInfo(info) => Some(info),
+            _ => None,
+        });
+        let info = info.expect("host sends WorldInfo (NetMessage.SendData(7)) on the 4986 unlock");
+        assert!(
+            info.world_flags[8].get(3),
+            "WorldData carries unlockedSlimeRainbowSpawn = true (f[8].bit 3)"
+        );
+    }
+
+    /// A5-C0488 — `Main.cs:66615-66619`: the 560 arm runs `StartSlimeRain()`;
+    /// on a host that started the rain, `SendData(7)` re-pushes the header
+    /// (`slimeRain` = f[2].bit 2). A refused start (already raining) sends
+    /// nothing.
+    #[test]
+    fn a5_c0488_560_start_slime_rain_repushes_world_data_on_host() {
+        let frames = host_shimmer_frames(560, 1, false);
+        let info = frames.iter().find_map(|f| match f {
+            crate::net::S2c::WorldInfo(info) => Some(info),
+            _ => None,
+        });
+        let info =
+            info.expect("host sends WorldInfo (NetMessage.SendData(7)) after starting slime rain");
+        assert!(
+            info.world_flags[2].get(2),
+            "WorldData carries Main.slimeRain = true (f[2].bit 2)"
+        );
+        // Already raining: `can_shimmer` refuses 560 and `start_slime_rain`
+        // would return false (`Main.cs:66580` / `:66597-66600`) — no re-push.
+        let refused = host_shimmer_frames(560, 1, true);
+        assert!(
+            refused
+                .iter()
+                .all(|f| !matches!(f, crate::net::S2c::WorldInfo(_))),
+            "a refused 560 arm does not send WorldData"
         );
     }
 }

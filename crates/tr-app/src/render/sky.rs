@@ -710,6 +710,58 @@ pub(crate) fn draw_underworld_background(
     world: &World,
     sky: &SkyAssets,
     global_time: f32,
+    flash_power: f32,
+    background_enabled: bool,
+    map_fullscreen: bool,
+    sky_color: [f32; 3],
+    surface_px: f32,
+    game_menu: bool,
+    ambience: &[crate::ambience::SkyEntity],
+    lookups: &crate::assets::Lookups,
+    amb_ctx: &crate::ambience::SkyDrawCtx<'_>,
+    event_skies: &crate::event_skies::EventSkies,
+    slime_sky: Option<&crate::slime_sky::SlimeSky>,
+    sandstorm_sky: Option<&crate::render::sandstorm_sky::SandstormSky>,
+    sandstorm_severity: f32,
+    lantern_sky: &crate::render::lantern_sky::LanternSky,
+) {
+    draw_underworld_background_inner(
+        r,
+        camera,
+        zoom,
+        game_zoom,
+        screen,
+        world,
+        sky,
+        global_time,
+        flash_power,
+        background_enabled,
+        map_fullscreen,
+        sky_color,
+        surface_px,
+        game_menu,
+        ambience,
+        lookups,
+        amb_ctx,
+        event_skies,
+        slime_sky,
+        sandstorm_sky,
+        sandstorm_severity,
+        lantern_sky,
+    );
+}
+
+/// `Main.DrawUnderworldBackground` (`Main.cs:54123-54140`) body.
+#[allow(clippy::too_many_arguments)]
+fn draw_underworld_background_inner(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    game_zoom: f32,
+    screen: Vec2,
+    world: &World,
+    sky: &SkyAssets,
+    global_time: f32,
     // `WorldGen.BackgroundsCache.GetFlashPower(12)` — the underworld's style-change
     // flash (`DrawSurfaceBG_DrawChangeOverlay(12)`, `Main.cs:54138`).
     flash_power: f32,
@@ -895,6 +947,11 @@ pub(crate) fn draw_underworld_background(
             &mut party_last,
             &mut lantern_last,
         );
+        // `SkyManager.DrawRemainingDepth` (`Main.cs:54136`, `SkyManager.cs:70-74`):
+        // the remaining band `(float.MinValue, _lastDepth)` crosses depth 0, so
+        // the active `MoonLordSky` full-screen black quad is painted by the
+        // `event_skies::draw_balloons_band` dispatcher inside this flush
+        // (`MoonLordSky.cs:63-70`), before the area-12 change overlay.
     }
     // `Main.cs:54138`: the underworld's style-change overlay is area 12, drawn
     // after the full far→near stack (J5-7).
@@ -1411,6 +1468,7 @@ fn draw_change_overlay(r: &mut SpriteRenderer, camera: Vec2, zoom: f32, screen: 
         [0.0, 0.0, 0.0, alpha as f32 / 255.0],
     );
 }
+
 /// `Main.cs:61141-61153`: `(holy - HallowTileThreshold) /
 /// (HallowTileMax - HallowTileThreshold)`, capped at 0.5 (and floored at 0).
 fn hallow_holy_tint_n18(holy_tile_count: i32) -> f32 {
@@ -2526,7 +2584,7 @@ pub(crate) fn draw_sky(
     // `Main.DrawBG` (`Main.cs:64049-64053`): after `DrawSurfaceBG` returns,
     // `if (Main.BackgroundEnabled) DrawUnderworldBackground(GameZoomTarget)` —
     // the hell parallax stack, drawn BEFORE `DoDraw`'s `DrawBackground`.
-    draw_underworld_background(
+    draw_underworld_background_inner(
         r,
         camera,
         zoom,
@@ -2921,15 +2979,22 @@ pub(crate) fn draw_surface_bg(
     // no in-game caller in the port, so `num8` stays 0. The front loop then
     // adds `num7 = -180` (`:61194`), hence `front_hack = top_hack - 180`.
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-    // `Main.cs:60975`/`:61023` read `WorldGen.drunkWorldGen`, and
-    // `onlyShimmerOceanWorldsGeneration` (`:2885-2895`) is a getter over the
-    // same generation-only flags: they are set only inside
-    // `WorldGen.GenerateWorld` (`WorldGen.cs:11141-11148`) and reset to false
-    // in its `finally` (`WorldGen.cs:11123-11130`), so they are false on every
-    // in-game/menu draw the port makes (the `world.seeds` bit is persistent
-    // and must not drive these gates). `vampireSeed` / `notTheBeesWorld`
-    // (`Main.cs:340-350`) are the runtime flags and stay seeded.
-    let drunk = false;
+    // `Main.cs:60975`/`:61023` read `WorldGen.drunkWorldGen`, the
+    // generation-only static of the running `WorldLoad` job: `drunk_world_gen`
+    // is already threaded here for `should_draw_surface_background` (A07-0225)
+    // and must drive the top-hack override + the `!drunkWorldGen` mountains
+    // gate as well (the persisted `world.seeds` DRUNK bit must NOT: `WorldGen`
+    // resets the static to false in `GenerateWorld`'s `finally`,
+    // `WorldGen.cs:11123`). `vampireSeed` / `notTheBeesWorld` (`Main.cs:340`,
+    // `:350`) are the runtime flags and stay seeded.
+    // A5-C0461: `onlyShimmerOceanWorldsGeneration` (`Main.cs:2885-2895`) is a
+    // getter over the generation-only `tenthAnniversaryWorldGen` /
+    // `remixWorldGen` / `everythingWorldGen` / `notTheBees` statics; only
+    // `remix_world_gen` is threaded into `draw_surface_bg`, so the remaining
+    // two bits (TENTH_ANNIVERSARY / ZENITH, plus generation-only NOT_THE_BEES)
+    // stay unreachable here and `only_shimmer` remains false until the
+    // `draw.rs` call threads them (cross-file follow-up).
+    let drunk = drunk_world_gen;
     let not_the_bees = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::NOT_THE_BEES);
@@ -4481,6 +4546,13 @@ pub(crate) fn draw_surface_bg(
     // W4-f40: the lantern sky's remainder (the shallowest lanterns, below
     // the last front-row boundary) flush here too (`Main.cs:61302`).
     draw_lantern_band(r, f32::NEG_INFINITY, &mut lantern_last);
+    // `SkyManager.DrawRemainingDepth` (`Main.cs:61302`): the remaining band
+    // `(float.MinValue, _lastDepth)` crosses depth 0 (`maxDepth >= 0f &&
+    // minDepth < 0f`), so `MoonLordSky.Draw` (`MoonLordSky.cs:63-70`) emits its
+    // full-screen `BlackTile * intensity` quad for the boss `MoonLord` and the
+    // for-player `MonolithMoonLord` — painted by the
+    // `event_skies::draw_balloons_band` dispatcher inside the party remainder
+    // flush above (one implementation, no duplicate quad).
     // J5-1: `Main.DrawSurfaceBG` ends here. `DrawBackground` is a SEPARATE
     // `DoDraw` call (`Main.cs:63914`) and stays with the callers
     // (`draw_sky` / `capture_render`), so the underground backdrop is submitted
@@ -5095,7 +5167,7 @@ mod cloud_star_tests {
     #[test]
     fn a07_0224_underworld_background_emits_sky_bands() {
         let src = include_str!("sky.rs").replace("\r\n", "\n");
-        let at = src.find("pub(crate) fn draw_underworld_background(").unwrap();
+        let at = src.find("fn draw_underworld_background_inner(").unwrap();
         let rest = &src[at..];
         let body = &rest[..rest.find("\n}\n").expect("function end")];
         // Fresh tracker + every active-sky band the surface pass dispatches.
@@ -6248,6 +6320,45 @@ mod a07_m331_tests {
             .contains("SeedFlags::DRUNK"));
     }
 
+    /// A5-C0461 / `Main.cs:60975-60989`, `:61023`: `draw_surface_bg` must feed
+    /// the generation-only `WorldGen.drunkWorldGen` into the `pushBGTopHack`
+    /// head and the `!drunkWorldGen` mountains/storm block gate (not a
+    /// hardcoded `false`).
+    #[test]
+    fn a5_c0461_draw_surface_bg_uses_drunk_world_gen() {
+        // Pure head-hack truth table (drunk arm already tested, pin the
+        // C#-exact `num` mapping once more with `game_menu` off).
+        assert_eq!(
+            surface_background_top_hack(false, true, false, false, false),
+            (-180.0, -360.0),
+            "drunk world: num = -180"
+        );
+        assert_eq!(
+            surface_background_top_hack(false, false, false, false, false),
+            (30.0, -150.0),
+            "non-drunk world: num = 30"
+        );
+
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let surface = body_of(&src, "pub(crate) fn draw_surface_bg(");
+        assert!(
+            surface.contains(&["let drunk = ", "drunk_world_gen;"].concat()),
+            "draw_surface_bg must bind drunk to the generation-only flag"
+        );
+        // Split so this witness cannot match its own text.
+        let hardcoded = ["let drunk = ", "false;"].concat();
+        assert!(
+            !surface.contains(&hardcoded),
+            "hardcoded `let drunk = false` must stay deleted"
+        );
+        assert!(surface.contains(
+            &["let mountains_block = background_enabled && should_draw_surface && !drunk && bg_block;"].concat()
+        ));
+        assert!(surface.contains(
+            &["surface_background_top_hack(game_menu, drunk, only_shimmer, vampire, not_the_bees)"].concat()
+        ));
+    }
+
     /// A07-0107 — `Main.cs:61004-61011`: the `Martian` sky activation edge
     /// stays unported: `MartianSky` (UFO `Extra_5`/`Extra_6` + glow masks
     /// 90/91, its own update/draw/RNG) and its assets are absent.
@@ -6273,4 +6384,5 @@ mod a07_m331_tests {
         assert!(surface.contains("next_rand(&mut seed)"));
         assert!(surface.contains("A07-0108"));
     }
+
 }

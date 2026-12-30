@@ -87,6 +87,19 @@ impl CrackedSolidity {
         }
         crate::tiledata::TILE_SOLID.has(kind)
     }
+
+    /// C0656 — the live `Main.tileSolid[kind]` (`WorldGen.cs:70880`) with the
+    /// cracked-brick override: the pass loop pokes `tileSolid[484] = false` in
+    /// the DesertBiome (`:12548`) and `tileSolid[659] = false` in Reset
+    /// (`:11511`) before the Dungeon pass and does not restore them there, so
+    /// dungeon solidity reads [`World::tile_solid_live`], not the boot
+    /// `TILE_SOLID` table.
+    pub fn solid_kind_in(&self, world: &World, kind: u16) -> bool {
+        if crate::tiledata::SET_CRACKED_BRICKS.has(kind) {
+            return self.0;
+        }
+        world.tile_solid_live(kind)
+    }
 }
 
 /// `DungeonHallSettings.CrackedBrickChance` (`DungeonHallSettings.cs:15`)
@@ -831,7 +844,7 @@ fn solid_allow_top_slope(world: &World, x: i32, y: i32, cracked: CrackedSolidity
     };
     let platform = crate::tiledata::SET_PLATFORMS.has(t.kind);
     t.active()
-        && (cracked.solid_kind(t.kind) || t.kind == 380)
+        && (cracked.solid_kind_in(world, t.kind) || t.kind == 380)
         && ((!platform && !t.bottom_slope()) || (platform && t.half_brick()))
         && !t.inactive()
 }
@@ -848,7 +861,7 @@ fn solid_allow_bottom_slope(world: &World, x: i32, y: i32, cracked: CrackedSolid
         return true;
     };
     t.active()
-        && (cracked.solid_kind(t.kind) || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
+        && (cracked.solid_kind_in(world, t.kind) || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
         && (!t.top_slope()
             || (crate::tiledata::SET_PLATFORMS.has(t.kind)
                 && crate::torch::platform_proper_top_frame(t.frame_x)))
@@ -989,7 +1002,7 @@ pub(crate) fn place_pot(world: &mut World, r: &mut Rng, x: i32, y: i32, kind: u1
                 && !t.inactive()
                 && !t.half_brick()
                 && t.slope() == 0
-                && CrackedSolidity(false).solid_kind(t.kind)
+                && CrackedSolidity(false).solid_kind_in(world, t.kind)
         });
         if !floor_ok {
             flag = false;
@@ -1191,10 +1204,10 @@ pub(crate) fn tile_frame_platform(world: &mut World, x: i32, y: i32) {
     // `SetCrackedBrickSolidity(false)` (DungeonCrawler.cs:369), so cracked
     // bricks 481-483 read non-solid here (CrackedSolidity, not boot TILE_SOLID).
     let cracked = CrackedSolidity(false);
-    if num8 >= 0 && !cracked.solid_kind(num8 as u16) {
+    if num8 >= 0 && !cracked.solid_kind_in(world, num8 as u16) {
         num8 = -1;
     }
-    if num9 >= 0 && !cracked.solid_kind(num9 as u16) {
+    if num9 >= 0 && !cracked.solid_kind_in(world, num9 as u16) {
         num9 = -1;
     }
     if num9 == t && t20.half_brick() != centre.half_brick() {
@@ -2229,7 +2242,7 @@ fn solid_gen(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
-            && cracked.solid_kind(t.kind)
+            && cracked.solid_kind_in(world, t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && !t.half_brick()
             && t.slope() == 0
@@ -5470,5 +5483,41 @@ mod tests {
             blocking_feature_bounds: &[],
         };
         assert_eq!(run(&blocked_gate), 0, "a Beehive room vetoes the painting");
+    }
+
+    /// C0656 — dungeon solidity reads live `Main.tileSolid` (`WorldGen.cs:70880`):
+    /// with the DesertBiome `tileSolid[484] = false` (`:12548`) and the Reset
+    /// `tileSolid[659] = false` (`:11511`) slots, active 484/659 are non-solid
+    /// for `solid_kind_in`, the `solid_gen` furniture walk and `first_solid`,
+    /// while dirt stays solid and the cracked-brick override still applies.
+    #[test]
+    fn a5_c0656_dungeon_solidity_reads_live_tile_solid() {
+        let mut w = World::new("dungeon-live".into(), 20, 20);
+        for (x, kind) in [(5, 484u16), (6, 659u16), (7, 1u16), (8, 481u16)] {
+            let i = w.index(x, 10);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let off = CrackedSolidity(false);
+        assert!(off.solid_kind_in(&w, 1), "dirt is solid");
+        assert!(off.solid_kind_in(&w, 484), "484 is boot-solid before the poke");
+        assert!(off.solid_kind_in(&w, 659), "659 is boot-solid before the poke");
+        w.tile_solid_484 = false;
+        w.tile_solid_659 = false;
+        assert!(!off.solid_kind_in(&w, 484), "live tileSolid[484] = false");
+        assert!(!off.solid_kind_in(&w, 659), "live tileSolid[659] = false");
+        assert!(off.solid_kind_in(&w, 1), "dirt is still solid");
+        assert!(!off.solid_kind_in(&w, 481), "cracked bricks off during the crawl");
+        assert!(CrackedSolidity(true).solid_kind_in(&w, 481), "cracked override");
+        assert!(!solid_gen(&w, 5, 10), "furniture walk: 484 non-solid");
+        assert!(!solid_gen(&w, 6, 10), "furniture walk: 659 non-solid");
+        assert!(solid_gen(&w, 7, 10), "furniture walk: dirt solid");
+        // first_solid (floor walk, non-ceiling) skips the non-solid 484 cell
+        // and stops on the dirt below it.
+        let idx = w.index(5, 11);
+        w.tiles[idx].kind = 1;
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        let stop = first_solid(&w, false, (5, 10), None, off);
+        assert_eq!(stop, (5, 11), "walk passes through non-solid 484");
     }
 }

@@ -6,10 +6,7 @@
 //! the parent module; a child module sees its parent's private items, so the
 //! only seams are the `pub(super)` test helpers and the re-exports at `edit::`.
 
-use super::{
-    after_edit_3x3, after_edit_3x3_with, is_locked_door, liquid_flags, touch, ALCH_SOILS,
-    WALL_UNBREAKABLE,
-};
+use super::{is_locked_door, liquid_flags, touch, ALCH_SOILS, WALL_UNBREAKABLE};
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_ACTUATOR, FLAG_HALF_BRICK};
 use crate::tile_entities::{
     TeData, TeKind, SENSOR_DAY, SENSOR_HONEY, SENSOR_LAVA, SENSOR_LIQUID, SENSOR_NIGHT,
@@ -871,7 +868,7 @@ pub fn actuation_square_frame_record(
     // support-less torch with a full `KillTile`; its `KillTile_DropItems` item
     // must not be lost. The `TorchKill`s ride back as `ObjectDrop`s (the app
     // resolves `registry::object_drop(4, frame_y / 22)` -> the style torch).
-    for tk in after_edit_3x3(world, x, y) {
+    for tk in after_edit_3x3_refresh(world, x, y, false) {
         kill.object_drops.push(ObjectDrop { prefix: None,
             tile_kind: tk.kind,
             x: tk.x,
@@ -915,7 +912,36 @@ pub fn actuation_square_frame_record(
 pub(crate) fn square_tile_frame_gen(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
     let mut destroy_object = false;
     let mut kill = TileKill::default();
-    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, true);
+    // C0627: the runtime tail's centre `genRand.Next(0, 3)` roll must be the
+    // 5th visit's TileFrameCosmetic draw (`WorldGen.cs:81694-81705`,
+    // `:83215-83218`), before the (0,1)/(1,*) checks consume the same
+    // stream; the pre-roll wrapper draws it there and the trailing pass
+    // frames from the stored variant (`reset = false`). The worldgen wrappers
+    // skip the cosmetic tail entirely.
+    let runtime = !generating_or_loading_frame();
+    if runtime {
+        square_tile_frame_pre_roll(
+            world,
+            x,
+            y,
+            &mut destroy_object,
+            &mut kill,
+            rng,
+            &|_, _| false,
+            true,
+        );
+    } else {
+        square_tile_frame(
+            world,
+            x,
+            y,
+            &mut destroy_object,
+            &mut kill,
+            rng,
+            &|_, _| false,
+            true,
+        );
+    }
     // A06-0003 / `WorldGen.cs:81694-81705`, `:82889-82891`, `:83215-83218`:
     // only `generatingWorld` skips `TileFrameCosmetic`; at runtime the centre
     // `genRand.Next(0, 3)` roll, the generic neighbour reframe and the tail
@@ -923,9 +949,11 @@ pub(crate) fn square_tile_frame_gen(world: &mut World, x: i32, y: i32, rng: &mut
     // [`square_tile_frame_record`]. CheckTorch itself is `TileFrameImportant`'s
     // (`:86490-86494`) and runs regardless of `generatingWorld` (the check
     // walk's arm covers the worldgen wrappers).
-    if !generating_or_loading_frame() {
-        world.recompute_column_surface(x);
-        let _ = crate::framing::reframe_tiles_area_with_rng(world, x, y, 1, true, rng);
+    if runtime {
+        // C0626: incremental column-surface refresh instead of a full
+        // O(height) scan per SquareTileFrame/KillTile.
+        let _ = crate::framing::reframe_tiles_area_with_rng(world, x, y, 1, false, rng);
+        refresh_column_surface_after_edit(world, x, y);
     }
 }
 
@@ -1065,7 +1093,7 @@ pub fn actuation_square_frame_3x3_record(
     // [`actuation_square_frame`]: the `TorchKill`s ride back as `ObjectDrop`s
     // (the app resolves `registry::object_drop(4, frame_y / 22)` -> the style
     // torch).
-    for tk in after_edit_3x3(world, x, y) {
+    for tk in after_edit_3x3_refresh(world, x, y, false) {
         kill.object_drops.push(ObjectDrop { prefix: None,
             tile_kind: tk.kind,
             x: tk.x,
@@ -1101,15 +1129,28 @@ pub fn square_tile_frame_record(
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
         ..Default::default()
     };
-    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, true);
+    square_tile_frame_pre_roll(
+        world,
+        x,
+        y,
+        &mut destroy_object,
+        &mut kill,
+        rng,
+        &|_, _| false,
+        true,
+    );
     // ED-06: the `SquareTileFrame` tail's `CheckTorch` removes a
     // support-less torch with a full `KillTile`; its `KillTile_DropItems`
     // item must not be lost, so the removed cells ride `cell_kills` (the
     // `kill_tile_cascading` fold, a18-e4-1). The generic 3x3 reframe's centre
     // reset roll (`TileFrameCosmetic` `genRand.Next(0, 3)`, `:83217`) draws the
-    // caller's `genRand` stream `rng`, never `world.frame_rng` (c3285).
-    world.recompute_column_surface(x);
-    for tk in crate::framing::reframe_tiles_area_with_rng(world, x, y, 1, true, rng) {
+    // caller's `genRand` stream `rng`, never `world.frame_rng` (c3285); C0627
+    // pre-rolls it at the centre visit inside `square_tile_frame_ordered`, so
+    // the trailing pass runs with `reset = false` (no second draw).
+    let reframed = crate::framing::reframe_tiles_area_with_rng(world, x, y, 1, false, rng);
+    // C0626: incremental column-surface refresh (no full-column scan).
+    refresh_column_surface_after_edit(world, x, y);
+    for tk in reframed {
         kill.cell_kills.push(CellKillEvent {
             x: tk.x,
             y: tk.y,
@@ -1187,10 +1228,11 @@ pub fn square_tile_frame_with_hook_record(
         &|_, _| false,
         reset_frame,
         false,
+        false,
         Some(hook),
     );
     if reset_frame {
-        for tk in after_edit_3x3_with(world, x, y, true) {
+        for tk in after_edit_3x3_refresh(world, x, y, true) {
             kill.cell_kills.push(CellKillEvent {
                 x: tk.x,
                 y: tk.y,
@@ -1200,7 +1242,7 @@ pub fn square_tile_frame_with_hook_record(
             });
         }
     } else {
-        for tk in after_edit_3x3(world, x, y) {
+        for tk in after_edit_3x3_refresh(world, x, y, false) {
             kill.object_drops.push(ObjectDrop { prefix: None,
                 tile_kind: tk.kind,
                 x: tk.x,
@@ -1283,20 +1325,19 @@ fn kill_tile_cascading(
             ..Default::default()
         });
     }
-    // `:64324-64327` / `:64481` — a stocked chest (21/467), a stocked dresser
-    // (88), a display doll (470) or a hat rack (475) survive a DIRECT break:
-    // `CheckTileBreakability2_ShouldTileSurvive` (`:63096-63137`) refuses a
-    // stocked container (Chest.DestroyChest false) and the two TEs
-    // (`TEDisplayDoll.IsBreakable` `:879-892` / `TEHatRack.IsBreakable`
-    // `:414-424`). The app's pick path runs its own gate; this core gate keeps
-    // a direct `KillTile` from destroying the stocked cell.
-    if should_tile_survive(world, &head, x, y, kind, chest_holds_items) {
+    // `:64324-64327` — ONLY the display doll (470) and hat rack (475) survive
+    // a DIRECT break here, before the dust loop:
+    // `CheckTileBreakability2_ShouldTileSurvive` (`:63096-63137`, the two TEs
+    // `TEDisplayDoll.IsBreakable` `:879-892` / `TEHatRack.IsBreakable`
+    // `:414-424`). A stocked chest (21/467) or dresser (88) returns LATER at
+    // `:64481-64483` (see the second gate after the 57/481 chains).
+    if matches!(kind, 470 | 475)
+        && should_tile_survive(world, &head, x, y, kind, chest_holds_items)
+    {
         return Some(TileKill {
             kind,
             survived: true,
-            // 470/475 return at `:64324-64327` (before the dust); the
-            // chest 21/467 and dresser 88 return at `:64481` (after it).
-            survived_before_dust: matches!(kind, 470 | 475),
+            survived_before_dust: true,
             ..Default::default()
         });
     }
@@ -1343,7 +1384,7 @@ fn kill_tile_cascading(
         }
         // `:64364` — `SquareTileFrame(i, j)` (3×3, `resetFrame: true`).
         square_tile_frame(world, x, y, destroy_object, &mut kill, rng, chest_holds_items, true);
-        for tk in after_edit_3x3_with(world, x, y, true) {
+        for tk in after_edit_3x3_refresh(world, x, y, true) {
             kill.cell_kills.push(CellKillEvent {
                 x: tk.x,
                 y: tk.y,
@@ -1523,6 +1564,17 @@ fn kill_tile_cascading(
         }
         kill.brick_debris.push((x, y, kind - 481 + 736));
     }
+    // `:64481-64483` — the second `CheckTileBreakability2_ShouldTileSurvive`
+    // gate: a stocked chest (21/467) or dresser (88) survives AFTER the dust
+    // loop (and the no-op AttemptFossilShattering for these kinds) and the
+    // 57/481 chains, but BEFORE the clear and drops. Unlike the 470/475 early
+    // return the hit cell is recorded (`hit_cells`) so the app's resolver
+    // still plays the break's sound/dust for direct `KillTile` calls. C1073.
+    if should_tile_survive(world, &head, x, y, kind, chest_holds_items) {
+        kill.survived = true;
+        kill.survived_before_dust = matches!(kind, 470 | 475);
+        return Some(kill);
+    }
     // `:64580` — `KillTile_DropItems` skips the source drop when
     // `getGoodWorld` and the source tile is inactive: the `:64460`
     // deactivation suppresses THIS cell's drop under For the Worthy only.
@@ -1619,7 +1671,7 @@ fn kill_tile_cascading(
     // torches fall (`reframe_area` = the non-object arm of `TileFrame`).
     // ED-06: the removed torches are recorded so the app spawns their
     // `KillTile_DropItems` item instead of silently losing it.
-    for tk in after_edit_3x3_with(world, x, y, true) {
+    for tk in after_edit_3x3_refresh(world, x, y, true) {
         kill.cell_kills.push(CellKillEvent {
             x: tk.x,
             y: tk.y,
@@ -2399,6 +2451,152 @@ fn tree_drop_record(world: &World, x: i32, y: i32) -> Option<TreeDropEvent> {
     }
 }
 
+/// C0626: a tile that counts toward [`World::column_surface`] — the same
+/// predicate `World::compute_column_surface` / `recompute_column_surface`
+/// use (`active`, solid kind, not the leaf block 192).
+#[inline]
+fn counts_for_column_surface(t: &Tile) -> bool {
+    t.active()
+        && (t.kind as usize) < td::TILE_COUNT
+        && td::TILE_SOLID.has(t.kind)
+        && t.kind != 192
+}
+
+/// C0626: incremental replacement for `World::recompute_column_surface(x)`
+/// on the SquareTileFrame / KillTile paths. A `SquareTileFrame`/`KillTile`
+/// around `(x, y)` only touches the columns `x-1..=x+1` and rows within one
+/// tile object's vertical reach of `y`; the old surface row is kept unless a
+/// tainted row above it became solid (the new top) or the old surface row was
+/// cleared (scan down to the next solid / `height`). Avoids the O(height)
+/// full-column scan per cell the audit flagged.
+fn refresh_column_surface_after_edit(world: &mut World, x: i32, y: i32) {
+    const TAINT: i32 = 8;
+    if world.height <= 0 {
+        return;
+    }
+    let lo = y.saturating_sub(TAINT).max(0);
+    let hi = y.saturating_add(TAINT).min(world.height - 1);
+    if lo > hi {
+        return;
+    }
+    for cx in (x - 1)..=(x + 1) {
+        if cx < 0 || cx >= world.width {
+            continue;
+        }
+        let old = world.surface_of(cx);
+        // 1. A newly solid row strictly above the old surface lowers it.
+        let above_end = hi.min(old - 1);
+        let mut yy = lo;
+        while yy <= above_end {
+            if world.tile(cx, yy).is_some_and(counts_for_column_surface) {
+                if let Some(slot) = world.column_surface.get_mut(cx as usize) {
+                    *slot = yy;
+                }
+                break;
+            }
+            yy += 1;
+        }
+        if yy <= above_end {
+            continue;
+        }
+        // 2. The old surface row is still solid: unchanged.
+        if old < world.height && world.tile(cx, old).is_some_and(counts_for_column_surface)
+        {
+            continue;
+        }
+        // 3. The old surface row is gone (or the column had none): scan down
+        // from the next row to the next solid (or the bottom).
+        if old >= world.height {
+            continue;
+        }
+        let mut top = world.height;
+        let mut yy = old + 1;
+        while yy < world.height {
+            if world.tile(cx, yy).is_some_and(counts_for_column_surface) {
+                top = yy;
+                break;
+            }
+            yy += 1;
+        }
+        if let Some(slot) = world.column_surface.get_mut(cx as usize) {
+            *slot = top;
+        }
+    }
+}
+
+/// C0626: `super::after_edit_3x3_with` without the full-column
+/// `recompute_column_surface` scan: the 3x3 tile reframe plus the incremental
+/// surface refresh above.
+fn after_edit_3x3_refresh(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    reset: bool,
+) -> Vec<crate::torch::TorchKill> {
+    let kills = crate::framing::reframe_tiles_area(world, x, y, 1, reset);
+    refresh_column_surface_after_edit(world, x, y);
+    kills
+}
+
+/// C0627 / `WorldGen.cs:81694-81705`, `:82889-82891`, `:83214-83223`: the
+/// centre visit's `TileFrameCosmetic` reset roll (`genRand.Next(0, 3)`),
+/// drawn right after the centre's check dispatch, before the (0,1)/(1,*)
+/// cell checks consume the same stream. Stores the rolled `frameNumber`; the
+/// trailing reframe pass (called with `reset = false`) then writes the frame
+/// from it.
+fn pre_roll_square_centre_frame(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+    if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+        return;
+    }
+    let Some(t) = world.tile(x, y).copied() else {
+        return;
+    };
+    if !t.active() || td::SET_IS_A_DRIP_TILE.has(t.kind) {
+        return;
+    }
+    let important = world
+        .frame_important
+        .get(t.kind as usize)
+        .copied()
+        .unwrap_or(false)
+        || crate::tileobject::frame_important(t.kind);
+    if important || crate::framing::generating_world() || t.kind == 80 {
+        return;
+    }
+    let idx = world.index(x, y);
+    let rolled = rng.next_range(0, 3) as usize;
+    world.set_frame_number(idx, rolled as u8);
+}
+
+/// C0627: [`square_tile_frame`] with the centre reset roll pre-drawn at the
+/// C# visit-5 position inside [`square_tile_frame_ordered`] (see
+/// [`pre_roll_square_centre_frame`]).
+#[allow(clippy::too_many_arguments)]
+fn square_tile_frame_pre_roll(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
+    reset_frame: bool,
+) {
+    square_tile_frame_ordered(
+        world,
+        x,
+        y,
+        destroy_object,
+        kill,
+        rng,
+        chest_holds_items,
+        reset_frame,
+        false,
+        true,
+        None,
+    );
+}
+
 /// `WorldGen.SquareTileFrame` (`WorldGen.cs:81694-81705`) with the
 /// `TileFrame` guards inline: cells within 5 of the world edge are never
 /// framed (:82839), inactive cells return early (:82847-82852), and
@@ -2431,6 +2629,7 @@ fn square_tile_frame(
         chest_holds_items,
         reset_frame,
         false,
+        false,
         None,
     );
 }
@@ -2459,6 +2658,7 @@ fn tile_frame_single(
         &|_, _| false,
         false,
         true,
+        false,
         None,
     );
 }
@@ -2501,6 +2701,7 @@ pub(crate) fn tile_frame_at_reset(
         &|_, _| false,
         reset_frame,
         true,
+        false,
         None,
     );
 }
@@ -2532,6 +2733,7 @@ pub(crate) fn tile_frame_at_gen(
         &|_, _| false,
         reset_frame,
         true,
+        false,
         None,
     );
 }
@@ -2546,6 +2748,7 @@ fn square_tile_frame_ordered(
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
     reset_frame: bool,
     single_cell: bool,
+    pre_roll_centre: bool,
     mut hook: Option<&mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32)>,
 ) {
     // A4-F4 — `WorldGen.SquareTileFrame`/`TileFrame` carry no `noItem`
@@ -2563,6 +2766,14 @@ fn square_tile_frame_ordered(
         &SQUARE_FRAME_ORDER
     };
     for &(dx, dy) in order {
+        // C0627: the visit right after the centre (0,1) starts after the
+        // centre (0,0) check dispatch has finished — draw the centre's
+        // `TileFrameCosmetic` reset roll here (the C# 5th visit's
+        // `genRand.Next(0, 3)`), before the (0,1)/(1,*) cells' `Check*`
+        // routines consume the same `rng` stream.
+        if pre_roll_centre && dx == 0 && dy == 1 {
+            pre_roll_square_centre_frame(world, x, y, rng);
+        }
         let (cx, cy) = (x + dx, y + dy);
         // `SquareTileFrame(i, j, resetFrame)` passes its flag only to the
         // centre `TileFrame(i, j, resetFrame)` (`WorldGen.cs:81700`); every
@@ -8751,6 +8962,12 @@ fn boulder_trap_projectile(kind: u16, ox: i32, oy: i32, kill: &mut TileKill) {
     // A06-0001 / `WorldGen.cs:49228` — `Main.netMode != 1`: a client records
     // no rolling-boulder spawn (the server sends it via `27`).
     if net_client_kill() {
+        return;
+    }
+    // C1076 / `WorldGen.cs:49228` — `!isGeneratingOrLoadingWorld`: the spawn
+    // is suppressed during worldgen/load settle (the other half of the C#
+    // `if (!isGeneratingOrLoadingWorld && Main.netMode != 1)` gate).
+    if generating_or_loading_frame() {
         return;
     }
     let (ptype, damage) = match kind {
@@ -19401,6 +19618,182 @@ mod tests {
         assert!(
             forced.suppress_cell_drop,
             "isGeneratingOrLoadingWorld forces noItem (WorldGen.cs:64174-64177)"
+        );
+    }
+
+    // ---- AUDIT-5 fix7: C0626 incremental surface refresh ----
+
+    /// C0626: `SquareTileFrame`/`KillTile` refresh `column_surface`
+    /// incrementally instead of the O(height) full-column scan. Removing the
+    /// top solid row lowers the surface to the next solid; breaking a
+    /// non-surface cell above ground leaves it alone; placing a solid above
+    /// lowers it and clearing it restores the old row.
+    #[test]
+    fn a5_c0626_column_surface_refresh_is_incremental() {
+        let mut w = object_world();
+        assert_eq!(w.surface_of(10), 20, "fixture floor starts at y=20");
+        // A second solid layer so the top-row break exposes the next solid row.
+        set_active(&mut w, 10, 21, 1);
+
+        // A non-solid plant above the floor does not move the surface.
+        set_active(&mut w, 10, 18, 3);
+        let _ = kill_tile(&mut w, 10, 18, false, &mut rng());
+        assert_eq!(
+            w.surface_of(10),
+            20,
+            "killing an above-ground plant keeps the surface"
+        );
+
+        // Breaking the floor's top row at y=20 moves the surface to the next
+        // solid row (21) without a full-column scan.
+        let rec = kill_tile(&mut w, 10, 20, false, &mut rng());
+        assert!(rec.is_some(), "floor cell breaks");
+        assert!(!w.tile(10, 20).is_some_and(|t| t.active()));
+        assert_eq!(w.surface_of(10), 21, "surface follows the next solid row");
+
+        // A newly solid tile above the old surface lowers it; clearing that
+        // tile restores the old row (`refresh_column_surface_after_edit`).
+        set_active(&mut w, 10, 15, 1);
+        refresh_column_surface_after_edit(&mut w, 10, 15);
+        assert_eq!(
+            w.surface_of(10),
+            15,
+            "placed solid above lowers the surface"
+        );
+        let idx = w.index(10, 15);
+        w.tiles[idx].flags &= !FLAG_ACTIVE;
+        refresh_column_surface_after_edit(&mut w, 10, 15);
+        assert_eq!(
+            w.surface_of(10),
+            21,
+            "cleared solid restores the next solid row"
+        );
+    }
+
+    // ---- AUDIT-5 fix7: C0627 centre reset roll at the C# visit-5 position ----
+
+    /// C0627: `SquareTileFrame`'s centre reset roll (`genRand.Next(0, 3)`,
+    /// `WorldGen.cs:83215-83218`) is the 5th visit's TileFrameCosmetic draw,
+    /// BEFORE the right-column (`dx = 1`) `Check*` routines that also draw
+    /// from `genRand`. A loose moss (`184`) at `(x+1, y)` draws `Next(3)`
+    /// (`kill.rs::check_long_moss`, `WorldGen.cs:85175`); the centre roll must
+    /// be the first draw and the moss's the second.
+    #[test]
+    fn a5_c0627_centre_reset_roll_precedes_right_column_checks() {
+        let mut w = object_world();
+        w.frame_important[184] = true;
+        set_active(&mut w, 10, 18, 1); // generic non-important centre
+        set_active(&mut w, 11, 18, 184); // loose moss, right column (1,0)
+        set_active(&mut w, 11, 19, 179); // moss-colour neighbour below it
+        let moss_idx = w.index(11, 18);
+        w.tiles[moss_idx].frame_x = 999;
+        w.tiles[moss_idx].frame_y = 999;
+        let centre_idx = w.index(10, 18);
+
+        let mut rng = UnifiedRandom::new(23);
+        let mut expect = UnifiedRandom::new(23);
+        let expected_roll = expect.next_range(0, 3) as u8;
+        let expected_moss = (expect.next_max(3) * 18) as i16;
+
+        square_tile_frame_gen(&mut w, 10, 18, &mut rng);
+
+        assert_eq!(
+            w.frame_number(centre_idx),
+            expected_roll,
+            "the centre reset roll is drawn before the right-column moss check"
+        );
+        assert_eq!(
+            w.tile(11, 18).unwrap().frame_y,
+            expected_moss,
+            "the loose moss Check* draws Next(3) after the centre roll"
+        );
+        assert_eq!(
+            rng, expect,
+            "exactly two draws in C# order: centre Next(0,3), then CheckLongMoss Next(3)"
+        );
+    }
+
+    /// C1073 — stocked 21/467/88 survive at `:64481-64483` (after the dust
+    /// phase and 57/481 chains), recording `hit_cells` (so the resolver still
+    /// plays sound/dust for direct `KillTile` calls) with
+    /// `survived_before_dust == false`; the cell stays standing.
+    #[test]
+    fn a5_c1073_stocked_container_survival_records_hit_cells() {
+        for (kind, wdt) in [(21u16, 2i32), (467, 2), (88, 3)] {
+            let mut w = object_world();
+            for k in 0..wdt {
+                for l in 0..2 {
+                    set_object_cell(
+                        &mut w,
+                        10 + k,
+                        18 + l,
+                        kind,
+                        (k * 18) as i16,
+                        (l * 18) as i16,
+                    );
+                }
+            }
+            let rec = kill_tile_with_chests(
+                &mut w,
+                10,
+                18,
+                false,
+                &mut rng(),
+                |ax, ay| ax == 10 && ay == 18,
+            )
+            .expect("host KillTile returns the survived record");
+            assert!(rec.survived, "kind {kind}: stocked container survives");
+            assert!(
+                !rec.survived_before_dust,
+                "kind {kind}: returns at :64481 after the dust phase"
+            );
+            assert_eq!(rec.hit_cells.len(), 1, "kind {kind}: hit cell recorded");
+            assert_eq!((rec.hit_cells[0].0, rec.hit_cells[0].1), (10, 18));
+            assert!(
+                w.tile(10, 18).unwrap().active(),
+                "kind {kind}: the cell stays standing"
+            );
+        }
+    }
+
+    /// C1076 — `boulder_trap_projectile` mirrors the whole
+    /// `!isGeneratingOrLoadingWorld && Main.netMode != 1` gate
+    /// (`WorldGen.cs:49228`): no rolling-boulder record under worldgen/load
+    /// settle, the record still lands at runtime.
+    #[test]
+    fn a5_c1076_boulder_trap_spawns_only_outside_generating_or_loading() {
+        let boulder_world = || {
+            let mut w = object_world();
+            for k in 0..2 {
+                for l in 0..2 {
+                    set_object_cell(
+                        &mut w,
+                        10 + k,
+                        18 + l,
+                        138,
+                        (k * 18) as i16,
+                        (l * 18) as i16,
+                    );
+                }
+            }
+            clear_cell(&mut w, 10, 20);
+            clear_cell(&mut w, 11, 20);
+            w
+        };
+        let mut gen_w = boulder_world();
+        let gen_rec =
+            with_generating_or_loading(|| square_tile_frame_record(&mut gen_w, 10, 18, &mut rng()));
+        assert!(
+            gen_rec.boulder_projectiles.is_empty(),
+            "isGeneratingOrLoadingWorld suppresses the boulder spawn: {:?}",
+            gen_rec.boulder_projectiles
+        );
+        let mut run_w = boulder_world();
+        let run_rec = square_tile_frame_record(&mut run_w, 10, 18, &mut rng());
+        assert_eq!(
+            run_rec.boulder_projectiles.len(),
+            1,
+            "runtime still records the rolling-boulder projectile"
         );
     }
 }

@@ -459,27 +459,17 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
     // arm (`num = 3`, `:60984-60987`). C# runs the loop on BOTH net modes: the
     // type-ladder `genRand` rolls precede every `Dust.NewDust` call, and only
     // `Dust.NewDust` itself early-returns at `netMode == 2` (`Dust.cs:94-97`).
-    // The host therefore runs the body into a scratch stream/pool (no real
-    // `Main.rand` draws, no dust spawned). A05-0001: the ladder's genRand arms
-    // share that one stream (`genRand => Main.rand`), no `frame_rng` clone.
+    // The host therefore advances the global `Main.rand` stream through a
+    // scratch pool with `ctx.generating = true`, so the ladder draws land on
+    // `app.rngs.global()` while no dust is spawned. A05-0001: the ladder's
+    // genRand arms share that one stream (`genRand => Main.rand`), no
+    // `frame_rng` clone.
     {
-        let ctx = app.spawn_ctx();
         let count = if failed { 3 } else { 10 };
         if host {
-            let mut scratch_rng = tr_core::UnifiedRandom::new(0);
-            let mut scratch_dust = tr_core::particles::DustPool::new();
-            crate::world_dust_wall::wall_break_burst(
-                &mut scratch_rng,
-                app.disco,
-                &mut scratch_dust,
-                &ctx,
-                &app.world,
-                x,
-                y,
-                wall,
-                count,
-            );
+            host_wall_dust_ladder(app, x, y, wall, count);
         } else {
+            let ctx = app.spawn_ctx();
             let rng = app.rngs.global();
             crate::world_dust_wall::wall_break_burst(
                 rng, app.disco, &mut app.dust, &ctx, &app.world, x, y, wall, count,
@@ -577,7 +567,13 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
 /// without any effect — no cue, no dust, no conversions, no re-frame
 /// (a18-020). The non-fail arms already pass through `replicated_break`'s own
 /// gate.
-fn replicated_break_fail_checked(app: &mut App, x: i32, y: i32, spawn_dust: bool) {
+fn replicated_break_fail_checked(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    spawn_dust: bool,
+    no_item: bool,
+) {
     // `:64157-64160` — `if (!tile.active()) return;` precedes
     // `CheckTileBreakability` and every effect / re-frame (c2455).
     let Some(tile) = app.world.tile(x, y).copied().filter(|t| t.active()) else {
@@ -585,6 +581,14 @@ fn replicated_break_fail_checked(app: &mut App, x: i32, y: i32, spawn_dust: bool
     };
     if edit::check_tile_breakability(&app.world, x, y) == 2 {
         return; // `:64170-64173`
+    }
+    // C0700 / `WorldGen.cs:64178-64183` — `if (!noItem &&
+    // FixExploitManEaters.SpotProtected(i, j)) return;` precedes the fail cue,
+    // dust, conversions and re-frame. Kind 0/20 pass `noItem: false`; only
+    // kind 4 (actuator rod) passes `noItem: true` (`MessageBuffer.cs:1211`/
+    // `:1237`/`:1307`).
+    if !no_item && edit::spot_protected(x, y) {
+        return;
     }
     // `:64324-64327` — a 470/475 display doll / hat rack returns on the fail
     // tick (`| fail` makes the gate unconditional) AFTER `KillTile_PlaySounds`
@@ -737,6 +741,31 @@ fn slope_pound_effect_only(app: &mut App, x: i32, y: i32, host: bool) -> bool {
 /// which makes every `new_dust` precheck refuse before drawing (`Dust.cs:90-92`
 /// has the same no-draw outcome) and a throwaway pool absorbs the sentinel
 /// writes: no dust is spawned, the stream advances by the ladder draws.
+/// The host `KillWall` / `ReplaceWall` dust ladder: the ladder's `genRand`
+/// rolls run on the persistent `Main.rand` stream (`app.rngs.global()`,
+/// `WorldGen.genRand => Main.rand`, `WorldGen.cs:4349`) while `Dust.NewDust`
+/// refuses at `netMode == 2` (`Dust.cs:94-97`) before any draw — the
+/// `generating: true` `SpawnCtx` copy makes every `new_dust` precheck refuse,
+/// and a small scratch pool (`DustPool::with_slots`) absorbs the sentinel
+/// writes instead of allocating Main.dust's 6001 slots per edit (C0201).
+fn host_wall_dust_ladder(app: &mut App, x: i32, y: i32, wall: u16, count: i32) {
+    let mut ctx = app.spawn_ctx();
+    ctx.generating = true;
+    let mut sink = tr_core::particles::DustPool::with_slots(16);
+    let rng = app.rngs.global();
+    crate::world_dust_wall::wall_break_burst(
+        rng,
+        app.disco,
+        &mut sink,
+        &ctx,
+        &app.world,
+        x,
+        y,
+        wall,
+        count,
+    );
+}
+
 fn host_tile_break_dust_ladder(
     app: &mut App,
     x: i32,
@@ -746,7 +775,7 @@ fn host_tile_break_dust_ladder(
 ) {
     let mut ctx = app.spawn_ctx();
     ctx.generating = true;
-    let mut sink = tr_core::particles::DustPool::new();
+    let mut sink = tr_core::particles::DustPool::with_slots(16);
     let rng = app.rngs.global();
     crate::world_dust_tile::tile_break_burst(
         rng,
@@ -828,22 +857,10 @@ fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
     }
     if host {
         // `:63154-63158` — the ten ladder bodies run on the host too; the
-        // dust spawn block is refused at `netMode == 2` before its draws, so it
-        // writes only a scratch pool on a scratch stream.
-        let ctx = app.spawn_ctx();
-        let mut scratch_rng = app.rngs.global().clone();
-        let mut scratch_dust = tr_core::particles::DustPool::new();
-        crate::world_dust_wall::wall_break_burst(
-            &mut scratch_rng,
-            app.disco,
-            &mut scratch_dust,
-            &ctx,
-            &app.world,
-            x,
-            y,
-            old,
-            10,
-        );
+        // dust spawn block is refused at `netMode == 2` before its draws, so
+        // only the ladder's `genRand` rolls advance the global stream (a
+        // small scratch pool absorbs the refused writes, C0200/C0201/C0202).
+        host_wall_dust_ladder(app, x, y, old, 10);
         // `:63159` — `KillWall_PlaySounds` after the dust bodies (the host
         // listener refuses at `netMode == 2` before any draw).
         app.audio.play_wall_break_sound(
@@ -1125,7 +1142,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                     }));
                 }
             } else {
-                replicated_break_fail_checked(app, x, y, false);
+                replicated_break_fail_checked(app, x, y, false, false);
             }
         }
         1 => {
@@ -1203,7 +1220,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                     }));
                 }
             } else {
-                replicated_break_fail_checked(app, x, y, false);
+                replicated_break_fail_checked(app, x, y, false, true);
             }
         }
         5 | 6 | 10 | 11 | 12 | 13 | 16 | 17 => {
@@ -1323,20 +1340,10 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             app.world_key = None;
             if fail_kill && app.world.tile(x, y).is_some_and(|t| t.active()) {
                 if let Some(t) = app.world.tile(x, y).copied() {
-                    let ctx = app.spawn_ctx();
-                    let mut scratch_rng = tr_core::UnifiedRandom::new(0);
-                    let mut scratch_dust = tr_core::particles::DustPool::new();
-                    crate::world_dust_tile::tile_break_burst(
-                        &mut scratch_rng,
-                        app.disco,
-                        &mut scratch_dust,
-                        &ctx,
-                        &app.world,
-                        x,
-                        y,
-                        &t,
-                        true,
-                    );
+                    // C0200/C0201 — the 314 fail ladder's `genRand` rolls ride
+                    // the global stream; `generating: true` refuses the dust
+                    // before any draw into a small scratch pool.
+                    host_tile_break_dust_ladder(app, x, y, &t, true);
                 }
                 let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
                 crate::minecart::refit_tracks_around(&mut app.world, x, y, app.rngs.global());
@@ -1386,7 +1393,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                         }));
                     }
                 } else {
-                    replicated_break_fail_checked(app, x, y, false);
+                    replicated_break_fail_checked(app, x, y, false, false);
                 }
                 let still = app
                     .world
@@ -1557,7 +1564,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 // fail arm too: the cue, the 3-dust burst, the grass/brick
                 // conversions and the re-frame (a14-p01-4 / a14-g19-2). The
                 // crack book clears only on `!flag23` (`:1212-1215`).
-                replicated_break_fail_checked(app, x, y, true);
+                replicated_break_fail_checked(app, x, y, true, false);
             }
         }
         1 => {
@@ -1598,7 +1605,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 crate::world_sim::editing::replicated_break(app, None, x, y, true, false);
             } else {
                 // The fail tick: cue + dust + conversions (a14-p01-4).
-                replicated_break_fail_checked(app, x, y, true);
+                replicated_break_fail_checked(app, x, y, true, true);
             }
         }
         5 | 6 | 10 | 11 | 12 | 13 | 16 | 17 => {
@@ -1763,9 +1770,13 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             // cell, exactly like the host arm (a14-p01-4).
             if in_world(&app.world, x, y, 2) {
                 if !fail {
-                    crate::world_sim::editing::replicated_break(app, None, x, y, true, false);
+                    // C0199 / `MessageBuffer.cs:1307`: `WorldGen.KillTile(
+                    // num189, num190, flag23)` with the default `noItem: false`,
+                    // so `FixExploitManEaters.SpotProtected` stays active
+                    // (`WorldGen.cs:64180`), like host kind 20 and client kind 0.
+                    crate::world_sim::editing::replicated_break(app, None, x, y, false, false);
                 } else {
-                    replicated_break_fail_checked(app, x, y, true);
+                    replicated_break_fail_checked(app, x, y, true, false);
                 }
             }
         }
@@ -2194,17 +2205,23 @@ pub(crate) fn host_toggle_pvp(app: &mut App, server: &net::Server, id: u32, host
     // manager (`{0}` = the player's name).
     let name = server.slot_name(id);
     let key = if hostile { 11 } else { 12 };
-    let text = crate::lang::text_args(&format!("LegacyMultiplayer.{key}"), &[name]);
+    // C0698 — `NetworkText.FromKey(obj.Key, player.name)` (`MessageBuffer.cs:1939`):
+    // keyed on the wire so every client resolves `LegacyMultiplayer.11/12` in
+    // its own culture; the host's local line resolves the same keyed text.
+    let wire = crate::chat::WireText::key(
+        &format!("LegacyMultiplayer.{key}"),
+        vec![crate::chat::WireText::literal(name)],
+    );
     let color = team_color(team);
-    app.chat.new_text_rng(text.clone(), color, app.rngs.global());
-    let sm = crate::app::netmodules::ServerMessage {
-        author: 255, // the server's own line
-        text,
-        color: net::Rgb(color[0], color[1], color[2]),
-    };
+    app.chat
+        .new_text_rng(wire.resolve(), color, app.rngs.global());
     server.broadcast(&S2c::NetModule {
         module: crate::app::netmodules::module_id::TEXT,
-        body: sm.encode(),
+        body: crate::app::netmodules::ServerMessage::net_text_body(
+            255,
+            &wire,
+            net::Rgb(color[0], color[1], color[2]),
+        ),
     });
 }
 
@@ -2234,7 +2251,9 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
     match u.action {
         0 | 4 => {
             if id == -1 {
-                crate::world_sim::editing::replicated_break(app, None, x, y, true, false);
+                // C0699 — `WorldGen.KillTile(num17, num18)` (`MessageBuffer.cs:2204`/
+                // `:2222`) has the default `noItem: false`: SpotProtected stays active.
+                crate::world_sim::editing::replicated_break(app, None, x, y, false, false);
                 return;
             }
             // `SoundEngine.PlaySound(0, x*16, y*16)` (`MessageBuffer.cs:2207`/
@@ -2255,7 +2274,8 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
         }
         2 => {
             if id == -1 {
-                crate::world_sim::editing::replicated_break(app, None, x, y, true, false);
+                // C0699 — `MessageBuffer.cs:2213`: default `noItem: false`.
+                crate::world_sim::editing::replicated_break(app, None, x, y, false, false);
                 return;
             }
             // `SoundEngine.PlaySound(0, x*16, y*16)` (`MessageBuffer.cs:2207`/
@@ -2276,7 +2296,8 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
         _ => {
             // The destroy default (`:2153-2156`).
             crate::chest::destroy_chest_direct(app, x, y, id);
-            crate::world_sim::editing::replicated_break(app, None, x, y, true, false);
+            // C0699 — `MessageBuffer.cs:2230`: default `noItem: false`.
+            crate::world_sim::editing::replicated_break(app, None, x, y, false, false);
             app.world_key = None;
         }
     }
@@ -4915,5 +4936,334 @@ mod tests {
             )),
             "the wired door's 19 DoorToggle reaches the client: {frames:?}"
         );
+    }
+
+    /// C0199 — `MessageBuffer.cs:1307` calls `WorldGen.KillTile(num189,
+    /// num190, flag23)` with the default `noItem: false`, so the client `17`
+    /// kind-20 boulder arm keeps the `SpotProtected` guard (`WorldGen.cs:64180`)
+    /// exactly like host kind 20 and client kind 0.
+    #[test]
+    fn a5_c0199_client_kind20_keeps_spot_protected() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        edit::clear_protected_spots();
+        edit::protect_spot(4, 3);
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 20,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert!(
+            app.world.tile(4, 3).is_some_and(|t| t.active() && t.kind == 1),
+            "client kind 20 must pass no_item=false and keep SpotProtected"
+        );
+        edit::clear_protected_spots();
+    }
+
+    /// C0200 — the host wall dust ladder's `genRand` rolls run on the
+    /// persistent global `Main.rand` stream (`app.rngs.global()`), not a
+    /// seed-0 scratch stream, while `ctx.generating = true` refuses every
+    /// `Dust.NewDust` before any draw (`Dust.cs:94-97`).
+    #[test]
+    fn a5_c0200_host_wall_dust_ladder_advances_global_rng() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 144;
+        let mut probe = app.rngs.global().clone();
+        let mut sink = tr_core::particles::DustPool::with_slots(16);
+        let mut ctx = app.spawn_ctx();
+        ctx.generating = true;
+        crate::world_dust_wall::wall_break_burst(
+            &mut probe,
+            app.disco,
+            &mut sink,
+            &ctx,
+            &app.world,
+            4,
+            3,
+            144,
+            10,
+        );
+        assert_ne!(
+            probe.peek(),
+            app.rngs.global().peek(),
+            "wall 144's ladder has genRand draws to observe"
+        );
+        let before_dust = app.dust.slots().iter().filter(|d| d.active).count();
+        host_wall_dust_ladder(&mut app, 4, 3, 144, 10);
+        assert_eq!(
+            app.rngs.global().peek(),
+            probe.peek(),
+            "host wall dust ladder advances the global Main.rand stream"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            before_dust,
+            "generating ctx refuses Dust.NewDust on the host"
+        );
+    }
+
+    /// C0200/C0202 — every host branch in this file (KillWall, ReplaceWall,
+    /// kind-15 track pound) routes through the global-rng scratch-pool
+    /// helpers; no seed-0/cloned scratch RNG or full-size `DustPool::new()`.
+    #[test]
+    fn a5_c0200_c0202_host_wall_and_track_branches_use_global_rng() {
+        let src = include_str!("net_apply.rs").replace("\r\n", "\n");
+        let non_test = &src[..src.find("#[cfg(test)]").expect("#[cfg(test)]")];
+        assert!(
+            !non_test.contains("UnifiedRandom::new(0)"),
+            "host dust ladders must not use a seed-0 scratch stream"
+        );
+        assert!(
+            !non_test.contains("rngs.global().clone()"),
+            "host dust ladders must not clone-and-discard the global stream"
+        );
+        fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
+            let start = src
+                .find(&format!("fn {name}("))
+                .unwrap_or_else(|| panic!("fn {name}"));
+            let end = src[start..].find("\n}\n").expect("end of fn");
+            &src[start..start + end]
+        }
+        assert!(
+            fn_body(non_test, "wall_break_net")
+                .contains("host_wall_dust_ladder(app, x, y, wall, count);"),
+            "host KillWall uses the global-rng wall ladder"
+        );
+        assert!(
+            fn_body(non_test, "replace_wall_net")
+                .contains("host_wall_dust_ladder(app, x, y, old, 10);"),
+            "host ReplaceWall uses the global-rng wall ladder"
+        );
+        assert!(
+            fn_body(non_test, "host_tile_edit")
+                .contains("host_tile_break_dust_ladder(app, x, y, &t, true);"),
+            "host kind-15 track pound uses the global-rng tile ladder"
+        );
+    }
+
+    /// C0201 — host edits no longer allocate Main.dust's 6001 slots as a dust
+    /// sink: the two host ladders use a small scratch `DustPool::with_slots`.
+    #[test]
+    fn a5_c0201_host_edit_dust_sink_is_small_scratch_pool() {
+        let src = include_str!("net_apply.rs").replace("\r\n", "\n");
+        let non_test = &src[..src.find("#[cfg(test)]").expect("#[cfg(test)]")];
+        assert!(
+            !non_test.contains("DustPool::new()"),
+            "no full 6001-slot DustPool per host edit"
+        );
+        assert!(
+            non_test.contains("DustPool::with_slots(16)"),
+            "host edits use the small scratch pool"
+        );
+    }
+
+    /// C0202 — host `replace_wall_net` advances the persistent global stream
+    /// through the ten ladder bodies while spawning no dust.
+    #[test]
+    fn a5_c0202_host_replace_wall_advances_global_rng() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.audio.set_listener(crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: true,
+        });
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 144;
+        let before = app.rngs.global().peek();
+        let before_dust = app.dust.slots().iter().filter(|d| d.active).count();
+        replace_wall_net(&mut app, 4, 3, 2, true);
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.wall),
+            Some(2),
+            "host ReplaceWall wrote the target wall"
+        );
+        assert_ne!(
+            app.rngs.global().peek(),
+            before,
+            "host ReplaceWall's ladder advances the global Main.rand stream"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            before_dust,
+            "host ReplaceWall spawns no dust"
+        );
+    }
+
+    /// C0698 — `MessageBuffer.cs:1938-1939`: the host's remote PvP toggle chat
+    /// is `NetworkText.FromKey(Lang.mp[11/12], player.name)`, so the `82` TEXT
+    /// module body must carry a mode-2 keyed `NetworkText` (not the host's
+    /// resolved literal) for clients in other languages.
+    #[test]
+    fn a5_c0698_host_toggle_pvp_broadcasts_keyed_network_text() {
+        let server = net::Server::start(0, String::new()).unwrap();
+        let client = net::Client::connect(&server.addr().to_string()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the observer slot registered");
+        server.set_state(1, net::slot_state::IN_WORLD);
+        server.set_slot_name(1, "Alice".to_string());
+        let mut app = flow_app(None, vec![], vec![]);
+        for (hostile, expected_key) in [
+            (true, "LegacyMultiplayer.11"),
+            (false, "LegacyMultiplayer.12"),
+        ] {
+            host_toggle_pvp(&mut app, &server, 1, hostile);
+            let mut got = None;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while std::time::Instant::now() < deadline {
+                match client.events.recv_timeout(std::time::Duration::from_millis(50)) {
+                    Ok(net::ClientEvent::Frame(net::S2c::NetModule { module, body }))
+                        if module == crate::app::netmodules::module_id::TEXT =>
+                    {
+                        got = Some(body);
+                        break;
+                    }
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+            let body = got.expect("TEXT NetModule broadcast");
+            let mut r = net::NetReader::new(&body);
+            assert_eq!(r.u8(), Some(255), "server author byte");
+            let text = net::NetText::read_from(&mut r).expect("NetworkText body");
+            match &text.0 {
+                crate::chat::WireText::Key { key, subs } => {
+                    assert_eq!(key, expected_key, "keyed LegacyMultiplayer line");
+                    assert_eq!(subs, &vec![crate::chat::WireText::literal("Alice")]);
+                }
+                other => panic!("expected a keyed NetworkText, got {other:?}"),
+            }
+        }
+    }
+
+    /// C0699 — `MessageBuffer.cs:2204`/`:2213`/`:2230`: the client `34`
+    /// destroy/refusal arms call `WorldGen.KillTile(x, y)` with the default
+    /// `noItem: false`, so `SpotProtected` still guards the anchor cell.
+    #[test]
+    fn a5_c0699_client_chest_kill_keeps_spot_protected() {
+        edit::clear_protected_spots();
+        for action in [0u8, 4, 2, 9] {
+            let mut app = flow_app(None, vec![], vec![]);
+            let idx = app.world.index(4, 3);
+            app.world.tiles[idx] = tr_core::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+            edit::protect_spot(4, 3);
+            client_chest_updates(
+                &mut app,
+                net::ChestUpdates {
+                    action,
+                    x: 4,
+                    y: 3,
+                    style: 0,
+                    chest: -1,
+                },
+            );
+            assert!(
+                app.world.tile(4, 3).is_some_and(|t| t.active() && t.kind == 1),
+                "action {action}: chest kill must pass no_item=false and keep SpotProtected"
+            );
+        }
+        edit::clear_protected_spots();
+    }
+
+    /// C0700 — `WorldGen.cs:64178-64183`: the fail tick (`value == 1`) of
+    /// kinds 0/20 (`noItem: false`) returns silently on a `SpotProtected`
+    /// cell (no cue, RNG, dust or re-frame); kind 4 (`noItem: true`) runs.
+    #[test]
+    fn a5_c0700_fail_tick_keeps_spot_protected_for_kinds_0_and_20() {
+        edit::clear_protected_spots();
+        for kind in [0u8, 20] {
+            let mut app = flow_app(None, vec![], vec![]);
+            let idx = app.world.index(4, 3);
+            app.world.tiles[idx] = tr_core::Tile {
+                kind: 2, // grass: cue, dust and conversions on the fail tick
+                ..Default::default()
+            };
+            app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+            edit::protect_spot(4, 3);
+            let rng_before = app.rngs.global().peek();
+            let played_before = app.audio.played_count();
+            let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+            client_tile_edit(
+                &mut app,
+                net::TileEdit {
+                    kind,
+                    x: 4,
+                    y: 3,
+                    value: 1,
+                    style: 0,
+                },
+            );
+            assert!(
+                app.world.tile(4, 3).is_some_and(|t| t.active() && t.kind == 2),
+                "kind {kind}: protected cell survives the fail tick"
+            );
+            assert_eq!(
+                app.rngs.global().peek(),
+                rng_before,
+                "kind {kind}: no Main.rand draw on the protected fail tick"
+            );
+            assert_eq!(
+                app.audio.played_count(),
+                played_before,
+                "kind {kind}: no cue on the protected fail tick"
+            );
+            assert_eq!(
+                app.dust.slots().iter().filter(|d| d.active).count(),
+                dust_before,
+                "kind {kind}: no dust on the protected fail tick"
+            );
+        }
+        // Kind 4 (actuator rod, noItem: true) is exempt and runs the fail tick.
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx] = tr_core::Tile {
+            kind: 2,
+            ..Default::default()
+        };
+        app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        edit::protect_spot(4, 3);
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 4,
+                x: 4,
+                y: 3,
+                value: 1,
+                style: 0,
+            },
+        );
+        assert_ne!(
+            app.rngs.global().peek(),
+            rng_before,
+            "kind 4 fail tick still runs on a protected cell"
+        );
+        assert!(
+            app.audio.played_count() > played_before,
+            "kind 4 fail cue still plays"
+        );
+        edit::clear_protected_spots();
     }
 }

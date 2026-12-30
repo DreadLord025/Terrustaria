@@ -157,6 +157,13 @@ pub(crate) fn rect_contains_point(rect: [f32; 4], p: [f32; 2]) -> bool {
     x >= rx && x < rx + rect[2] as i32 && y >= ry && y < ry + rect[3] as i32
 }
 
+/// C# `-LocalPlayer.height / 2` (`Main.cs:58076`/`:58100`): integer division
+/// truncating toward zero, so an odd height (e.g. 67 with heightBoost 25)
+/// gives -33, not -33.5 (A5 C0767).
+fn portal_height_offset(player_height: f32) -> f32 {
+    (-(player_height as i32) / 2) as f32
+}
+
 /// `Utils.Floor(Vector2)` (`Utils.cs:1782-1787`): `vec.X = (int)vec.X` —
 /// TRUNCATION toward zero, NOT `Math.Floor`; the two differ only for
 /// negative coordinates. The misc portal/golf positions ride it
@@ -256,6 +263,15 @@ pub(crate) fn death_marker_pos(
     [x, y]
 }
 
+/// `Color.White * ((float)b / 255f)` where the C# caller hands
+/// `DrawPlayerDeathMarker` the quantized byte `b = (byte)(255f * alpha)`
+/// (`Main.cs:57048`/`:57086`, `:57276`/`:58050`): XNA premultiplies all four
+/// channels, so rgb = alpha = b/255, not white (A5 C0766).
+fn death_marker_color(alpha: f32) -> [f32; 4] {
+    let a = (255.0 * alpha) as u8 as f32 / 255.0;
+    [a, a, a, a]
+}
+
 /// `Main.DrawPlayerDeathMarker`'s draw (`Main.cs:58050`): the whole
 /// `MapDeath` sheet centred on `pos` at `head_scale`, `White * alpha`.
 /// Returns the hover answer — the 28×28 box at `(4, 2) - 14*headScale`
@@ -281,11 +297,12 @@ pub(crate) fn draw_death_marker(
         return false;
     };
     let size = [sheet.width as f32 * head_scale, sheet.height as f32 * head_scale];
+    let color = death_marker_color(alpha);
     r.push_ui_sprite(
         [pos[0] - size[0] * 0.5, pos[1] - size[1] * 0.5],
         size,
         uv,
-        [1.0, 1.0, 1.0, alpha],
+        color,
     );
     // `:58051-58052`: num3 = num + 4 - 14*s, num4 = num2 + 2 - 14*s. The
     // `num3 -= 4; num4 -= 4` pair exists ONLY in the minimap inline copy
@@ -400,7 +417,11 @@ pub(crate) fn remote_pin_player(world: &tr_core::World, rp: &PlayerNet) -> Playe
     // `MessageBuffer.cs:1073-1080`: `SetMount(type)` while flags_b bit 7 is
     // set; `set_mount` re-anchors the resized box, so `x`/`y` are re-seated on
     // the synced position below (the C# synced position is already post-resize).
-    if rp.control_flags_b.get(7) && rp.mount_type != 0 {
+    // A5 C0245: type 0 is Rudolph (`MountID.Rudolph = 0`, `MountID.cs:36`),
+    // a valid mount — `Mount.SetMount` (`Mount.cs:6271`) only rejects
+    // `_type == m || m <= -1 || m >= MountID.Count` — so the bit alone gates
+    // the call, never `mount_type != 0`.
+    if rp.control_flags_b.get(7) {
         p.set_mount(rp.mount_type as i32, false);
     }
     let rx = rp.x;
@@ -515,9 +536,12 @@ fn draw_return_portal(
     // two differ for negative coordinates. W4-f29 fix F3 (research/140 §3).
     // c6515: the floor runs in RAW transform space, before the
     // `Matrix.CreateScale(MapScale)` batch scales the floored result.
+    // A5 C0767: C# `-LocalPlayer.height / 2` is integer division (height is
+    // an int), so an odd height 67 gives -33, not -33.5.
+    let height_offset = portal_height_offset(player_height);
     let v = utils_floor([
         ((pos.0) / 16.0 - map_top_left[0]) * map_scale + map_offset[0],
-        ((pos.1 - player_height / 2.0) / 16.0 - map_top_left[1]) * map_scale + map_offset[1],
+        ((pos.1 + height_offset) / 16.0 - map_top_left[1]) * map_scale + map_offset[1],
     ]);
     if let Some(c) = clip {
         if !rect_contains_point(c, v) {
@@ -1070,6 +1094,32 @@ mod tests {
         assert_eq!(got[1], 108.55);
     }
 
+    /// A5 C0766 - `DrawPlayerDeathMarker` takes the quantized byte
+    /// `b = (byte)(255f * alpha)` and draws `Color.White * (b/255f)`
+    /// (`Main.cs:57276`, `:58050`): XNA premultiplies all four channels, so
+    /// rgb equals alpha under the One, OneMinusSrcAlpha blend.
+    #[test]
+    fn a5_c0766_death_marker_color_is_premultiplied_white() {
+        assert_eq!(death_marker_color(1.0), [1.0; 4]);
+        assert_eq!(death_marker_color(0.0), [0.0; 4]);
+        let half = 127.0 / 255.0; // (byte)(255 * 0.5) = 127
+        assert_eq!(death_marker_color(0.5), [half; 4]);
+        assert_eq!(death_marker_color(0.2), [(51.0 / 255.0); 4]);
+        let src = include_str!("map_player_icons.rs");
+        assert!(src.contains("let color = death_marker_color(alpha);"));
+    }
+
+    /// A5 C0767 - `Main.cs:58076`/`:58100`: `-LocalPlayer.height / 2` is int
+    /// division, truncating an odd height (67) to -33 rather than -33.5.
+    #[test]
+    fn a5_c0767_portal_height_offset_truncates_like_csharp() {
+        assert_eq!(portal_height_offset(67.0), -33.0);
+        assert_eq!(portal_height_offset(42.0), -21.0);
+        assert_eq!(portal_height_offset(66.0), -33.0);
+        let src = include_str!("map_player_icons.rs");
+        assert!(src.contains("let height_offset = portal_height_offset(player_height);"));
+    }
+
     /// W4-f29 fix F3 — `Main.cs:58103`: the misc icon's `Utils.Floor`
     /// transform is `(int)` truncation (`Utils.cs:1782-1787`), not
     /// `Math.Floor`.
@@ -1209,5 +1259,30 @@ mod tests {
         assert!((screen[1] - 49.075).abs() < 1e-4, "{}", screen[1]);
         // The defect subtracted `(2 - 0.5/5*2) = 1.8` after the fold (48.075).
         assert!((screen[1] - 48.075).abs() > 0.5);
+    }
+
+    /// A5 C0245 — `MessageBuffer.cs:1073-1075`: `if (bitsByte2[7])
+    /// player.mount.SetMount(...)`. Type 0 is Rudolph (`MountID.Rudolph = 0`,
+    /// `MountID.cs:36`), a valid mount (`Mount.cs:6271` rejects only
+    /// `_type == m || m <= -1 || m >= MountID.Count`), so a peer on Rudolph
+    /// gets the resized mount hitbox and `HeightMapOffset` on the map.
+    #[test]
+    fn a5_c0245_remote_pin_player_mounts_rudolph_type_zero() {
+        let world = tr_core::World::new("a5_c0245".into(), 64, 64);
+        let mut rp = PlayerNet::default();
+        rp.x = 320.0;
+        rp.y = 640.0;
+        rp.mount_type = 0; // Rudolph
+        rp.control_flags_b.set(7, true);
+        let pin = remote_pin_player(&world, &rp);
+        let mut expected = Player::spawn(&world);
+        expected.set_mount(0, false);
+        assert_eq!((pin.width, pin.height), (expected.width, expected.height));
+        assert_eq!(pin.height_map_offset(), expected.height_map_offset());
+        assert_ne!((pin.width, pin.height), (20.0, 42.0), "Rudolph is not the on-foot box");
+        // Bit 7 clear: no mount is applied even with a stale type 0.
+        rp.control_flags_b.set(7, false);
+        let unmounted = remote_pin_player(&world, &rp);
+        assert_eq!((unmounted.width, unmounted.height), (20.0, 42.0));
     }
 }

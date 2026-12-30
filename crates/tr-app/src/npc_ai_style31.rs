@@ -21,10 +21,12 @@
 //! 2. phase-0 shot jitter: `Next(-40, 41) * 0.05` X then Y
 //!    (`:27424-27425`);
 //! 3. spin transition burst, only when NOT entering `ai[0] == 3`:
+//!    `PlaySound(3)`'s case-3 pitch roll `Next(-10, 11)`
+//!    (`LegacySoundPlayer.cs:670`) FIRST (`:27554`), then
 //!    2 x (3 gores x 4 draws: `Next(-30, 31) * 0.2` pair `:27557-27559`
 //!    plus the two `Gore.NewGore` velocity kicks `Gore.cs:1401-1402`)
 //!    = 24 gore draws, then 20 dusts x 2 argument draws (`:27563`) = 40
-//!    — 64 call-site draws (184 with the 6 `Dust.NewDust` internals per
+//!    — 65 call-site draws (185 with the 6 `Dust.NewDust` internals per
 //!    dust);
 //! 4. per-tick spin dust: 2 draws `Next(-30, 31) * 0.2` (`:27568`),
 //!    also on the transition tick, AFTER the burst;
@@ -64,7 +66,8 @@
 //!   The gore bodies (144/7/6) spawn through `GorePool::new_gore`; their
 //!   argument pairs plus the `Gore.cs:1401-1402` velocity kicks are
 //!   consumed here in order. The spin hand-off's sounds are queued
-//!   (`NpcHit(1)` at `:27554`, `Roar(0)` at `:27565`) and so is the
+//!   (`NpcHitPitched(next_range(-10, 11))` at `:27554`, the pitch
+//!   pre-rolled at the call site, `Roar(0)` at `:27565`) and so is the
 //!   phase-3 dash's `Roar(0)` (`:27761`); the flamethrower's Item34 loop
 //!   (`:27687`) queues its play (S1-E-21g).
 //! - `reflectsProjectiles = false` (`:27291`) / `= true` under the
@@ -527,8 +530,16 @@ fn ai_body(
                 // live pool, then the 20 dusts, then the roar 15
                 // (`:27565`). Per gore the two argument draws THEN the two
                 // `NewGore` velocity kicks (`Gore.cs:1401-1402`).
+                // Audit-5 C0040 (`NPC.cs:27554`, `LegacySoundPlayer.cs:670`):
+                // the int `PlaySound(3)` call is inline — its case-3 pitch
+                // roll `Main.rand.Next(-10, 11)` is consumed HERE, BEFORE
+                // the gore/dust draws; the cue carries it (`NpcHitPitched`)
+                // so the deferred drain draws nothing more. The headless
+                // path has no listener (`sound_pitch_gate` None = pass,
+                // the solo `update_rng` convention).
+                let pitch = rng.next_range(-10, 11);
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
-                    cue: crate::npc::NpcSoundCue::NpcHit(1),
+                    cue: crate::npc::NpcSoundCue::NpcHitPitched(pitch),
                     x: npc.x,
                     y: npc.y,
                 });
@@ -1126,8 +1137,9 @@ mod tests {
 
     /// RNG witness, the spin (`:27542-27578`): a plain spin tick draws
     /// the gate + the 2 dust draws; the 100-tick transition into
-    /// ai[0]==2 adds the 24-gore-draw + 20-dust burst (184 stream draws
-    /// with the Dust.NewDust internals) BEFORE the per-tick pair; the
+    /// ai[0]==2 adds the `PlaySound(3)` pitch (`:27554`) + the 24-gore-draw
+    /// + 20-dust burst (185 stream draws with the Dust.NewDust internals)
+    /// BEFORE the per-tick pair; the
     /// transition into ai[0]==3 zeroes ai[2] and draws no burst.
     #[test]
     fn s1_d_3_a31_the_spin_burst_draws_184_then_the_pair() {
@@ -1143,12 +1155,14 @@ mod tests {
         spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(rng.peek(), witness.peek(), "drip gate + spin pair");
         assert!((n.ai[2] - 0.005).abs() < 1e-6, "the ramp steps 0.005");
-        // The transition into phase 2: the 6 gores (2 × 3, each with its
-        // two call-site draws plus the two NewGore velocity kicks) then the
-        // 20-dust burst, then the per-tick pair.
+        // The transition into phase 2: the `PlaySound(3)` pitch roll
+        // (`Next(-10, 11)`, audit-5 C0040), the 6 gores (2 × 3, each with
+        // its two call-site draws plus the two NewGore velocity kicks),
+        // then the 20-dust burst, then the per-tick pair.
         n.ai = [1.0, 99.0, 0.5, 0.0];
         let mut witness = rng.clone();
         witness_drip(&mut witness, wpc as i32, hpc);
+        let _pitch = witness.next_range(-10, 11);
         for _ in 0..2 {
             for _ in 0..3 {
                 let _ = witness.next_range(-30, 31);
@@ -1396,5 +1410,54 @@ mod tests {
             .map(|g| g.gore_type)
             .collect();
         assert_eq!(live, vec![144, 7, 6, 144, 7, 6], "2 x {{144, 7, 6}}");
+    }
+
+    /// AUDIT-5 C0040 (`NPC.cs:27554`, `LegacySoundPlayer.cs:670`): the
+    /// transition's int `PlaySound(3)` rolls its case-3 pitch
+    /// `Next(-10, 11)` INLINE, before the six gores and twenty dusts. The
+    /// queued cue carries that pre-rolled pitch (`NpcHitPitched`), so the
+    /// deferred drain draws nothing more and the UpdateNPCs stream matches
+    /// the C# order.
+    #[test]
+    fn a5_c0040_spazmatism_hit_pitch_pre_rolled_before_gore_dust() {
+        use crate::npc::NpcSoundCue;
+        let w = world();
+        let p = player(&w);
+        let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
+        n.ai = [1.0, 99.0, 0.5, 0.0];
+        let (wpc, hpc) = n.size();
+        let mut rng = UnifiedRandom::new(42);
+        let mut witness = rng.clone();
+        witness_drip(&mut witness, wpc as i32, hpc);
+        // The pitch draw sits immediately after the drip, BEFORE any gore.
+        let pitch = witness.next_range(-10, 11);
+        for _ in 0..2 {
+            for _ in 0..3 {
+                let _ = witness.next_range(-30, 31);
+                let _ = witness.next_range(-30, 31);
+                let _ = witness.next_range(10, 31);
+                let _ = witness.next_range(-20, 21);
+            }
+        }
+        for _ in 0..20 {
+            let _ = witness.next_range(-30, 31);
+            let _ = witness.next_range(-30, 31);
+            witness_dust(&mut witness, wpc as i32, hpc as i32);
+        }
+        witness_spin_tick(&mut witness, wpc as i32, hpc as i32);
+        spazmatism_ai(
+            &mut n, &w, &p, &mut rng, &env(),
+            &mut tr_core::particles::DustPool::new(), &dctx(),
+            &mut tr_core::gore::GorePool::new(),
+        );
+        assert_eq!(n.ai[0], 2.0, "the burst ran");
+        assert_eq!(n.wants_sound.len(), 2, "hit cue then roar");
+        assert_eq!(
+            n.wants_sound[0].cue,
+            NpcSoundCue::NpcHitPitched(pitch),
+            "pitch drawn at the PlaySound(3) call position and carried on the cue"
+        );
+        assert_eq!(n.wants_sound[1].cue, NpcSoundCue::Roar(0));
+        assert_eq!(rng.peek(), witness.peek(), "drip + pitch + gore/dust burst + spin pair, in order");
     }
 }

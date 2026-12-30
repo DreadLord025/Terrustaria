@@ -622,18 +622,15 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
     // `HitboxForBestiaryNearbyCheck` box of every ACTIVE player
     // (`Player.cs:3300-3307`: the int hitbox inflated 300 px per horizontal
     // side, 200 per vertical side) — the local player plus the remote peers.
-    let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(1 + app.remote_players.len());
     let (bw, bh) = (
         crate::player::WIDTH as i32 + 600,
         crate::player::HEIGHT as i32 + 400,
     );
-    if let Some(p) = app.player.as_ref() {
-        boxes.push((p.x as i32 - 300, p.y as i32 - 200, bw, bh));
-    }
-    for peer in app.remote_players.values() {
-        boxes.push((peer.x as i32 - 300, peer.y as i32 - 200, bw, bh));
-    }
-    let mut found: Vec<&'static str> = Vec::new();
+    let player_box = app
+        .player
+        .as_ref()
+        .map(|p| (p.x as i32 - 300, p.y as i32 - 200, bw, bh));
+    let mut found: Vec<(&'static str, i32)> = Vec::new();
     for n in &app.npcs {
         if n.hp <= 0 {
             continue;
@@ -652,9 +649,16 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         let (nw, nh) = n.size();
         let (nx, ny) = (n.x as i32, n.y as i32);
         // XNA `Rectangle.Intersects` — half-open on both axes.
-        let near = boxes.iter().any(|&(px, py, pw, ph)| {
+        // XNA `Rectangle.Intersects` - half-open on both axes; no per-tick
+        // boxes Vec: the local player plus the remote peers are tested inline.
+        let hit = |px: i32, py: i32, pw: i32, ph: i32| {
             nx < px + pw && nx + nw as i32 > px && ny < py + ph && ny + nh as i32 > py
-        });
+        };
+        let near = player_box.is_some_and(|(px, py, pw, ph)| hit(px, py, pw, ph))
+            || app
+                .remote_players
+                .values()
+                .any(|peer| hit(peer.x as i32 - 300, peer.y as i32 - 200, bw, bh));
         if !near {
             continue;
         }
@@ -678,11 +682,13 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         if credit.is_empty() {
             continue;
         }
-        if !app.bestiary.was_seen_near_player(credit) {
-            found.push(credit);
+        if !app.bestiary.was_seen_near_player(credit)
+            && !found.iter().any(|&(seen, _)| seen == credit)
+        {
+            found.push((credit, own_net));
         }
     }
-    for id in found {
+    for (id, own_net) in found {
         // `RegisterWasNearby` (`NPCWasNearPlayerTracker.cs:32-41`) →
         // `SetWasSeenDirectly` (`:43-52`): the set insert + the 100 %
         // achievement hook, then on the host (`netMode == 2`) the
@@ -691,29 +697,10 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         app.bestiary.set_was_seen_directly(id);
         if newly {
             let _ = app.try_grant_bestiary_100_net();
-            let own_net = app.npcs.iter().find_map(|n| {
-                if n.hp <= 0
-                    || n.max_hp > 5
-                    || n.kind.contact_damage() != 0
-                    || n.kind.cs_id() == 594
-                    || n.kind.cs_id() == 686
-                {
-                    return None;
-                }
-                let net = if n.kind == NpcKind::Slime {
-                    n.slime.net_id()
-                } else {
-                    match n.kind.cs_id() {
-                        u16::MAX => return None,
-                        v => v as i32,
-                    }
-                };
-                (credit_id_for_net(net) == id).then_some(net)
-            });
-            if let (Some(net), crate::app::NetRole::Host(server)) = (own_net, &app.net) {
+            if let crate::app::NetRole::Host(server) = &app.net {
                 let msg = crate::app::netmodules::BestiaryKill {
                     kind: 1,
-                    npc_net_id: net as i16,
+                    npc_net_id: own_net as i16,
                     kill_count: 0,
                 };
                 server.broadcast(&crate::net::S2c::NetModule {
@@ -1279,6 +1266,19 @@ fn eval_gate(
 /// remaps instead of falling back to `""`. Out-of-range net ids keep `""`
 /// (the C# dictionary has no key for them).
 pub(crate) fn credit_id_for_net(net_id: i32) -> &'static str {
+    // `NPCID.Count` = 697: `Initialize` fills `-65..697` (`:849-858`).
+    if !(-65..697).contains(&net_id) {
+        return "";
+    }
+    // O(1) per id: the dense credit table is built once from the roster /
+    // NPCID names / `ModifyNPCIds` remaps (C# `ContentSamples` dictionary
+    // reads). The scan used to walk `ENTRIES` and `NPC_ID` linearly per NPC.
+    static TABLE: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| (-65..697).map(credit_id_for_net_uncached).collect());
+    table[(net_id + 65) as usize]
+}
+
+fn credit_id_for_net_uncached(net_id: i32) -> &'static str {
     // `NPCID.Count` = 697: `Initialize` fills `-65..697` (`:849-858`).
     if !(-65..697).contains(&net_id) {
         return "";
@@ -3209,12 +3209,62 @@ mod w4_c7_seal_tests {
             Some("BOOK_WORM"),
             "the 100 % achievement fires at the full roster"
         );
-        // A fresh world is below 100 % — the gate does not fire early.
+        // A fresh world is below 100 % - the gate does not fire early.
         let empty = WorldBestiary::new();
         assert_eq!(
             manager.try_grant_bestiary_100(&empty),
             None,
             "0/546 is not BOOK_WORM"
         );
+    }
+
+    /// C0720 (AUDIT-5): `credit_id_for_net` reads a one-time dense table
+    /// instead of linearly scanning `ENTRIES` / `NPC_ID` for every nearby
+    /// critter, and the scan allocates no per-tick boxes `Vec`.
+    #[test]
+    fn a5_c0720_credit_table_and_no_boxes_vec_allocation() {
+        for net in -70..=700 {
+            assert_eq!(
+                credit_id_for_net(net),
+                credit_id_for_net_uncached(net),
+                "memoized credit for net {net}"
+            );
+        }
+        // Out-of-range ids still resolve to "".
+        assert_eq!(credit_id_for_net(-65), credit_id_for_net_uncached(-65));
+        assert_eq!(credit_id_for_net(696), credit_id_for_net_uncached(696));
+        assert_eq!(credit_id_for_net(697), "");
+        let src = include_str!("bestiary.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn credit_id_for_net(").expect("credit fn");
+        let end = src[start..].find("fn credit_id_for_net_uncached(").expect("uncached fn");
+        let cached = &src[start..start + end];
+        assert!(cached.contains("OnceLock"), "credit lookup is memoized");
+        assert!(!cached.contains("ENTRIES.iter()"));
+        let s = src
+            .find("pub(crate) fn scan_world_for_critter_sights")
+            .expect("scan fn");
+        let e = src[s..].find("\n}\n").expect("scan fn end");
+        let body = &src[s..s + e];
+        assert!(
+            !body.contains("Vec::with_capacity"),
+            "no per-tick boxes Vec allocation"
+        );
+    }
+
+    /// C0722 (AUDIT-5): the critter scan is a single pass - new sights carry
+    /// the near NPC's own net id and are deduped by credit instead of a second
+    /// `app.npcs.iter().find_map` roster scan per new credit.
+    #[test]
+    fn a5_c0722_scan_is_single_pass_with_credit_own_net() {
+        let src = include_str!("bestiary.rs").replace("\r\n", "\n");
+        let start = src
+            .find("pub(crate) fn scan_world_for_critter_sights")
+            .expect("scan fn");
+        let end = src[start..].find("\n}\n").expect("scan fn end");
+        let body = &src[start..start + end];
+        assert!(!body.contains("app.npcs.iter()"), "no second NPC roster pass");
+        assert!(body.contains("found.push((credit, own_net))"));
+        assert!(body.contains("found.iter().any(|&(seen, _)| seen == credit)"));
+        assert!(body.contains("for (id, own_net) in found"));
     }
 }

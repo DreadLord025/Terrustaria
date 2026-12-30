@@ -295,9 +295,17 @@ pub fn drippler_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
         npc.vx = 0.0;
     }
     // `Collision_WalkDownSlopes` (`:93807`, `:94625-94633`) — the
-    // velocity-only slope snap BEFORE the oldVelocity capture. 490's gravity
-    // is the stock 0.3f (`:92137`).
-    let v = crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, 0.3);
+    // velocity-only slope snap BEFORE the oldVelocity capture. `gravity` is
+    // the depth-scaled / wet-merged `NPC.gravity` of `UpdateNPC_UpdateGravity`
+    // (`:92137`, `:92182-92211`, latched pre-AI), NOT the bare 0.3f (C0308).
+    let v = crate::collision::walk_down_slope(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        npc.depth_gravity(world),
+    );
     npc.vx = v[0];
     npc.vy = v[1];
     // `:93821-93823` — `oldVelocity` captured, the collide flags reset.
@@ -525,5 +533,35 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         drippler_ai(&mut n, &w, &p, &mut rng);
         assert!(n.vx <= 1.5, "the 1.5 X cap, got {}", n.vx);
+    }
+
+    /// C0308 / `NPC.cs:92137,92211,93807` — `WalkDownSlope` receives the
+    /// depth-scaled / wet-merged gravity of `UpdateNPC_UpdateGravity`, not the
+    /// stock 0.3 literal (which only holds at the deepest dry depth).
+    #[test]
+    fn a5_c0308_drippler_slope_uses_depth_wet_gravity() {
+        let w = ground();
+        let n = Npc::new(NpcKind::Drippler, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        // Shallow depth factor clamps to 0.25 -> 0.3 * 0.25 = 0.075.
+        assert!(
+            (n.depth_gravity(&w) - 0.075).abs() < 1e-6,
+            "shallow gravity {}",
+            n.depth_gravity(&w)
+        );
+        let mut wet = n.clone();
+        wet.wet = true;
+        assert_eq!(wet.depth_gravity(&w), 0.2, "water overrides the depth row");
+        // The exact-gravity gate in walk_down_slope means a 0.3 literal would
+        // skip the slope snap (vy 0.075 != 0.3) where the real gravity fires.
+        let vel = [0.0, 0.075];
+        assert_eq!(
+            crate::collision::walk_down_slope(&w, [n.x, n.y], vel, 16.0, 30.0, 0.3),
+            vel,
+            "literal 0.3 fails the vy == gravity gate"
+        );
+        let src = include_str!("npc_ai_drippler.rs");
+        assert!(src.contains("npc.depth_gravity(world)"));
+        let literal = ["w, h, ", "0.3)"].concat();
+        assert!(!src.contains(&literal));
     }
 }

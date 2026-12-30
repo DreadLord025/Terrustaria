@@ -39,6 +39,12 @@ fn math_helper_lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// XNA `Vector2.Lerp(a, b, t)` = `a + (b - a) * t` per component (not
+/// glam's `a * (1 - t) + b * t`, which can differ by 1 ULP).
+fn xna_vec2_lerp(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    Vec2::new(math_helper_lerp(a.x, b.x, t), math_helper_lerp(a.y, b.y, t))
+}
+
 /// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
@@ -160,7 +166,7 @@ impl Projectile {
         bottom_y -= 1;
         let value11 = Vec2::new(point8_x as f32, top_y as f32) * 16.0 + Vec2::splat(8.0);
         let value12 = Vec2::new(point8_x as f32, bottom_y as f32) * 16.0 + Vec2::splat(8.0);
-        let vector158 = value11.lerp(value12, 0.5);
+        let vector158 = xna_vec2_lerp(value11, value12, 0.5);
         let mut vector159 = Vec2::new(0.0, value12.y - value11.y);
         vector159.x = vector159.y * 0.2;
         self.w = (vector159.x * 0.65) as i32 as f32;
@@ -179,7 +185,7 @@ impl Projectile {
                 // `:36649` — the f32 accumulation loop (0 → 1 by 0.05).
                 let mut num960 = 0.0f32;
                 while num960 < 1.0 {
-                    let position = value11.lerp(value12, num960);
+                    let position = xna_vec2_lerp(value11, value12, num960);
                     if can_hit_line(world, position.x, position.y, 0.0, 0.0, center20.x, center20.y, 0.0, 0.0)
                         || can_hit_line(world, position.x, position.y, 0.0, 0.0, top.x, top.y, 0.0, 0.0)
                     {
@@ -338,5 +344,18 @@ mod w4_d13_style127_tests {
         // `Dust.NewDust` internals ride the same stream (6 range draws) plus
         // the type-269 per-type tweak's `Next(-10, 6)` (7 total).
         assert_eq!(rng.ranges.len(), 7, "the pool internals + the 269 tweak");
+    }
+
+    /// C0905 — `Vector2.Lerp` is `a + (b - a) * t` (XNA), not glam's
+    /// `a * (1 - t) + b * t` (1 ULP off for `t = 0.01`).
+    #[test]
+    fn a5_c0905_vec2_lerp_uses_xna_rounding() {
+        let a = Vec2::new(-2.0, -2.0);
+        let b = Vec2::new(-1.9, -1.9);
+        let l = xna_vec2_lerp(a, b, 0.01);
+        assert_eq!(l.x.to_bits(), 0xbfff_df3b);
+        assert_eq!(l.y.to_bits(), 0xbfff_df3b);
+        let glam = a * (1.0 - 0.01) + b * 0.01;
+        assert_ne!(glam.x.to_bits(), l.x.to_bits(), "XNA order != glam lerp");
     }
 }

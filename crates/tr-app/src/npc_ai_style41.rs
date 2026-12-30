@@ -281,6 +281,11 @@ pub fn style41_step(
             my = npc.vy;
             npc.collide_y = true;
         }
+        // `NPC.cs:94085-94087` — `oldPosition = position; oldDirection =
+        // direction; position += vector;`.
+        npc.old_x = npc.x;
+        npc.old_y = npc.y;
+        npc.old_direction = npc.facing;
         npc.x += mx;
         npc.y += my;
     } else {
@@ -295,6 +300,11 @@ pub fn style41_step(
         if npc.old_vy != npc.vy {
             npc.collide_y = true;
         }
+        // `NPC.cs:93888-93890` — `oldPosition = position; oldDirection =
+        // direction; position += velocity;`.
+        npc.old_x = npc.x;
+        npc.old_y = npc.y;
+        npc.old_direction = npc.facing;
         npc.x += npc.vx;
         npc.y += npc.vy;
     }
@@ -1539,5 +1549,63 @@ mod tests {
         assert_eq!(n.x, 80.0 * 16.0 - 40.0 + 1.6, "the dry move advanced x");
         assert_eq!(n.y, 119.0 * 16.0 - 26.0, "snapped onto the ramp surface");
         assert_eq!(n.vy, 0.0, "the ramp zeroed the downward velocity");
+    }
+
+    /// Audit 5 c0319 — `UpdateCollision` stamps `oldPosition`/`oldDirection`
+    /// right before `position += velocity` in BOTH move arms
+    /// (`NPC.cs:93888-93890` dry, `:94085-94087` wet); the style-41 step
+    /// must not leave `old_x`/`old_y`/`old_direction` stale at 0.
+    #[test]
+    fn a5_c0319_style41_stamps_old_position_and_direction_before_move() {
+        let w = arena();
+        let player = player_at(&w, 200.0 * 16.0, 110.0 * 16.0);
+        // Dry arm: an airborne Herpling with a live target and facing -1
+        // (the airborne steer never flips the facing).
+        let mut n = hopper(174, 80.0 * 16.0);
+        n.ai[2] = 1.0;
+        n.ai[0] = -100000.0;
+        n.target = 0;
+        n.facing = -1;
+        n.sprite_dir = -1;
+        n.y = 1800.0;
+        n.vx = 2.0;
+        n.vy = 1.0;
+        let (x0, y0) = (n.x, n.y);
+        style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.old_x, x0, "dry: oldPosition.X = position.X before the move");
+        assert_eq!(n.old_y, y0, "dry: oldPosition.Y = position.Y before the move");
+        assert_eq!(n.old_direction, -1, "dry: oldDirection = direction before the move");
+        assert!((n.x - (n.old_x + n.vx)).abs() < 1e-4, "dry: x = old_x + velocity.X");
+        assert!((n.y - (n.old_y + n.vy)).abs() < 1e-4, "dry: y = old_y + velocity.Y");
+
+        // Wet arm (`Collision_MoveWhileWet`, `:94085-94087`).
+        let mut ww = arena();
+        for x in 0..400 {
+            for y in 0..120 {
+                let i = ww.index(x, y);
+                ww.tiles[i].liquid = 255;
+            }
+        }
+        let mut m = hopper(174, 80.0 * 16.0);
+        m.ai[2] = 1.0;
+        m.ai[0] = -100000.0;
+        m.y = 1700.0;
+        m.vx = 1.0;
+        m.vy = 0.0;
+        m.facing = 1;
+        let (mx0, my0) = (m.x, m.y);
+        style41_step(&mut m, &ww, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&ww));
+        assert!(m.wet, "the fixture is submerged");
+        assert_eq!(m.old_x, mx0, "wet: oldPosition.X = position.X before the move");
+        assert_eq!(m.old_y, my0, "wet: oldPosition.Y = position.Y before the move");
+        assert_eq!(m.old_direction, 1, "wet: oldDirection = direction before the move");
+        assert!(
+            (m.x - (m.old_x + m.vx * WATER_SLOWDOWN)).abs() < 1e-4,
+            "wet: free X is slowed"
+        );
+        assert!(
+            (m.y - (m.old_y + m.vy * WATER_SLOWDOWN)).abs() < 1e-4,
+            "wet: free Y is slowed"
+        );
     }
 }

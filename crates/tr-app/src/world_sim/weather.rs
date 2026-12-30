@@ -629,16 +629,22 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         _ => None,
     };
     let (scr_w, scr_h) = app.screen_size();
-    // The combined `Main.dayRate` (`Main.cs:6482-6509`) — see
-    // [`weather_day_rate`]: the slime clock, `Rain::update_time` and every
-    // `27000/dayRate` roll below read `Main.dayRate` (0 under FreezeTime).
+    // A05-0088 / `Main.UpdateTime` (`Main.cs:66658-66799`): the slime / rain
+    // block (`:66682-66788`) reads the `Main.dayRate` field set by the
+    // PREVIOUS tick's `UpdateTimeRate` — the fresh recompute happens only at
+    // `:66797`, AFTER the block. `update_world_weather` stamps that cached
+    // value onto `World::main_day_rate` before `players_phase`; capture it
+    // here (a bare World / direct test call falls back to `World::day_rate`).
+    let prev_day_rate = app.world.day_rate();
+    // The fresh `Main.UpdateTimeRate` (`Main.cs:6482-6509`, `:66797`): the
+    // rate for the event walks / `Sandstorm.UpdateTime` / DD2 / mystic /
+    // travel / homeless / Deerclops below (0 under FreezeTime). Stamped onto
+    // `World::main_day_rate` at its `:66797` slot below.
     let day_rate = weather_day_rate(app);
-    // Keep the World's stamped `Main.dayRate` current for every raw
-    // `World::day_rate()` reader on this UpdateTime tick.
-    app.world.main_day_rate = Some(day_rate);
     // `Main.cs:66669-66672`: the `ladyBugRainBoost` head drain runs for every
-    // role, ahead of the `:66682` net/menu gate (`a20-s09-2`).
-    app.rain.drain_lady_bug_boost(day_rate);
+    // role, ahead of the `:66682` net/menu gate (`a20-s09-2`) and ahead of
+    // `UpdateTimeRate` (`:66797`), so it reads the previous tick's rate.
+    app.rain.drain_lady_bug_boost(prev_day_rate);
     // `Main.cs:66673-66681`: the moon-event exclusivity clears (also
     // unconditional, before the net/menu gate).
     if app.world.pumpkin_moon {
@@ -694,7 +700,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // draws on `UpdateTime` (the C# statement order).
         if time_clock_ok {
             if world.slime_rain_time > 0.0 {
-                world.slime_rain_time -= day_rate as f64;
+                world.slime_rain_time -= prev_day_rate as f64;
                 if world.slime_rain_time <= 0.0 {
                     // The expiry's `StopSlimeRain` runs inside
                     // `Main.UpdateTime`'s slime clock (`Main.cs:66689`) —
@@ -707,7 +713,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                     }
                 }
             } else if world.slime_rain_time < 0.0 {
-                world.slime_rain_time += day_rate as f64;
+                world.slime_rain_time += prev_day_rate as f64;
                 if world.slime_rain_time > 0.0 {
                     world.slime_rain_time = 0.0;
                 }
@@ -748,7 +754,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 // so the rain event rolls share the named stream with the
                 // slime clock above (statement order = draw order).
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
-                day_rate,
+                prev_day_rate,
                 world,
                 any_player_120,
                 wind.remix_world,
@@ -788,6 +794,77 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             max_raining_changed = true;
             rain.set_old_max_raining(rain.max_raining());
         }
+        // (5) The Slime Rain morning roll (`Main.cs:66762-66786`) — inside the
+        // `:66726` else-if arm and BEFORE the `:66800` event walks (C1057/
+        // C1063: the C# statement order draws the slime roll ahead of
+        // CultistRitual/BirthdayParty/LanternNight, whose FTW cultist spawn
+        // draws `UpdateTime`). W4-f39 (folded, final phase): it runs only when
+        // the tick entered NOT raining (`was_raining`), with no slime rain up
+        // and no lantern night (live or next), under the same `:66682` surface
+        // gate as the clock above (which ran BEFORE the rain section). The C#
+        // ladder picks its arm once: a rain that ended inside
+        // `Rain::update_time` this tick does NOT open the roll until the next
+        // tick.
+        // `Main.cs:66762`'s own gate: `!Main.raining` (LIVE — a `StartRain`
+        // hit in the start arms closes it) `&& !NPC.BusyWithAnyInvasionOfSorts()`
+        // (`NPC.cs:7022-7029` = `slimeRainTime == 0 && !bloodMoon && !eclipse
+        // && !snowMoon && !pumpkinMoon && invasionType == 0 && !DD2Event.Ongoing`),
+        // then `dayTime && time < 27000 && dayRate > 0`.
+        // `Main.cs:66682`'s net/menu conjunct wraps this arm too (`a20-s09-2`).
+        if time_clock_ok
+            && !was_raining
+            && !slime_rain_entry
+            && !lanterns_up
+            && !next_night_lanterns
+            && !rain.is_raining()
+            && world.slime_rain_time == 0.0
+            && !world.blood_moon
+            && !world.eclipse
+            && !world.snow_moon
+            && !world.pumpkin_moon
+            && world.invasion_type == 0
+            && !world.dd2_event_ongoing
+            && world.day_time
+            && world.time < 27000.0
+            && prev_day_rate > 0
+        {
+            // A05-0087 / `AnyPlayerReadyToFightKingSlime` (`Main.cs:67007-67017`):
+            // every active slot with `statLifeMax > 140 && statDefense > 8`
+            // — both EXCLUSIVE: the local player plus the connected peers'
+            // synced `max_hp`/`stat_defense` (`PlayerNet`).
+            let ready = app
+                .player
+                .as_ref()
+                .is_some_and(|p| p.max_hp > 140 && p.stat_defense > 8)
+                || app
+                    .remote_players
+                    .values()
+                    .any(|p| p.max_hp > 140 && p.stat_defense > 8);
+            // The roll + `StartSlimeRain` ride `UpdateTime` (`Main.cs:66782-66784`
+            // inside the rain section of `Main.UpdateTime`). `StartSlimeRain`
+            // re-checks the rain/gate arms itself (`:66582-66621`).
+            if slime_rain_roll_at(
+                &world,
+                ready,
+                prev_day_rate,
+                // `Main.expertMode => Main.Difficulty >= Expert`
+                // (`Main.cs:2899`) — the live difficulty incl. Journey
+                // override (`App::world_difficulty`, captured at the top).
+                travel_difficulty,
+                app.rngs.stream(crate::app::RngKey::UpdateTime),
+            ) {
+                let started = start_slime_rain(
+                    world,
+                    rain.is_raining(),
+                    app.rngs.stream(crate::app::RngKey::UpdateTime),
+                );
+                // `Main.cs:66615-66619`: `StartSlimeRain`'s non-SP announce arm
+                // sends `NetMessage.SendData(7)` on a host (`netMode == 2`).
+                if started && is_host {
+                    world_repushes += 1;
+                }
+            }
+        }
         // (4) `Main.cs:66800-66803`: the event walks — CultistRitual
         // (the delay decay + the recheck window's AnyDanger arm),
         // BirthdayParty/LanternNight (the persistence clears riding the
@@ -811,30 +888,9 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 if !any_danger {
                     // C# `PlayerLOS` scans every active `Main.player` slot
                     // (audit 4 c26020): the local player plus the active
-                    // `remote_players` snapshots.
-                    let mut players: Vec<(bool, f32, f32, f32, f32)> =
-                        Vec::with_capacity(1 + app.remote_players.len());
-                    if let Some(p) = app.player.as_ref() {
-                        players.push((
-                            true,
-                            p.x,
-                            p.y,
-                            p.width,
-                            p.height,
-                        ));
-                    }
-                    for (&id, p) in app.remote_players.iter() {
-                        if id == app.local_id {
-                            continue;
-                        }
-                        players.push((
-                            true,
-                            p.x,
-                            p.y,
-                            crate::player::WIDTH,
-                            crate::player::HEIGHT,
-                        ));
-                    }
+                    // `remote_players` snapshots (live hitbox, C1064).
+                    let players =
+                        player_los_roster(app.player.as_ref(), &app.remote_players, app.local_id);
                     let gates = crate::world_events::CultistGates {
                         delay: app.world_events.cultist_delay,
                         hard_mode: world.hard_mode,
@@ -867,7 +923,12 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // roster sends `NetMessage.SendData(7)` (`:213`).
         let celebrating_before = app.world_events.celebrating_npcs.len();
         let manual_party = app.world_events.manual_party;
-        let partyable: Vec<usize> = if not_client {
+        // `BirthdayParty.UpdateTime`'s prune (`BirthdayParty.cs:198-216`) only
+        // runs on the `_wasCelebrating` edge with a non-empty roster; skip the
+        // roster scan / Vec allocation on the common empty-roster tick (C1065).
+        let partyable: Vec<usize> = if celebrating_before == 0 {
+            Vec::new()
+        } else if not_client {
             app.npcs
                 .iter()
                 .filter(|n| crate::world_events::can_npc_party(n))
@@ -960,76 +1021,12 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             None => {}
         }
         night_raining = rain.is_raining();
-        // (5) The Slime Rain morning roll (`Main.cs:66762-66786`). W4-f39
-        // (folded, final phase): the roll lives INSIDE the `:66726` else-if
-        // arm — it runs only when the tick entered NOT raining
-        // (`was_raining`), with no slime rain up and no lantern night (live
-        // or next), under the same `:66682` surface gate as the clock above
-        // (which ran BEFORE the rain section). The C# ladder picks its arm
-        // once: a rain that ended inside `Rain::update_time` this tick does
-        // NOT open the roll until the next tick. The roll's POSITION after
-        // the event walks is the port's recorded within-stream deviation —
-        // the entry samples keep the GATE values pre-update either way.
-        // `Main.cs:66762`'s own gate: `!Main.raining` (LIVE — a `StartRain`
-        // hit in the start arms closes it) `&& !NPC.BusyWithAnyInvasionOfSorts()`
-        // (`NPC.cs:7022-7029` = `slimeRainTime == 0 && !bloodMoon && !eclipse
-        // && !snowMoon && !pumpkinMoon && invasionType == 0 && !DD2Event.Ongoing`),
-        // then `dayTime && time < 27000 && dayRate > 0`.
-        // `Main.cs:66682`'s net/menu conjunct wraps this arm too (`a20-s09-2`).
-        if time_clock_ok
-            && !was_raining
-            && !slime_rain_entry
-            && !lanterns_up
-            && !next_night_lanterns
-            && !rain.is_raining()
-            && world.slime_rain_time == 0.0
-            && !world.blood_moon
-            && !world.eclipse
-            && !world.snow_moon
-            && !world.pumpkin_moon
-            && world.invasion_type == 0
-            && !world.dd2_event_ongoing
-            && world.day_time
-            && world.time < 27000.0
-            && day_rate > 0
-        {
-            // A05-0087 / `AnyPlayerReadyToFightKingSlime` (`Main.cs:67007-67017`):
-            // every active slot with `statLifeMax > 140 && statDefense > 8`
-            // — both EXCLUSIVE: the local player plus the connected peers'
-            // synced `max_hp`/`stat_defense` (`PlayerNet`).
-            let ready = app
-                .player
-                .as_ref()
-                .is_some_and(|p| p.max_hp > 140 && p.stat_defense > 8)
-                || app
-                    .remote_players
-                    .values()
-                    .any(|p| p.max_hp > 140 && p.stat_defense > 8);
-            // The roll + `StartSlimeRain` ride `UpdateTime` (`Main.cs:66782-66784`
-            // inside the rain section of `Main.UpdateTime`). `StartSlimeRain`
-            // re-checks the rain/gate arms itself (`:66582-66621`).
-            if slime_rain_roll_at(
-                &world,
-                ready,
-                day_rate,
-                // `Main.expertMode => Main.Difficulty >= Expert`
-                // (`Main.cs:2899`) — the live difficulty incl. Journey
-                // override (`App::world_difficulty`, captured at the top).
-                travel_difficulty,
-                app.rngs.stream(crate::app::RngKey::UpdateTime),
-            ) {
-                let started = start_slime_rain(
-                    world,
-                    rain.is_raining(),
-                    app.rngs.stream(crate::app::RngKey::UpdateTime),
-                );
-                // `Main.cs:66615-66619`: `StartSlimeRain`'s non-SP announce arm
-                // sends `NetMessage.SendData(7)` on a host (`netMode == 2`).
-                if started && is_host {
-                    world_repushes += 1;
-                }
-            }
-        }
+        // `Main.cs:66797`: `UpdateTimeRate()` — the fresh `Main.dayRate`
+        // lands here, after the slime/rain block (`:66682-66788`) and before
+        // the time add and the event walks (`:66800-66806`). Stamp it on the
+        // World so every raw `World::day_rate()` reader (DD2 / sandstorm /
+        // travel / homeless tails) sees the new value from this point on.
+        world.main_day_rate = Some(day_rate);
         // (5b) `Main.cs:66803`: `Sandstorm.UpdateTime` — drawn AFTER the
         // `:66762` slime roll and BEFORE `mysticLogsEvent.UpdateTime`
         // (`:66806`, block (5c) below). The port used to run it in the (4)
@@ -1059,74 +1056,92 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 world_repushes += 1;
             }
         }
-        // (5c) A05-0086 / `Main.cs:66806` — `WorldGen.mysticLogsEvent.UpdateTime()`:
-        // the 60-tick attempt delay decay and the `TrySpawningFairies` rolls on
-        // the `UpdateTime` stream (`MysticLogFairiesEvent.cs:44-125`; the
-        // C# `netMode != 1` head is the `not_client` gate). Runs AFTER
-        // `Sandstorm.UpdateTime` (`:66803`) so the shared stream draw order is
-        // sandstorm's `Next(18000)` first, then the fairy rolls; DD2/Credits
-        // (`:66804-66805`) draw nothing in the port. A05-0119: C# runs
-        // `time += dayRate` (`:66799`) before this call, so pass the post-add
-        // clock `post` — the pre-add `world.time` would open/close the
-        // 6480..25920 window a tick late.
-        if not_client {
-            let mystic_gates = crate::world_events::MysticFairiesGates {
-                max_raining: rain.max_raining(),
-                blood_moon: world.blood_moon,
-                moon_lord_countdown: world.moon_lord_countdown,
-                snow_moon: world.snow_moon,
-                pumpkin_moon: world.pumpkin_moon,
-                invasion_type: world.invasion_type,
-            };
-            // A05-0087 / `WorldGen.cs:70200-70205`: `PlayerLOS` scans every
-            // active `Main.player` slot — the local player plus the active
-            // `remote_players` snapshots (same roster as the cultist block).
-            let mut players: Vec<(bool, f32, f32, f32, f32)> =
-                Vec::with_capacity(1 + app.remote_players.len());
-            if let Some(p) = app.player.as_ref() {
-                players.push((true, p.x, p.y, p.width, p.height));
-            }
-            for (&id, p) in app.remote_players.iter() {
-                if id == app.local_id {
-                    continue;
-                }
-                players.push((
-                    true,
-                    p.x,
-                    p.y,
-                    crate::player::WIDTH,
-                    crate::player::HEIGHT,
-                ));
-            }
-            let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-            let spawned_fairies = crate::world_events::update_time_mystic_log(
-                world,
-                post,
-                &mut app.world_events,
-                &mystic_gates,
-                &players,
-                day_rate,
-                rng,
-            );
-            for fairy in spawned_fairies {
-                // A05-0073 — per-fairy `NPC.NewNPC` (`MysticLogFairiesEvent.cs:118`)
-                // -> `GetAvailableNPCSlot` (`NPC.cs:81776-81807`): at the cap
-                // each call overwrites the first replaceable row, else spawns
-                // nothing (the rolls already ran).
-                crate::npc::place_new_npc(&mut app.npcs, fairy);
-            }
-        }
     }
     // A05-0074 / `Main.cs:66804`: `DD2Event.UpdateTime()` runs in
     // `Main.UpdateTime` right after `Sandstorm.UpdateTime` (`:66803`) and
     // before `CreditsRollEvent.UpdateTime` (`:66805`) / `mysticLogsEvent.UpdateTime`
     // (`:66806`). The time-half (no-crystal StopInvasion + spawn-hold decay /
-    // wave announce / SummonBetsy on the `UpdateTime` stream) runs here so
-    // its draws precede the later `UpdateTime` rolls (travel / homeless / ...).
+    // wave announce / SummonBetsy on the `UpdateTime` stream) runs here so its
+    // draws precede the mystic fairy rolls below (C0615 order fix).
     crate::world_sim::npcs::update_dd2_event_time(app);
     {
-        // The remaining `UpdateTime` blocks only need the World half; the
-        // whole-App DD2 call above runs after the destructured borrows end.
+        let App { world, rain, .. } = app;
+        // (5c) A05-0086 / `Main.cs:66806` — `WorldGen.mysticLogsEvent.UpdateTime()`:
+        // the 60-tick attempt delay decay and the `TrySpawningFairies` rolls on
+        // the `UpdateTime` stream (`MysticLogFairiesEvent.cs:44-125`; the
+        // C# `netMode != 1` head is the `not_client` gate). Runs AFTER
+        // `Sandstorm.UpdateTime` (`:66803`) and `DD2Event.UpdateTime`
+        // (`:66804`) so the shared stream draw order is sandstorm's
+        // `Next(18000)` first, then DD2's draws, then the fairy rolls
+        // (`CreditsRollEvent` `:66805` draws nothing in the port). A05-0119:
+        // C# runs `time += dayRate` (`:66799`) before this call, so pass the
+        // post-add clock `post` — the pre-add `world.time` would open/close
+        // the 6480..25920 window a tick late.
+        if not_client {
+            // `MysticLogFairiesEvent.UpdateTime` (`MysticLogFairiesEvent.cs:44-55`)
+            // returns at its head unless `_canSpawnFairies && IsAGoodTime()`
+            // (the `_delayUntilNextAttempt` decay only runs inside that gate).
+            // Check the same cheap gate here so the common shut-gate tick does
+            // no gates snapshot / player roster allocation (C1065).
+            let mystic_good_time = !world.day_time
+                && (world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::REMIX)
+                    || (post >= 6480.0000965595245 && post <= 25920.000386238098));
+            if app.world_events.mystic_can_spawn_fairies && mystic_good_time {
+                // `PlayerLOS` is only read after the delay decay hits zero and
+                // the rolls land (`MysticLogFairiesEvent.cs:98-100`): skip the
+                // roster Vec on decay-only ticks (C1065).
+                let players =
+                    if app.world_events.mystic_delay_until_next_attempt <= day_rate {
+                        player_los_roster(
+                            app.player.as_ref(),
+                            &app.remote_players,
+                            app.local_id,
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                let mystic_gates = crate::world_events::MysticFairiesGates {
+                    max_raining: rain.max_raining(),
+                    blood_moon: world.blood_moon,
+                    moon_lord_countdown: world.moon_lord_countdown,
+                    snow_moon: world.snow_moon,
+                    pumpkin_moon: world.pumpkin_moon,
+                    invasion_type: world.invasion_type,
+                };
+                let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+                let spawned_fairies = crate::world_events::update_time_mystic_log(
+                    world,
+                    post,
+                    &mut app.world_events,
+                    &mystic_gates,
+                    &players,
+                    day_rate,
+                    rng,
+                );
+                for fairy in spawned_fairies {
+                    // A05-0073 - per-fairy `NPC.NewNPC` (`MysticLogFairiesEvent.cs:118`)
+                    // -> `GetAvailableNPCSlot` (`NPC.cs:81776-81807`): at the cap
+                    // each call overwrites the first replaceable row, else spawns
+                    // nothing (the rolls already ran).
+                    crate::npc::place_new_npc(&mut app.npcs, fairy);
+                }
+            }
+        }
+    }
+    // `Main.cs:66825-66841`: the Moon Lord countdown (398 `SpawnOnPlayer` on
+    // the last tick) and the tax pump run after the event/mystic block and
+    // before `UpdateSlimeRainWarning`/travel. The pump is `netMode != 2`.
+    crate::world_sim::lunar::update_moon_lord_countdown(app);
+    crate::world_sim::clock::update_taxes_for(
+        &mut app.world,
+        day_rate,
+        is_host,
+        false,
+    );
+    {
+        // The remaining `UpdateTime` blocks only need the World half.
         let world = &mut app.world;
         // `Main.UpdateSlimeRainWarning` (`Main.cs:67345-67363`'s body, called
         // from `Main.cs:66842-66845` inside `if (netMode != 1)`): the armed
@@ -1156,43 +1171,63 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // the departure runs first, the morning roll second (the C#'s
         // if/else-if ladder).
         if not_client {
-            let travel_present = app
+            let travel_idx = app
                 .npcs
                 .iter()
-                .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::TravellingMerchant);
-            if travel_present {
+                .position(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::TravellingMerchant);
+            if let Some(idx) = travel_idx {
                 if !world.day_time || post > 48600.0 {
-                    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-                    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-                    let minion_uid = app
-                        .player
-                        .as_ref()
-                        .filter(|p| p.minion_attack_target_npc >= 0)
-                        .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
-                        .map(|n| n.uid);
-                    // A02-0013: re-key the aiStyle-113 `ai[1]` pins to the
-                    // compacted slots (`remap_sticker_pins`).
-                    let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
-                    // A09-0204: `UnspawnTravelNPC`'s `Lang.misc[35]` broadcast
-                    // fans out keyed to the host's clients.
-                    let host = match &app.net {
-                        crate::app::NetRole::Host(server) => Some(server),
-                        _ => None,
-                    };
-                    unspawn_travel_npc_with_players(
-                        &mut app.npcs,
+                    // A5-C0616 / `WorldGen.UnspawnTravelNPC` (`WorldGen.cs:4910-4941`):
+                    // the merchant stays while any active player overlaps his
+                    // safe box. When one does, the call is a pure no-op, so
+                    // skip the roster snapshot / remap work as well; only a
+                    // real departure re-keys the pins and latches.
+                    let (cx, cy) = app.npcs[idx].center();
+                    let (safe_x, safe_y) = crate::spawner::last_safe_range();
+                    let safe_box = merchant_safe_box(
+                        (cx / tr_core::TILE_PX) as i32,
+                        (cy / tr_core::TILE_PX) as i32,
+                        safe_x,
+                        safe_y,
+                    );
+                    let will_depart = !any_player_overlaps_safe_box(
                         app.player.as_ref(),
                         &app.remote_players,
-                        &mut app.chat,
-                        host,
-                        !not_client,
+                        safe_box,
                     );
-                    crate::npc_buffs::remap_sticker_pins(
-                        &mut app.projectiles,
-                        &npc_uids,
-                        &app.npcs,
-                    );
-                    pending_travel_latch_remap = Some((talk_uid, shop_uid, minion_uid));
+                    if will_depart {
+                        let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+                        let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+                        let minion_uid = app
+                            .player
+                            .as_ref()
+                            .filter(|p| p.minion_attack_target_npc >= 0)
+                            .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
+                            .map(|n| n.uid);
+                        // A02-0013: re-key the aiStyle-113 `ai[1]` pins to the
+                        // compacted slots (`remap_sticker_pins`).
+                        let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
+                        // A09-0204: `UnspawnTravelNPC`'s `Lang.misc[35]` broadcast
+                        // fans out keyed to the host's clients.
+                        let host = match &app.net {
+                            crate::app::NetRole::Host(server) => Some(server),
+                            _ => None,
+                        };
+                        unspawn_travel_npc_with_players(
+                            &mut app.npcs,
+                            app.player.as_ref(),
+                            &app.remote_players,
+                            &mut app.chat,
+                            host,
+                            !not_client,
+                        );
+                        crate::npc_buffs::remap_sticker_pins(
+                            &mut app.projectiles,
+                            &npc_uids,
+                            &app.npcs,
+                        );
+                        pending_travel_latch_remap = Some((talk_uid, shop_uid, minion_uid));
+                    }
                 }
             } else if !world.is_fast_forwarding()
                 && world.day_time
@@ -1248,25 +1283,44 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // The NO_HOBO notifications accumulate and fire after the closure
         // (the `notify_progression_net` borrow seam, the growth precedent).
         if not_client && (!app.world.day_time || post > 48600.0) {
-            let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-            let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-            let minion_uid = app
-                .player
-                .as_ref()
-                .filter(|p| p.minion_attack_target_npc >= 0)
-                .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
-                .map(|n| n.uid);
-            // A02-0013: pre-removal uids re-key the aiStyle-113 `ai[1]` pins
-            // after the homeless despawn below (`remap_sticker_pins`).
-            let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
-            crate::town_spawn::unspawn_homeless_npc(
-                &mut app.npcs,
-                app.player.as_ref(),
-                &app.remote_players,
-                &mut app.chat,
-            );
-            crate::npc_buffs::remap_sticker_pins(&mut app.projectiles, &npc_uids, &app.npcs);
-            pending_homeless_latch_remap = Some((talk_uid, shop_uid, minion_uid));
+            // A5-C0616 / `WorldGen.UnspawnHomelessNPC` (`WorldGen.cs:5114-5128`):
+            // the C# returns at its head when no active `homelessDespawn` row
+            // exists — the usual whole-night state. Skip the roster snapshot
+            // and remap work unless a candidate exists, and only re-key the
+            // pins / latches when a row was actually removed (a blocked or
+            // invalid candidate only clears its flag, `:5129-5133`).
+            if app
+                .npcs
+                .iter()
+                .any(|n| n.hp > 0 && n.homeless_despawn)
+            {
+                let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+                let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+                let minion_uid = app
+                    .player
+                    .as_ref()
+                    .filter(|p| p.minion_attack_target_npc >= 0)
+                    .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
+                    .map(|n| n.uid);
+                // A02-0013: pre-removal uids re-key the aiStyle-113 `ai[1]` pins
+                // after the homeless despawn below (`remap_sticker_pins`).
+                let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
+                let len_before = app.npcs.len();
+                crate::town_spawn::unspawn_homeless_npc(
+                    &mut app.npcs,
+                    app.player.as_ref(),
+                    &app.remote_players,
+                    &mut app.chat,
+                );
+                if app.npcs.len() != len_before {
+                    crate::npc_buffs::remap_sticker_pins(
+                        &mut app.projectiles,
+                        &npc_uids,
+                        &app.npcs,
+                    );
+                    pending_homeless_latch_remap = Some((talk_uid, shop_uid, minion_uid));
+                }
+            }
         } else if not_client
             && app.world.day_time
             && post < 27000.0
@@ -1369,6 +1423,27 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     for _ in 0..world_repushes {
         app.net_world_repush();
     }
+    // `Main.cs:66903-66958`: the pending `spawnEye`/`spawnHardBoss` block
+    // runs on the night branch AFTER travel/homeless and BEFORE Deerclops
+    // (`:66961`) and `HandleMeteorFall` (`:66982`). `spawn_pending_night_bosses`
+    // clears the armed flags, so the later `advance_time_with_events` /
+    // `time_phase` call sites become no-ops on this tick (C1060). The
+    // helper's `time > 4860` gate reads the pre-add `world.time`; use the
+    // post-add clock on the crossing tick where only `post` is past 4860.
+    if (app.world.spawn_eye || app.world.spawn_hard_boss > 0)
+        && !app.world.day_time
+        && post > 4860.0
+    {
+        let crossing_4860 = app.world.time <= 4860.0;
+        let pre_add_time = app.world.time;
+        if crossing_4860 {
+            app.world.time = post;
+        }
+        crate::world_sim::clock::spawn_pending_night_bosses(app);
+        if crossing_4860 {
+            app.world.time = pre_add_time;
+        }
+    }
     if crossed {
         // A05-0087 limitation: the C# loop (`Main.cs:66966-66974`) scans all
         // 255 `Main.player` slots. Only the local player is evaluated here:
@@ -1433,7 +1508,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         }
         // `:6384-6397` — the impact box's entity vetoes: players carry the
         // spawn-protection rect around their centre — `NPC.sWidth + 2*safeRangeX`
-        // x `NPC.sHeight + 2*safeRangeY` from the LIVE `NPC.safeRangeX/Y`
+        // x `NPC.sHeight + 2*safeRangeY` from the static `NPC.safeRangeX/Y`
         // (`NPC.GetSpawnArea`, `NPC.cs:936-960`: 62/39 base, inflated by a
         // held Sniper 1254 / Binoculars 1299 or scope) — NPCs their own hitbox
         // in pixels (`left, top, w, h`). `WorldGen.dropMeteor` calls
@@ -1441,40 +1516,10 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // (`WorldGen.cs:6282`/`:6305`).
         // A05-0087 / `WorldGen.cs:6322-6334`: the safe-box scan covers every
         // active `Main.player` slot — the local player plus the connected
-        // peers' synced positions (`WIDTH`/`HEIGHT`, default safe range: a
-        // peer's held scope item is not synced).
-        let mut players: Vec<[f32; 4]> = Vec::with_capacity(1 + app.remote_players.len());
-        if let Some(p) = app.player.as_ref() {
-            // `WorldGen.cs:6326`: origin `(int)(center - sWidth/2 -
-            // safeRangeX)`, size `sWidth + 2*safeRangeX` x
-            // `sHeight + 2*safeRangeY`.
-            let (safe_x, safe_y) = merchant_safe_range(Some(p));
-            let (cx, cy) = p.center();
-            let left = (cx - NPC_S_WIDTH as f32 * 0.5 - safe_x as f32) as i32 as f32;
-            let top = (cy - NPC_S_HEIGHT as f32 * 0.5 - safe_y as f32) as i32 as f32;
-            players.push([
-                left,
-                top,
-                (NPC_S_WIDTH + safe_x * 2) as f32,
-                (NPC_S_HEIGHT + safe_y * 2) as f32,
-            ]);
-        }
-        for (&id, peer) in app.remote_players.iter() {
-            if id == app.local_id {
-                continue;
-            }
-            let (safe_x, safe_y) = merchant_safe_range(None);
-            let cx = peer.x + crate::player::WIDTH * 0.5;
-            let cy = peer.y + crate::player::HEIGHT * 0.5;
-            let left = (cx - NPC_S_WIDTH as f32 * 0.5 - safe_x as f32) as i32 as f32;
-            let top = (cy - NPC_S_HEIGHT as f32 * 0.5 - safe_y as f32) as i32 as f32;
-            players.push([
-                left,
-                top,
-                (NPC_S_WIDTH + safe_x * 2) as f32,
-                (NPC_S_HEIGHT + safe_y * 2) as f32,
-            ]);
-        }
+        // peers' synced positions with their live hitboxes. C1061: the C#
+        // reads the STATIC `NPC.safeRangeX/Y` pair (`spawner::last_safe_range`)
+        // for every player, not a live hotbar recompute.
+        let players = meteor_player_boxes(app);
         let occupied: Vec<[f32; 4]> = app
             .npcs
             .iter()
@@ -1811,6 +1856,22 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
         .world
         .micro_seeds
         .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+    // A5-C0617 / `NPC.cs:81553` -> `Spawner.GetSpawnArea(Main.player[plr],
+    // ...)` (`NPC.cs:932-968`): the live summoner inputs — held item 1254
+    // (Sniper Rifle) / 1299 (Binoculars), `player.scope`, the dual-dungeons
+    // micro seed and the `ZoneOverworldHeight`/`ZoneSkyHeight` bands — pick
+    // the spawn/safe rects whose ranges feed `Next(left, right)` / `Next(top,
+    // bottom)`. `Default` would silently run the bare base rects.
+    let area_inputs = match app.player.as_ref() {
+        Some(p) => crate::spawner::SpawnAreaInputs {
+            selected_item: p.held_item_kind,
+            scope: p.scope,
+            dual_dungeons_seed: dual,
+            zone_overworld_height: app.scene_metrics.zone_overworld_height,
+            zone_sky_height: app.scene_metrics.zone_sky_height,
+        },
+        None => crate::spawner::SpawnAreaInputs::default(),
+    };
     let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
     if let Some(p) = app.player.as_ref() {
         screen_players.push(crate::spawner::ScreenPlayer {
@@ -1822,9 +1883,12 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
     ids.sort_unstable();
     for id in ids {
         let peer = &app.remote_players[&id];
+        // `NPC.cs:5456-5467`: `Main.player[i].Center` reads the live
+        // width/height (`PlayerNet::hitbox`, C1064).
+        let (_, _, pw, ph) = peer.hitbox();
         let center = (
-            peer.x + crate::player::WIDTH * 0.5,
-            peer.y + crate::player::HEIGHT * 0.5,
+            peer.x + pw as f32 * 0.5,
+            peer.y + ph as f32 * 0.5,
         );
         screen_players.push(crate::spawner::ScreenPlayer {
             center,
@@ -1875,7 +1939,7 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
             moon_npc_counts: &[],
             downed_boss1: app.world.downed_eoc,
             sandstorm_happening: app.sandstorm.happening,
-            area_inputs: crate::spawner::SpawnAreaInputs::default(),
+            area_inputs,
             chum_rects: &[],
             spike_ball_rects: &[],
         };
@@ -1906,9 +1970,19 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
     d.target = 0;
     // `spawnNeedsSyncing` only when `Main.netMode == 2` (`NPC.cs:81762-81765`).
     d.net_update = matches!(app.net, crate::app::NetRole::Host(_));
-    // `SpawnBoss`'s `timeLeft *= 20` + the `HasAwoken` announcement.
-    crate::spawner::stamp_boss_spawn(&mut d, &mut app.chat, 668);
-    app.npcs.push(d);
+    // A5-C0618 / `NPC.cs:81742-81773`: `NPC.NewNPC` -> `GetAvailableNPCSlot`
+    // appends while fewer than 200 live rows exist, else overwrites the first
+    // `CanBeReplacedByOtherNPCs` row, else returns `Main.maxNPCs`. `SpawnBoss`
+    // (`:81657-81660`) returns on that miss BEFORE `timeLeft *= 20` and the
+    // `Announcement.HasAwoken` broadcast — so only a placed Deerclops gets the
+    // tail (`:81665`, `:81682`).
+    d.despawn_timer = 937 * 20; // `NPC.cs:81751` × `:81665`.
+    if !crate::npc::place_new_npc(&mut app.npcs, d) {
+        return;
+    }
+    if let Some((text, color)) = crate::spawner::boss_awoken_text(668) {
+        crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+    }
 }
 
 /// `Main.cs:66855-66864`'s day-rate roll shape: `num6 = (int)(27000 /
@@ -1944,12 +2018,75 @@ fn travel_residents(npcs: &[crate::npc::Npc]) -> usize {
 const NPC_S_WIDTH: i32 = 1920;
 const NPC_S_HEIGHT: i32 = 1200;
 
+/// `WorldGen.PlayerLOS`'s player roster (`WorldGen.cs:70200-70205`): the
+/// local slot plus every connected peer (`remote_players` membership is
+/// `Main.player[i].active`). Peers use their live [`PlayerNet::hitbox`]
+/// width/height — the mount `PlayerSize` override / height boost — because the
+/// C# reads the live `Main.player[i].width/height` (C1064).
+fn player_los_roster(
+    player: Option<&crate::player::Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    local_id: u32,
+) -> Vec<(bool, f32, f32, f32, f32)> {
+    let mut players: Vec<(bool, f32, f32, f32, f32)> = Vec::with_capacity(1 + peers.len());
+    if let Some(p) = player {
+        players.push((true, p.x, p.y, p.width, p.height));
+    }
+    for (&id, p) in peers.iter() {
+        if id == local_id {
+            continue;
+        }
+        let (_, _, w, h) = p.hitbox();
+        players.push((true, p.x, p.y, w as f32, h as f32));
+    }
+    players
+}
+
+/// `WorldGen.cs:6326`'s meteor spawn-protection rectangle for one player:
+/// origin `(int)(center.X - NPC.sWidth/2 - safeRangeX)`,
+/// `(int)(center.Y - NPC.sHeight/2 - safeRangeY)`, size
+/// `NPC.sWidth + 2*safeRangeX` x `NPC.sHeight + 2*safeRangeY`.
+fn meteor_safe_box(cx: f32, cy: f32, safe_x: i32, safe_y: i32) -> [f32; 4] {
+    let left = (cx - NPC_S_WIDTH as f32 * 0.5 - safe_x as f32) as i32 as f32;
+    let top = (cy - NPC_S_HEIGHT as f32 * 0.5 - safe_y as f32) as i32 as f32;
+    [
+        left,
+        top,
+        (NPC_S_WIDTH + safe_x * 2) as f32,
+        (NPC_S_HEIGHT + safe_y * 2) as f32,
+    ]
+}
+
+/// `WorldGen.meteor`'s `Main.player[0..255]` protection boxes
+/// (`WorldGen.cs:6322-6332`): every active player — local plus connected
+/// peers — with the STATIC `NPC.safeRangeX/Y` (`spawner::last_safe_range`,
+/// C1061) and the peer's live hitbox centre/width/height (C1064).
+fn meteor_player_boxes(app: &App) -> Vec<[f32; 4]> {
+    let (safe_x, safe_y) = crate::spawner::last_safe_range();
+    let mut players: Vec<[f32; 4]> = Vec::with_capacity(1 + app.remote_players.len());
+    if let Some(p) = app.player.as_ref() {
+        let (cx, cy) = p.center();
+        players.push(meteor_safe_box(cx, cy, safe_x, safe_y));
+    }
+    for (&id, peer) in app.remote_players.iter() {
+        if id == app.local_id {
+            continue;
+        }
+        let (_, _, w, h) = peer.hitbox();
+        let cx = peer.x + w as f32 * 0.5;
+        let cy = peer.y + h as f32 * 0.5;
+        players.push(meteor_safe_box(cx, cy, safe_x, safe_y));
+    }
+    players
+}
+
 /// The `NPC.safeRangeX/Y` pair `GetSpawnArea` computes (`NPC.cs:932-968`,
 /// set at `:936-937`/`:959-960`): the base `(int)((sWidth/16)*0.52)` /
 /// `(int)((sHeight/16)*0.52)` (62 × 39) inflated while a Sniper Rifle (1254)
 /// or Binoculars (1299) is held OR the player is scoped (`player.scope`):
 /// `num3` is 1.25 for Sniper + scope, 1.5 for Sniper or Binoculars (with or
 /// without scope), 2.0 for scope alone. `None` yields the bare base.
+#[cfg(test)]
 fn merchant_safe_range(player: Option<&crate::player::Player>) -> (i32, i32) {
     crate::spawner::safe_range_for(player)
 }
@@ -1986,8 +2123,10 @@ fn player_overlaps_safe_box(
 /// The `for (int j = 0; j < 255; j++)` / `for (int num13 = 0; num13 < 255;
 /// num13++)` overlap loops (`WorldGen.cs:4926-4933`/`:5279-5286`): every
 /// ACTIVE player's live hitbox vetoes the box — the local player plus each
-/// live remote peer (the `PlayerNet.hp > 0` convention, `tile_entities.rs:35-43`;
-/// peers carry no synced size, so the 20×42 base stands in).
+/// connected remote peer. `remote_players` membership IS `Main.player[j].active`
+/// (removed only on disconnect/leave), so a dead peer still blocks like the C#
+/// (which checks only `active`, not life — C1062); the live hitbox of a peer
+/// includes its synced mount size (C1064).
 fn any_player_overlaps_safe_box(
     player: Option<&crate::player::Player>,
     peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
@@ -1997,14 +2136,8 @@ fn any_player_overlaps_safe_box(
         return true;
     }
     let (bx, by, bw, bh) = safe_box;
-    let pw = crate::player::WIDTH as i32;
-    let ph = crate::player::HEIGHT as i32;
     peers.values().any(|peer| {
-        if peer.hp <= 0 {
-            return false;
-        }
-        let px = peer.x as i32;
-        let py = peer.y as i32;
+        let (px, py, pw, ph) = peer.hitbox();
         px < bx + bw && bx < px + pw && py < by + bh && by < py + ph
     })
 }
@@ -2281,16 +2414,20 @@ pub(crate) fn spawn_travel_npc_with_players(
         let _ = rng.next_max(3);
     }
     crate::town_arrival_pets::spawn_town_tail_unique_data(&mut m, false, rng);
-    npcs.push(m);
+    // A5-C0618 / `WorldGen.cs:5301` -> `NPC.NewNPC` -> `GetAvailableNPCSlot`
+    // (`NPC.cs:81742-81773`): append below 200 live rows, else overwrite the
+    // first `CanBeReplacedByOtherNPCs` row; with no slot the NPC (and its
+    // `Announcement.HasArrived` broadcast, `WorldGen.cs:5314`) never happens.
+    let wire = crate::chat::WireText::key(
+        "Announcement.HasArrived",
+        vec![crate::world_sim::npcs::full_net_name_wire(&m)],
+    );
+    if !crate::npc::place_new_npc(npcs, m) {
+        return;
+    }
     // `:5314`: `ChatHelper.BroadcastChatMessage(NetworkText.FromKey(
     // "Announcement.HasArrived", Main.npc[num14].GetFullNetName()),
     // ChatColors.NPCTravel)` — keyed host fan-out (A09-0204).
-    let wire = crate::chat::WireText::key(
-        "Announcement.HasArrived",
-        vec![crate::world_sim::npcs::full_net_name_wire(
-            npcs.last().unwrap(),
-        )],
-    );
     crate::chat::broadcast_world_wire(chat, server, is_client, &wire, crate::chat::COLOR_NPC_TRAVEL);
 }
 
@@ -4260,10 +4397,14 @@ mod tests {
         king.hp = 0;
         app.npcs.push(king);
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-        assert!(!app.world.slime_rain, "the client clears the rain");
+        // `NPC.cs:79786`: `NPCLoot()` returns immediately on `netMode == 1`,
+        // so a client never reaches `DoDeathEvents` case 50 (`:80362-80367`)
+        // and does not call `StopSlimeRain` locally; the host's authoritative
+        // `7 WorldInfo` (sent by the host's `StopSlimeRain`) clears the rain.
+        assert!(app.world.slime_rain, "a client skips the host death events");
         assert_eq!(
-            app.world.slime_rain_time, 0.0,
-            "client sets the clock to 0, not the negative RNG cooldown"
+            app.world.slime_rain_time, 30000.0,
+            "client keeps the synced clock until 7 WorldInfo"
         );
         assert_eq!(
             app.world.slime_warning_time, 0,
@@ -5425,5 +5566,645 @@ mod tests {
             "the remote peer's safe box vetoes the meteor landing"
         );
         assert!(!blocked.world.spawn_meteor, "the flag cleared");
+    }
+
+    /// A5-C0615 / `Main.cs:66803-66806`: `Sandstorm.UpdateTime();
+    /// DD2Event.UpdateTime(); CreditsRollEvent.UpdateTime();
+    /// WorldGen.mysticLogsEvent.UpdateTime();` — DD2's `UpdateTime` draws
+    /// (tier-3 wave-7 hold expiry -> `SummonBetsy` -> `SpawnOnPlayer` scan on
+    /// the `UpdateTime` stream) must precede the mystic fairy rolls.
+    #[test]
+    fn a5_c0615_dd2_update_time_precedes_mystic_log() {
+        fn dd2_mystic_app() -> App {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut w = tr_core::World::new("t".into(), 64, 200);
+            for x in 0..64 {
+                for y in 120..200 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = tr_core::Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+            w.compute_column_surface();
+            w.world_surface = 120.0;
+            w.day_time = false;
+            w.time = 10000.0;
+            w.moon_phase = 0;
+            w.dd2_event_ongoing = true;
+            w.dd2_difficulty = 3;
+            w.dd2_wave = 7;
+            w.dd2_spawn_hold = 1;
+            w.dd2_lost = false;
+            w.dd2_betsy_spawned = false;
+            app.world = w;
+            let mut player = crate::player::Player::spawn(&app.world);
+            player.x = 30.0 * 16.0;
+            player.y = 100.0 * 16.0;
+            // Below 120 so the rain start arms draw nothing (this test isolates
+            // the DD2 vs mystic draw order).
+            player.max_hp = 100;
+            app.player = Some(player);
+            app.rain = Rain::with_forced(1, Some(0.0), false);
+            app.wind.speed_current = 0.0;
+            app.wind.speed_target = 0.0;
+            // Freeze the sandstorm so its draws are not part of this witness.
+            app.scene_state.forced_severity = Some(0.0);
+            app.npcs.push(crate::npc::Npc::new(
+                crate::npc::NpcKind::DD2EterniaCrystal,
+                32.0 * 16.0,
+                110.0 * 16.0,
+                1,
+                0.0,
+            ));
+            app.world_events.mystic_can_spawn_fairies = true;
+            app.world_events.mystic_delay_until_next_attempt = 0;
+            app.world_events.mystic_stump_coords = vec![(10, 10)];
+            app.world_events.cultist_delay = 1000;
+            app.world_events.cultist_recheck = 1000;
+            *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(12345);
+            app
+        }
+        let mut app = dd2_mystic_app();
+        let mut twin = dd2_mystic_app();
+        // Twin: run DD2's UpdateTime FIRST (manually), then let
+        // `update_world_time` run the mystic rolls — the spent spawn-hold makes
+        // the tick's own DD2 call a draw-free no-op.
+        crate::world_sim::npcs::update_dd2_event_time(&mut twin);
+        super::update_world_time(&mut twin, STEP);
+        super::update_world_time(&mut app, STEP);
+        assert_eq!(app.world.dd2_spawn_hold, 0);
+        assert_eq!(twin.world.dd2_spawn_hold, 0);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            *twin.rngs.stream(crate::app::RngKey::UpdateTime),
+            "DD2Event.UpdateTime draws BEFORE mysticLogsEvent.UpdateTime (`Main.cs:66804-66806`)"
+        );
+    }
+
+    /// A5-C0616 / `WorldGen.cs:5114-5128`: `UnspawnHomelessNPC` returns at its
+    /// head when no active `homelessDespawn` row exists; the nightly hot path
+    /// must not snapshot `npc_uids` / remap pins / latches unless a candidate
+    /// exists and was actually removed. The travel departure is gated the same
+    /// way while a nearby player blocks it (`WorldGen.cs:4926-4933`).
+    #[test]
+    fn a5_c0616_night_unspawn_remap_is_gated_on_roster_removal() {
+        let src = include_str!("weather.rs");
+        let start = src
+            .find("pub(crate) fn update_world_time(")
+            .expect("update_world_time definition");
+        let body = &src[start..];
+        let end = body
+            .find("\n/// `Main.cs:66762-66786`")
+            .expect("end of update_world_time");
+        let body = &body[..end];
+        let guard = body
+            .find("any(|n| n.hp > 0 && n.homeless_despawn)")
+            .expect("homeless candidate guard");
+        let travel_guard = body
+            .find("let will_depart = !any_player_overlaps_safe_box(")
+            .expect("travel departure guard");
+        let travel_branch = body.find("if will_depart {").expect("will_depart branch");
+        let snap = "let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();";
+        let first_snap = body.find(snap).expect("travel uid snapshot");
+        let second_snap = body[first_snap + 1..]
+            .find(snap)
+            .map(|i| first_snap + 1 + i)
+            .expect("homeless uid snapshot");
+        let unspawn_travel = body
+            .find("unspawn_travel_npc_with_players(")
+            .expect("travel unspawn call");
+        assert!(
+            travel_guard < travel_branch && travel_branch < first_snap,
+            "travel uid snapshot + unspawn only inside `if will_depart`"
+        );
+        assert!(first_snap < unspawn_travel);
+        assert!(
+            guard < second_snap,
+            "homeless uid snapshot only after the homeless_despawn candidate guard"
+        );
+        let remove_check = body
+            .find("if app.npcs.len() != len_before {")
+            .expect("roster-change check");
+        assert!(second_snap < remove_check, "roster size captured before unspawn");
+        let remap_after = body[remove_check..]
+            .find("remap_sticker_pins")
+            .expect("remap inside the roster-change branch");
+        assert!(remap_after < body[remove_check..].find("pending_homeless_latch_remap").unwrap());
+    }
+
+    /// A5-C0617 / `NPC.cs:81553` -> `GetSpawnArea` (`NPC.cs:932-968`): the
+    /// Deerclops `SpawnOnPlayer` scan reads the LIVE summoner's held item /
+    /// scope / dual-dungeon seed / height bands. A floor below the base spawn
+    /// rect (bottom 352) but inside the Sniper/scope-widened rect is reachable
+    /// only when those live inputs are fed into `area_inputs`.
+    #[test]
+    fn a5_c0617_deerclops_spawn_area_uses_live_player_inputs() {
+        let build = |held: u16, scope: bool| {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut w = tr_core::World::new("t".into(), 400, 700);
+            for x in 40..360 {
+                for y in 360..380 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = tr_core::Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+            w.compute_column_surface();
+            w.world_surface = 200.0;
+            app.world = w;
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 200.0 * tr_core::TILE_PX;
+            p.y = 300.0 * tr_core::TILE_PX;
+            p.held_item_kind = held;
+            p.scope = scope;
+            app.player = Some(p);
+            *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(12345);
+            app
+        };
+        // Base spawn rect: y 248..352 — the floor at y=360 is unreachable.
+        let mut base = build(0, false);
+        let at = base.player.as_ref().map(|p| p.center());
+        super::spawn_deerclops(&mut base, at);
+        assert!(
+            base.npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::Deerclops),
+            "the default 84x52 spawn rect ends at y=352, above the y=360 floor"
+        );
+        // Sniper Rifle (1254): num3 = 1.5 -> spawn rect y 223..377 reaches it.
+        let mut sniper = build(1254, false);
+        let at = sniper.player.as_ref().map(|p| p.center());
+        super::spawn_deerclops(&mut sniper, at);
+        assert!(
+            sniper
+                .npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::Deerclops),
+            "held item 1254 widens the spawn rect to bottom 377 (`NPC.cs:938-962`)"
+        );
+        // Scope alone: num3 = 2.0 -> spawn rect y 230..370 reaches it.
+        let mut scoped = build(0, true);
+        let at = scoped.player.as_ref().map(|p| p.center());
+        super::spawn_deerclops(&mut scoped, at);
+        assert!(
+            scoped
+                .npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::Deerclops),
+            "player.scope alone widens the spawn rect to bottom 370 (`NPC.cs:953-960`)"
+        );
+    }
+
+    /// A5-C0618 / `NPC.cs:81742-81807`: both the Deerclops `SpawnBoss` and the
+    /// Travelling Merchant `WorldGen.SpawnTravelNPC` -> `NPC.NewNPC` go through
+    /// `GetAvailableNPCSlot`: append below 200 live rows, overwrite the first
+    /// `CanBeReplacedByOtherNPCs` row at the cap, and spawn nothing (no
+    /// announcement either) when every slot is occupied.
+    #[test]
+    fn a5_c0618_spawns_respect_npc_slot_cap_and_replacement() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let fill = |npcs: &mut Vec<crate::npc::Npc>| {
+            while npcs.iter().filter(|n| n.hp > 0).count()
+                < crate::npc_ai_style59::MAX_NPCS as usize
+            {
+                npcs.push(crate::npc::Npc::new(
+                    crate::npc::NpcKind::Slime,
+                    32.0,
+                    32.0,
+                    1,
+                    0.0,
+                ));
+            }
+            for n in npcs.iter_mut() {
+                n.can_be_replaced_by_other_npcs = false;
+            }
+        };
+        // Deerclops: 200 live non-replaceable rows -> NewNPC returns maxNPCs,
+        // SpawnBoss returns before the timeLeft / HasAwoken tail.
+        let mut full = flow_app(None, vec![], vec![]);
+        let mut w = tr_core::World::new("t".into(), 64, 200);
+        for x in 0..64 {
+            for y in 120..200 {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w.world_surface = 120.0;
+        full.world = w;
+        let mut p = crate::player::Player::spawn(&full.world);
+        p.x = 30.0 * 16.0;
+        p.y = 100.0 * 16.0;
+        full.player = Some(p);
+        fill(&mut full.npcs);
+        let before = full.npcs.len();
+        assert_eq!(before, 200);
+        let at = full.player.as_ref().map(|p| p.center());
+        super::spawn_deerclops(&mut full, at);
+        assert_eq!(full.npcs.len(), before, "no 201st NPC at the cap");
+        assert!(
+            full.npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::Deerclops),
+            "no Deerclops without an available slot"
+        );
+        let text = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(668)],
+        );
+        assert!(
+            full.chat.messages.iter().all(|m| m.text != text),
+            "no HasAwoken announcement when NewNPC found no slot (`NPC.cs:81657-81660`)"
+        );
+        // One replaceable row: overwritten in place (`NPC.cs:81799-81805`).
+        full.npcs[0].can_be_replaced_by_other_npcs = true;
+        super::spawn_deerclops(&mut full, at);
+        assert_eq!(full.npcs.len(), before, "replaceable slot reused, not appended");
+        assert!(full
+            .npcs
+            .iter()
+            .any(|n| n.kind == crate::npc::NpcKind::Deerclops));
+        assert!(full.chat.messages.iter().any(|m| m.text == text));
+
+        // Travelling Merchant: same cap / replaceable rule and no arrival line
+        // when no slot exists.
+        let mut tapp = flow_app(None, vec![], vec![]);
+        tapp.world.day_time = true;
+        tapp.world.eclipse = false;
+        let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 64.0, 64.0, 1, 0.0);
+        guide.home = Some((4, 4));
+        tapp.npcs.push(guide);
+        fill(&mut tapp.npcs);
+        let before = tapp.npcs.len();
+        let chat_before = tapp.chat.messages.len();
+        let mut rng = UnifiedRandom::new(12345);
+        let difficulty = tapp.world_difficulty();
+        super::spawn_travel_npc(
+            &mut tapp.world,
+            &mut tapp.npcs,
+            &tapp.town_rooms,
+            &mut rng,
+            tapp.player.as_ref(),
+            &mut tapp.chat,
+            difficulty,
+        );
+        assert_eq!(tapp.npcs.len(), before, "no 201st NPC for the merchant");
+        assert!(
+            tapp.npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::TravellingMerchant),
+            "no merchant without an available slot"
+        );
+        assert_eq!(
+            tapp.chat.messages.len(),
+            chat_before,
+            "no Announcement.HasArrived without a placed merchant"
+        );
+        tapp.npcs[0].can_be_replaced_by_other_npcs = true;
+        let difficulty = tapp.world_difficulty();
+        super::spawn_travel_npc(
+            &mut tapp.world,
+            &mut tapp.npcs,
+            &tapp.town_rooms,
+            &mut rng,
+            tapp.player.as_ref(),
+            &mut tapp.chat,
+            difficulty,
+        );
+        assert_eq!(tapp.npcs.len(), before, "replaceable slot reused, not appended");
+        assert!(tapp
+            .npcs
+            .iter()
+            .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant));
+        assert_eq!(
+            tapp.chat.messages.len(),
+            chat_before + 1,
+            "the merchant arrives with Announcement.HasArrived"
+        );
+    }
+
+    /// A5-C0619 / `Main.cs:66682-66797`: the slime/rain block reads the
+    /// `Main.dayRate` field from the PREVIOUS `UpdateTimeRate` call; the fresh
+    /// rate (e.g. a Sundial/Moondial click in `Player.Update` arming the dial
+    /// fast-forward) lands only at `:66797`, after the block.
+    #[test]
+    fn a5_c0619_slime_rain_block_uses_previous_tick_day_rate() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.world_surface = 200.0;
+        app.world.day_time = false;
+        app.world.time = 5000.0;
+        app.world.slime_rain_time = 1000.0;
+        app.world_events.cultist_delay = 1000;
+        app.world_events.cultist_recheck = 1000;
+        app.rain = Rain::with_forced(1, Some(0.0), false);
+        // The pre-players weather half stamps the previous tick's rate (1).
+        super::update_world_weather(&mut app, STEP);
+        assert_eq!(app.world.main_day_rate, Some(1));
+        // Player phase: a dial fast-forward is armed for this tick's
+        // UpdateTimeRate — but not for the block before `:66797`.
+        app.world.fast_forward_to_dawn = true;
+        super::update_world_time(&mut app, STEP);
+        assert_eq!(
+            app.world.slime_rain_time, 999.0,
+            "the slime clock drains by the previous tick's dayRate 1, not the fresh 60"
+        );
+        assert_eq!(
+            app.world.main_day_rate,
+            Some(60),
+            "UpdateTimeRate stamps the fresh 60 at `:66797`"
+        );
+        assert_eq!(
+            app.world_events.cultist_delay, 940,
+            "the event walks after UpdateTimeRate read the fresh 60 (`Main.cs:66800`)"
+        );
+    }
+
+    /// A5-C1057 / `Main.cs:66782` vs `:66800`: the morning slime-rain roll and
+    /// `StartSlimeRain` draw on the `UpdateTime` stream BEFORE
+    /// `CultistRitual.UpdateTime`. On a For-the-Worthy world a cultist tablet
+    /// spawn draws `NPC.NewNPC`'s `Next(3)` from the same stream, so the old
+    /// post-walk roll order shifted the stream.
+    #[test]
+    fn a5_c1057_slime_roll_precedes_cultist_update_time() {
+        use tr_core::tile::FLAG_ACTIVE;
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = tr_core::World::new("t".into(), 200, 200);
+        w.dungeon_x = 20;
+        w.dungeon_y = 18;
+        w.hard_mode = true;
+        w.downed_golem = true;
+        w.downed_skeletron = true;
+        w.seeds |= tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        w.world_surface = 100.0;
+        w.day_time = true;
+        w.time = 1000.0;
+        for x in 0..200 {
+            let t = w.tile_mut(x, 10).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+        }
+        app.world = w;
+        let mut p = crate::player::Player::spawn(&app.world);
+        // Far outside the 1920x1200 PlayerLOS boxes around the dungeon and
+        // fight-ready for the slime roll.
+        p.x = 180.0 * 16.0;
+        p.y = 150.0 * 16.0;
+        p.max_hp = 200;
+        p.stat_defense = 10;
+        app.player = Some(p);
+        app.rain = Rain::with_forced(1, Some(0.0), false);
+        app.world_events.cultist_delay = 0;
+        app.world_events.cultist_recheck = 0;
+        // Classic, King Slime not downed: num3 = 450000/1/2 = 225000; the FTW
+        // difficulty 1+1 = 2 (expert) and the ready player open the roll.
+        // Avoid later hits so the expected stream is the plain draw sequence.
+        let seed = (1..2_000_000)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s);
+                if r.next_max(225_000) != 0 {
+                    return false;
+                }
+                let _ = r.next_range(32400, 54000);
+                let _ = r.next_max(3);
+                r.next_range(0, 18000) != 0 && r.next_max(108_000) != 0 && r.next_max(27000) != 0
+            })
+            .expect("a seed hitting the 1/225000 classic slime roll");
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
+        super::update_world_time(&mut app, STEP);
+        assert!(app.world.slime_rain, "the slime roll fired");
+        assert!(
+            app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::CultistTablet),
+            "the FTW cultist tablet spawned (its Next(3) draw ran)"
+        );
+        let mut expect = UnifiedRandom::new(seed);
+        assert_eq!(expect.next_max(225_000), 0);
+        let _ = expect.next_range(32400, 54000);
+        let _ = expect.next_max(3);
+        let _ = expect.next_range(0, 18000);
+        let _ = expect.next_max(108_000);
+        let _ = expect.next_max(27000);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            expect,
+            "slime roll + StartSlimeRain draw BEFORE CultistRitual's Next(3)"
+        );
+    }
+
+    /// A5-C1063 / `Main.cs:66762-66802`: the same root cause as C1057, pinned
+    /// structurally against the `update_world_time` statement order: the slime
+    /// roll precedes the CultistRitual / BirthdayParty / LanternNight walks.
+    #[test]
+    fn a5_c1063_slime_roll_precedes_event_walks() {
+        let src = include_str!("weather.rs");
+        let prod = &src[..src
+            .find("\nmod tests {")
+            .expect("test module marker")];
+        let start = prod
+            .find("pub(crate) fn update_world_time(")
+            .expect("update_world_time definition");
+        let body = &prod[start..];
+        let end = body
+            .find("\n/// `Main.cs:66762-66786`")
+            .expect("end of update_world_time");
+        let body = &body[..end];
+        let slime = body.find("slime_rain_roll_at(").expect("slime roll");
+        let cultist = body.find("update_time_cultist(").expect("cultist walk");
+        let party = body.find("update_time_party(").expect("party walk");
+        let lantern = body.find("update_time_lanterns(").expect("lantern walk");
+        assert!(
+            slime < cultist && slime < party && slime < lantern,
+            "the morning slime roll draws before CultistRitual/BirthdayParty/LanternNight (`Main.cs:66782` vs `:66800-66802`)"
+        );
+    }
+
+    /// A5-C1060 / `Main.cs:66908-66982`: the pending `spawnEye`/`spawnHardBoss`
+    /// block runs BEFORE Deerclops and `HandleMeteorFall()` on the night
+    /// branch. The pending EoC spawns first, so `!NPC.AnyDanger()` then
+    /// suppresses the guaranteed-first Deerclops on the same crossing tick.
+    #[test]
+    fn a5_c1060_pending_night_bosses_precede_deerclops_and_meteor() {
+        let mut app = deerclops_crossing_app(false);
+        app.world.spawn_eye = true;
+        super::update_world_time(&mut app, STEP);
+        assert!(!app.world.spawn_eye, "the pending EoC block ran in UpdateTime");
+        assert!(
+            app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::EyeOfCthulhu),
+            "the pending EoC spawned on the night tick"
+        );
+        assert!(
+            app.npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::Deerclops),
+            "the EoC danger suppresses Deerclops (pending block ran before the Deerclops roll)"
+        );
+    }
+
+    /// A5-C1061 / `WorldGen.cs:6326`: `WorldGen.meteor` reads the STATIC
+    /// `NPC.safeRangeX/Y` pair (`spawner::last_safe_range`) for every active
+    /// player, not a live hotbar recompute or the base 62x39 peer range.
+    #[test]
+    fn a5_c1061_meteor_protection_uses_static_safe_range() {
+        let src = include_str!("weather.rs");
+        let prod = &src[..src
+            .find("\nmod tests {")
+            .expect("test module marker")];
+        let start = prod
+            .find("fn meteor_player_boxes(")
+            .expect("meteor_player_boxes helper");
+        let body = &prod[start..];
+        let end = body.find("\n}").expect("end of meteor_player_boxes");
+        let body = &body[..end];
+        assert!(
+            body.contains("crate::spawner::last_safe_range()"),
+            "the meteor protection boxes read the static NPC.safeRangeX/Y pair"
+        );
+        assert!(
+            !body.contains("merchant_safe_range("),
+            "no live hotbar recompute / hardcoded base pair in the meteor veto"
+        );
+        assert!(
+            !body.contains("crate::player::WIDTH") && !body.contains("crate::player::HEIGHT"),
+            "peers use their live hitbox, not the 20x42 constants"
+        );
+    }
+
+    /// A5-C1062 / `WorldGen.cs:4928`/`:5281`: the merchant safe-box overlap
+    /// loops check only `Main.player[j].active`. `remote_players` membership
+    /// is the active slot set, so a dead connected peer still blocks the box
+    /// (the old `peer.hp <= 0` filter let it through).
+    #[test]
+    fn a5_c1062_dead_peer_still_blocks_trader_safe_box() {
+        let mut peers = std::collections::HashMap::new();
+        let mut peer = crate::net::PlayerNet::default();
+        peer.id = 7;
+        peer.x = 100.0;
+        peer.y = 100.0;
+        peer.hp = 0;
+        peer.dead = true;
+        peers.insert(7, peer);
+        let safe_box = super::merchant_safe_box(10, 10, 62, 39);
+        assert!(
+            super::any_player_overlaps_safe_box(None, &peers, safe_box),
+            "a dead but connected peer inside the merchant box still blocks departure/spawn"
+        );
+    }
+
+    /// A5-C1064 / `WorldGen.cs:70206`, `:6326`, `NPC.cs:81536`: remote peers
+    /// in PlayerLOS / meteor protection / Deerclops screen checks use their
+    /// live `PlayerNet::hitbox()` (mount `PlayerSize` override / height boost),
+    /// not the base 20x42 constants.
+    #[test]
+    fn a5_c1064_remote_player_checks_use_live_hitbox() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut peer = crate::net::PlayerNet::default();
+        peer.id = 7;
+        peer.x = 100.0;
+        peer.y = 200.0;
+        peer.mount_type = 55; // Rat: PlayerSize override 14x14 (`Mount.cs:2371`)
+        peer.control_flags_b.set(7, true);
+        app.remote_players.insert(7, peer);
+        let roster =
+            super::player_los_roster(app.player.as_ref(), &app.remote_players, app.local_id);
+        assert_eq!(
+            roster,
+            vec![(true, 100.0, 200.0, 14.0, 14.0)],
+            "PlayerLOS uses the peer's mounted hitbox width/height"
+        );
+        let boxes = super::meteor_player_boxes(&app);
+        assert_eq!(boxes.len(), 1);
+        let b = boxes[0];
+        let safe_x = ((b[2] as i32 - super::NPC_S_WIDTH) / 2) as f32;
+        let safe_y = ((b[3] as i32 - super::NPC_S_HEIGHT) / 2) as f32;
+        let want_left = (100.0 + 7.0 - super::NPC_S_WIDTH as f32 * 0.5 - safe_x) as i32 as f32;
+        let want_top = (200.0 + 7.0 - super::NPC_S_HEIGHT as f32 * 0.5 - safe_y) as i32 as f32;
+        assert_eq!(
+            (b[0], b[1]),
+            (want_left, want_top),
+            "meteor protection box centres on the peer's mounted hitbox"
+        );
+        let src = include_str!("weather.rs");
+        let prod = &src[..src
+            .find("\nmod tests {")
+            .expect("test module marker")];
+        let start = prod
+            .find("pub(crate) fn spawn_deerclops(")
+            .expect("spawn_deerclops definition");
+        let body = &prod[start..];
+        let end = body.find("\n}").expect("end of spawn_deerclops");
+        let body = &body[..end];
+        assert!(body.contains("peer.hitbox()"));
+        assert!(
+            !body.contains("crate::player::WIDTH") && !body.contains("crate::player::HEIGHT"),
+            "Deerclops screen centres use the peer hitbox, not 20x42"
+        );
+    }
+
+    /// A5-C1065 / `BirthdayParty.cs:183-218`, `MysticLogFairiesEvent.cs:44-55`:
+    /// `update_world_time` skips the party roster Vec on the common
+    /// empty-roster tick and the mystic-log player snapshot when the event
+    /// gate is shut / only decays the 60-tick delay. The nightly homeless
+    /// remap is already gated by A5-C0616.
+    #[test]
+    fn a5_c1065_update_time_gates_event_rosters() {
+        let src = include_str!("weather.rs");
+        let prod = &src[..src
+            .find("\nmod tests {")
+            .expect("test module marker")];
+        let start = prod
+            .find("pub(crate) fn update_world_time(")
+            .expect("update_world_time definition");
+        let body = &prod[start..];
+        let end = body
+            .find("\n/// `Main.cs:66762-66786`")
+            .expect("end of update_world_time");
+        let body = &body[..end];
+        let party = body.find("let partyable: Vec<usize>").expect("party roster");
+        let party_gate = body[party..]
+            .find("if celebrating_before == 0")
+            .expect("empty-roster gate");
+        let party_collect = body[party..].find(".collect()").expect("party collect");
+        assert!(
+            party_gate < party_collect,
+            "the partyable roster scan is skipped when CelebratingNPCs is empty"
+        );
+        let gate = body
+            .find("mystic_can_spawn_fairies && mystic_good_time")
+            .expect("mystic gate");
+        let roster_call = body[gate..]
+            .find("player_los_roster(")
+            .map(|i| gate + i)
+            .expect("mystic roster inside the gate");
+        let delay_gate = body[..roster_call]
+            .rfind("mystic_delay_until_next_attempt <= day_rate")
+            .expect("delay gate");
+        let mystic_call = body[roster_call..]
+            .find("update_time_mystic_log(")
+            .map(|i| roster_call + i)
+            .expect("mystic call");
+        assert!(
+            gate < delay_gate && delay_gate < roster_call && roster_call < mystic_call,
+            "the mystic player roster is built only when the delay can hit zero inside the event gate"
+        );
+        assert!(
+            body.contains("any(|n| n.hp > 0 && n.homeless_despawn)"),
+            "the homeless remap stays gated (A5-C0616)"
+        );
     }
 }

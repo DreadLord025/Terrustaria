@@ -40,12 +40,15 @@ struct MaskGlobals {
     _pad: [f32; 3],
 }
 
-/// The lazily-allocated mask target + its quad pipeline.
+/// The lazily-allocated mask target + its quad pipeline. The globals buffer
+/// and the bind group over it are created once (the buffer is never
+/// recreated), so a render only updates the uniform/instances and records the
+/// pass.
 pub struct WaterMask {
     pipeline: wgpu::RenderPipeline,
-    bgl: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
     instances: wgpu::Buffer,
+    bind: wgpu::BindGroup,
     /// Capacity of `instances` in rects.
     capacity: usize,
     target: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
@@ -124,11 +127,19 @@ impl WaterMask {
             mapped_at_creation: false,
         });
         let capacity = grown_capacity(0, 1);
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("water-mask-bind"),
+            layout: &bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
         Self {
             pipeline,
-            bgl,
             globals,
             instances: Self::instance_buffer(device, capacity),
+            bind,
             capacity,
             target: None,
         }
@@ -206,14 +217,6 @@ impl WaterMask {
                 _pad: [0.0; 3],
             }),
         );
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("water-mask-bind"),
-            layout: &self.bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.globals.as_entire_binding(),
-            }],
-        });
         let (_, view, _) = self.target.as_ref().expect("mask target");
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("water-mask"),
@@ -237,7 +240,7 @@ impl WaterMask {
             });
             if !rects.is_empty() {
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &bind, &[]);
+                pass.set_bind_group(0, &self.bind, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..rects.len() as u32);
             }
@@ -416,5 +419,24 @@ mod tests {
         assert!(entry.contains("no `DrawRipples` gate"));
         assert!(entry.contains("Closing it needs"));
         assert!(entry.contains("test_DW_4_2_water_mask_filled_over_liquid_rects"));
+    }
+
+    #[test]
+    fn a5_c1155_water_mask_bind_group_is_cached() {
+        // C1155: the bind group over the fixed `globals` buffer is built once
+        // in `WaterMask::new`; `render` reuses it instead of allocating a new
+        // BindGroup each frame.
+        let src = include_str!("water_mask.rs");
+        let head = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        assert!(head.contains("bind: wgpu::BindGroup"));
+        assert_eq!(
+            head.matches("create_bind_group(").count(),
+            1,
+            "only new() builds the bind group"
+        );
+        let render = &head[head.find("pub fn render(").expect("render")..];
+        assert!(!render.contains("create_bind_group"));
+        assert!(render.contains("pass.set_bind_group(0, &self.bind, &[])"));
+        assert!(!head.contains("bgl: wgpu::BindGroupLayout"));
     }
 }

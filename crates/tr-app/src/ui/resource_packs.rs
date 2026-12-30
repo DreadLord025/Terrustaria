@@ -222,6 +222,7 @@ use glam::Vec2;
 use tr_render::SpriteRenderer;
 
 use crate::assets;
+use crate::chat::{ChatSnippetKind, ChatSpan};
 use crate::resource_pack::{ResourcePack, ResourcePackList};
 use crate::ui::text::{self, font_width};
 use crate::ui::uistate::{self, Style};
@@ -1258,6 +1259,123 @@ fn pack_card_hover(mouse: Vec2, list: [f32; 4], card: &kit::PackCard) -> bool {
     crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, card.card)
 }
 
+/// `UIText.InternalSetText` (`UIText.cs:170-179`): the card's name/author are
+/// `UIText`s, so their chat markup (`[c/..]`, `[i:..]`, `[g/..]`, ...) is
+/// parsed with `ChatManager.ParseMessage` (`_color` = White) instead of being
+/// drawn literally. C0992.
+fn card_text_spans(text: &str) -> Vec<ChatSpan> {
+    crate::chat::parse_message(text, [255, 255, 255])
+}
+
+/// `ChatManager.LayoutSnippets`' snippet width at `scale`: `[i:...]` draws the
+/// `32 * 0.75` item box, `[g:...]` the `26` px glyph box, text measures on
+/// the `Ui` font (`resource_pack_info::snippet_width`'s card twin).
+fn card_span_width(
+    r: &SpriteRenderer,
+    lookups: &assets::Lookups,
+    span: &ChatSpan,
+    scale: f32,
+) -> f32 {
+    match span.kind {
+        ChatSnippetKind::Item => 24.0 * scale,
+        ChatSnippetKind::Glyph { .. } => 26.0 * scale,
+        _ => match &lookups.ui_font {
+            Some(f) => font_width(f, &span.text, scale),
+            None => r.text_width(&span.text, scale),
+        },
+    }
+}
+
+/// `UIText.DrawSelf` + `ChatManager.DrawColorCodedStringShadow` /
+/// `DrawColorCodedString` (`UIText.cs:131-160`, `ChatManager.cs:202-239`): the
+/// four ±1.5 px black shadow passes (unique item/glyph draws skipped in the
+/// shadow pass) then the colour pass over each laid-out snippet. The card
+/// text is a non-wrapped `UIText` on the `Ui` font, so every row is the
+/// single span list at `(x, y)`.
+fn draw_card_text_spans(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    spans: &[ChatSpan],
+) {
+    for [dx, dy] in text::BORDER_STRING_SHADOW {
+        let mut pen = x + dx;
+        for span in spans {
+            match span.kind {
+                ChatSnippetKind::Item => pen += 24.0 * scale,
+                ChatSnippetKind::Glyph { .. } => pen += 26.0 * scale,
+                _ => {
+                    text::draw_border_string_faded(
+                        r,
+                        lookups,
+                        text::BorderFont::Ui,
+                        pen,
+                        y + dy,
+                        scale,
+                        &[],
+                        [0.0, 0.0, 0.0, 1.0],
+                        &span.text,
+                    );
+                    pen += card_span_width(r, lookups, span, scale);
+                }
+            }
+        }
+    }
+    let pulse = super::UiPulse::default();
+    let mut pen = x;
+    for span in spans {
+        let c = match span.kind {
+            ChatSnippetKind::Glyph { .. } | ChatSnippetKind::Achievement => {
+                let m = (pulse.text * 255.0).round().clamp(0.0, 255.0) as u8;
+                super::chat_wave_color(span.color, m)
+            }
+            _ => [
+                span.color[0] as f32 / 255.0,
+                span.color[1] as f32 / 255.0,
+                span.color[2] as f32 / 255.0,
+                1.0,
+            ],
+        };
+        match span.kind {
+            ChatSnippetKind::Item => {
+                super::draw_chat_item_icon(r, lookups, span, pen, y, scale, pulse);
+                pen += 24.0 * scale;
+            }
+            ChatSnippetKind::Glyph { index, style } => {
+                super::draw_chat_glyph(
+                    r,
+                    lookups,
+                    index,
+                    style,
+                    pen,
+                    y,
+                    scale,
+                    0,
+                    pulse.global_time,
+                    c,
+                );
+                pen += 26.0 * scale;
+            }
+            _ => {
+                text::draw_border_string_faded(
+                    r,
+                    lookups,
+                    text::BorderFont::Ui,
+                    pen,
+                    y,
+                    scale,
+                    &[],
+                    c,
+                    &span.text,
+                );
+                pen += card_span_width(r, lookups, span, scale);
+            }
+        }
+    }
+}
+
 /// One `UIResourcePack` card (`UIResourcePack.cs:40-114` +
 /// `PopulatePackList`'s buttons). `enabled_row` picks the four-button strip;
 /// `row`/`count` feed the offset arrows' dead-end gate (`:131`). `list` is
@@ -1335,16 +1453,31 @@ fn draw_pack_card(
     // contain the pointer too (`UIElement.cs:330-358`).
     let in_list = |rect: [f32; 4]| crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, rect);
     // The name (UIText scale 1, `:61-65`) + the author (0.7, `:68-72`).
-    text::border_string(r, lookups, card.name_pos[0], card.name_pos[1] - 2.0, [1.0; 4], &pack.name);
+    // Both are `UIText`s, so `UIText.InternalSetText` (`UIText.cs:170-179`)
+    // parses chat markup (`ChatManager.ParseMessage`) before drawing.
+    let name_spans = card_text_spans(&pack.name);
+    draw_card_text_spans(
+        r,
+        lookups,
+        card.name_pos[0],
+        card.name_pos[1] - 2.0,
+        1.0,
+        &name_spans,
+    );
     // The author is a small `new UIText(..., 0.7f)` (`UIResourcePack.cs:68`);
     // `UIText.DrawSelf` draws `ChatManager.DrawColorCodedStringShadow(...,
     // shadowColor, ..., spread: 1.5f)` (`UIText.cs:156-159`) — the four ±1.5
     // passes of `ShadowDirections` (`ChatManager.cs:30-36`, `:202-207`) with
     // `_shadowColor * A/255` (default Black, `UIText.cs:25,156`), then the
     // colour; `Y -= 2 * scale` (`UIText.cs:138`).
-    text::draw_border_string_faded(
-        r, lookups, text::BorderFont::Ui, card.author_pos[0], card.author_pos[1] - 2.0 * 0.7,
-        0.7, &text::BORDER_STRING_SHADOW, [1.0; 4], &author,
+    let author_spans = card_text_spans(&author);
+    draw_card_text_spans(
+        r,
+        lookups,
+        card.author_pos[0],
+        card.author_pos[1] - 2.0 * 0.7,
+        0.7,
+        &author_spans,
     );
     // The divider (`:74-86`): ScaleToFit over the (-80, 1) box;
     // `UIImage.DrawSelf` draws `dimensions.ToRectangle()` (`UIImage.cs:86-89`),
@@ -1821,5 +1954,31 @@ mod selection_menu_tests {
             1,
             "re-enter after the card body"
         );
+    }
+
+    /// C0992 — the pack card's name and author are `UIText`s
+    /// (`UIResourcePack.cs:61-72`), so their chat markup is parsed
+    /// (`ChatManager.ParseMessage`, `UIText.cs:170-179`) instead of drawn
+    /// literally on the selection card.
+    #[test]
+    fn a5_c0992_card_name_and_author_parse_chat_markup() {
+        let spans = card_text_spans("[c/FF0000:Red] Pack");
+        let flat: String = spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(flat, "Red Pack");
+        assert_eq!(spans[0].color, [255, 0, 0]);
+        assert!(!spans.iter().any(|s| s.text.contains("[c/")));
+        let author = card_text_spans("[c/00FF00:Alice] the Author");
+        let flat: String = author.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(flat, "Alice the Author");
+        assert_eq!(author[0].color, [0, 255, 0]);
+        assert!(!author.iter().any(|s| s.text.contains("[c/")));
+        // The card draw routes both fields through the parsed span list.
+        let src = include_str!("resource_packs.rs").replace("\r\n", "\n");
+        let start = src.find("fn draw_pack_card(").expect("draw_pack_card");
+        let card = &src[start..];
+        let card = &card[..card.find("\n#[cfg(test)]\nmod ").expect("selection tests")];
+        assert!(card.contains("card_text_spans(&pack.name)"));
+        assert!(card.contains("card_text_spans(&author)"));
+        assert!(!card.contains("border_string(r, lookups, card.name_pos"));
     }
 }

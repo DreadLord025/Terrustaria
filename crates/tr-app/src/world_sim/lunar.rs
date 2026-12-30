@@ -317,27 +317,34 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
         &crate::lang::misc(52),
         crate::chat::COLOR_WORLD,
     );
-    // `:88365` — `active = false` for type 437/438/379 only. This must be
-    // the silent deactivate, not `hp = 0`: a zeroed `hp` is picked up by the
-    // death pass (`npcs.rs`'s `hp <= 0` retain) and runs `spawn_no_cycle`,
-    // kill credit, loot and the death cue + pitch draw — none of which the
-    // C# fires here. The port's silent `active = false` equivalent is the
-    // documented `encourage_despawn(0)` mapping (npc.rs) / the same-tick
-    // pool drop (the destroyer-family precedent, `npcs.rs`'s `:49971-49977`
-    // retain): compacting the row leaves no death path to run.
-    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-    let minion_uid = app.minion_target_uid();
-    // A02-0013: re-key the aiStyle-113 `ai[1]` pins to the compacted slots.
-    let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
-    app.npcs.retain(|n| {
-        !matches!(
-            n.kind,
-            NpcKind::CultistTablet | NpcKind::CultistDevote | NpcKind::CultistArcherBlue
-        )
-    });
-    app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
-    crate::npc_buffs::remap_sticker_pins(&mut app.projectiles, &npc_uids, &app.npcs);
+    // `WorldGen.cs:88353-88356`: `if (Main.netMode != 1) { GetRidOfCultists(); }`
+    // — a client waits for the host's `23` NPC removals and keeps its NPC rows
+    // (and slot indices) untouched until then (`GetRidOfCultists` at `:88359`).
+    // C0570: gating the pool drop + latch remap on `!is_client` keeps the
+    // client's slot-indexed NPC messages aligned with the host.
+    if !is_client {
+        // `:88365` — `active = false` for type 437/438/379 only. This must be
+        // the silent deactivate, not `hp = 0`: a zeroed `hp` is picked up by the
+        // death pass (`npcs.rs`'s `hp <= 0` retain) and runs `spawn_no_cycle`,
+        // kill credit, loot and the death cue + pitch draw — none of which the
+        // C# fires here. The port's silent `active = false` equivalent is the
+        // documented `encourage_despawn(0)` mapping (npc.rs) / the same-tick
+        // pool drop (the destroyer-family precedent, `npcs.rs`'s `:49971-49977`
+        // retain): compacting the row leaves no death path to run.
+        let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+        let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+        let minion_uid = app.minion_target_uid();
+        // A02-0013: re-key the aiStyle-113 `ai[1]` pins to the compacted slots.
+        let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
+        app.npcs.retain(|n| {
+            !matches!(
+                n.kind,
+                NpcKind::CultistTablet | NpcKind::CultistDevote | NpcKind::CultistArcherBlue
+            )
+        });
+        app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
+        crate::npc_buffs::remap_sticker_pins(&mut app.projectiles, &npc_uids, &app.npcs);
+    }
 }
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:66808-66832`): the
@@ -456,6 +463,14 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     );
 }
 
+/// The synced peer's `Center` with its LIVE hitbox (`Player.cs:4953`:
+/// `position.X + width / 2`), mount `PlayerSize` override / height boost
+/// included via [`crate::net::PlayerNet::hitbox`] (AUDIT-5 C1024).
+fn peer_center(p: &crate::net::PlayerNet) -> (f32, f32) {
+    let (_, _, w, h) = p.hitbox();
+    (p.x + w as f32 * 0.5, p.y + h as f32 * 0.5)
+}
+
 /// `Player.FindClosest(Position, 0, 0)` (`Player.cs:4937-4962`) over the
 /// port's roster: the local seat (`app.player` in slot `app.local_id`) plus
 /// the synced peers (`app.remote_players`, keyed by slot), scanned in slot
@@ -475,11 +490,10 @@ fn closest_player_center(app: &App, tx: f32, ty: f32) -> Option<(f32, f32)> {
             }
         } else {
             match app.remote_players.get(&slot) {
-                Some(p) => (
-                    p.x + crate::player::WIDTH * 0.5,
-                    p.y + crate::player::HEIGHT * 0.5,
-                    p.dead,
-                ),
+                Some(p) => {
+                    let (cx, cy) = peer_center(p);
+                    (cx, cy, p.dead)
+                }
                 None => continue,
             }
         };
@@ -528,16 +542,14 @@ pub fn anyone_near_cultists(app: &App) -> bool {
         let y = py as i32 - 750;
         x < rx + 2500 && rx < x + 2500 && y < ry + 1500 && ry < y + 1500
     };
-    let host_near = app
-        .player
-        .as_ref()
-        .is_some_and(|p| near(p.x + crate::player::WIDTH * 0.5, p.y + crate::player::HEIGHT * 0.5));
+    let host_near = app.player.as_ref().is_some_and(|p| {
+        let (cx, cy) = p.center();
+        near(cx, cy)
+    });
     host_near
         || app.remote_players.values().any(|p| {
-            near(
-                p.x + crate::player::WIDTH * 0.5,
-                p.y + crate::player::HEIGHT * 0.5,
-            )
+            let (cx, cy) = peer_center(p);
+            near(cx, cy)
         })
 }
 
@@ -749,6 +761,40 @@ mod tests {
         assert_eq!(last.color, crate::chat::COLOR_WORLD);
         assert_eq!(app.world.moon_lord_countdown, NATURAL_COUNTDOWN);
         assert!(!app.world.lunar_apocalypse_is_up);
+    }
+
+    /// C0570 — `WorldGen.StartImpendingDoom` (`WorldGen.cs:88353-88356`):
+    /// `if (Main.netMode != 1) GetRidOfCultists();`. A client keeps the
+    /// cultist rows (and their slot indices) until the host's `23` removals
+    /// arrive; single-player/host still drops them locally.
+    #[test]
+    fn a5_c0570_start_impending_doom_keeps_cultists_on_client() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        for kind in [
+            NpcKind::CultistTablet,
+            NpcKind::CultistDevote,
+            NpcKind::CultistArcherBlue,
+        ] {
+            app.npcs.push(Npc::new(kind, 100.0, 100.0, 1, 0.0));
+        }
+        start_impending_doom(&mut app, NATURAL_COUNTDOWN);
+        assert_eq!(
+            app.npcs.len(),
+            3,
+            "a client leaves GetRidOfCultists to the host's NPC removals"
+        );
+        // Control: single-player (netMode 0) removes them locally.
+        let mut sp = flow_app(None, vec![], vec![]);
+        for kind in [NpcKind::CultistTablet, NpcKind::CultistArcherBlue] {
+            sp.npcs.push(Npc::new(kind, 100.0, 100.0, 1, 0.0));
+        }
+        start_impending_doom(&mut sp, NATURAL_COUNTDOWN);
+        assert!(sp.npcs.is_empty(), "SP drops the cultists (GetRidOfCultists)");
     }
 
     /// a20-s15-2 — `Collision.SolidTiles`' bounds refusal
@@ -1146,6 +1192,78 @@ mod tests {
         assert!(
             !anyone_near_cultists(&app),
             "px 3501.5 -> r.X 2251, no overlap"
+        );
+    }
+
+    /// C1024 — player centres in `FindClosest` / `AnyoneNearCultists` use the
+    /// live hitbox (`Player.cs:4953` `position.X + width/2`): a peer on the
+    /// Bat mount (PlayerSize override 20x18) and a resized local player both
+    /// centre on their own width/height instead of the 20x42 constants.
+    #[test]
+    fn a5_c1024_player_centers_use_live_hitbox() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut flags = crate::net::BitsByte::default();
+        flags.set(7, true); // mount.Active
+        app.remote_players.insert(
+            3,
+            crate::net::PlayerNet {
+                id: 3,
+                x: 100.0,
+                y: 100.0,
+                mount_type: 56, // Bat: 20x18 PlayerSize delegate
+                control_flags_b: flags,
+                ..Default::default()
+            },
+        );
+        let (cx, cy) = closest_player_center(&app, 0.0, 0.0).expect("peer centre");
+        assert_eq!((cx, cy), (110.0, 109.0), "centre uses live 20x18 hitbox");
+
+        // `AnyoneNearCultists`: tablet centre (1000.5, 1000.5); the vertical
+        // rect edge is at 1750. Old constant centre 1735+21=1756 (outside);
+        // live Bat centre 1735+9=1744 (inside).
+        let mut app = flow_app(None, vec![], vec![]);
+        let (tw, th) = NpcKind::CultistTablet.size();
+        app.npcs.push(Npc::new(
+            NpcKind::CultistTablet,
+            1000.5 - tw * 0.5,
+            1000.5 - th * 0.5,
+            1,
+            0.0,
+        ));
+        app.remote_players.insert(
+            3,
+            crate::net::PlayerNet {
+                id: 3,
+                x: 990.0,
+                y: 1735.0,
+                mount_type: 56,
+                control_flags_b: flags,
+                ..Default::default()
+            },
+        );
+        assert!(
+            anyone_near_cultists(&app),
+            "mounted peer centre uses the live 18px height"
+        );
+
+        // Local seat: `p.center()` reads the live width/height too.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs.push(Npc::new(
+            NpcKind::CultistTablet,
+            1000.5 - tw * 0.5,
+            1000.5 - th * 0.5,
+            1,
+            0.0,
+        ));
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 990.0;
+        p.y = 1740.0;
+        p.width = 8.0;
+        p.height = 14.0;
+        app.player = Some(p);
+        assert!(
+            anyone_near_cultists(&app),
+            "host centre uses the live 8x14 hitbox"
         );
     }
 }

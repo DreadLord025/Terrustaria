@@ -55,12 +55,12 @@ pub fn apply_tile_light(
     let kind = tile.kind as i32;
     let mut l = [0.0f32; 3];
     let mut paint = false;
-    // `tile.invisibleBlock()` (`TileLightScanner.cs:355`): an invisible
-    // self-lit tile does not emit (torch 658). The bit lives in `World.extras`.
-    let invisible = world.invisible_block(x, y);
+    // `tile.invisibleBlock()` (`TileLightScanner.cs:355`) is read ONLY inside
+    // `case 658`, never for every self-lit tile. The bit lives in the sparse
+    // `World.extras` HashMap, so probe it lazily in the 658 arm (A5 C0146).
 
     // The dispatch chain over the partitioned cases; see the module doc.
-    torch_lights(kind, invisible, fx, fy, rng, p, &mut l);
+    torch_lights(world, kind, x, y, fx, fy, rng, p, &mut l);
     cage_lights(kind, x, y, fx, fy, p, &mut l);
     gemspark_lights(kind, world, x, y, fx, fy, &mut l);
     paintable_lights(tile, x, y, fx, fy, kind, rng, p, &mut l, &mut paint);
@@ -97,9 +97,12 @@ fn portal_color(p: &LightParams, portal: i32) -> [f32; 3] {
 /// the torch (`:1536`), the campfires (`:1031`, `:1074`), the fireplace (`:1173`)
 /// and the furnace (`:2500`). Their colours come from `TorchID.TorchColor` or the
 /// shared flicker recipes.
+#[allow(clippy::too_many_arguments)]
 fn torch_lights(
+    world: &World,
     kind: i32,
-    invisible: bool,
+    x: i32,
+    y: i32,
     fx: i32,
     fy: i32,
     rng: &mut FastRandom,
@@ -108,7 +111,10 @@ fn torch_lights(
 ) {
     match kind {
         658 => {
-            if !invisible {
+            // `TileLightScanner.cs:355`: `if (!tile.invisibleBlock())` — the
+            // only arm that reads the Echo bit (O(1) tile-header bit in C#,
+            // one sparse `World.extras` probe here).
+            if !world.invisible_block(x, y) {
                 *l = torch_color(23, p);
                 let k = match fy / 54 {
                     1 => 0.3,
@@ -1676,6 +1682,46 @@ mod tests {
         let mut rng = FastRandom::new(p.rng_seed).with_modifier(5, 5);
         apply_tile_light(&w, &tile(658, 0, 0), 5, 5, &mut rng, &p, &mut c);
         assert_eq!(c, [0.0; 3]);
+    }
+
+    /// A5 C0146: C# reads `tile.invisibleBlock()` only inside `case 658`
+    /// (`TileLightScanner.cs:355`). `World::invisible_block` is a sparse
+    /// `World.extras` HashMap probe, so `apply_tile_light` must NOT probe it
+    /// for every self-lit tile — only the 658 arm may. Functional output is
+    /// identical (the bit is only consulted for 658), so this is a source pin.
+    #[test]
+    fn a5_c0146_invisible_probe_is_lazy_and_only_in_case_658() {
+        let src = include_str!("scanner.rs");
+        // Drop line comments so prose mentioning names cannot trip the scan.
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let apply_start = code
+            .find("pub fn apply_tile_light(")
+            .expect("apply_tile_light definition");
+        let torch_start = code
+            .find("fn torch_lights(")
+            .expect("torch_lights definition");
+        let cage_start = code.find("fn cage_lights(").expect("cage_lights definition");
+        let apply_body = &code[apply_start..torch_start];
+        assert!(
+            !apply_body.contains("invisible_block"),
+            "apply_tile_light probes invisible_block for every lit tile (A5 C0146)"
+        );
+        let torch_body = &code[torch_start..cage_start];
+        assert_eq!(
+            torch_body.matches("invisible_block").count(),
+            1,
+            "only the 658 arm may read invisible_block"
+        );
+        let arm658 = torch_body.find("658 =>").expect("658 arm");
+        let arm660 = torch_body.find("660 =>").expect("660 arm");
+        assert!(
+            torch_body[arm658..arm660].contains("invisible_block"),
+            "the 658 arm must still honor tile.invisibleBlock()"
+        );
     }
 
     /// W4-d66 re-census witness: the glowing-mushroom family's paint gates —

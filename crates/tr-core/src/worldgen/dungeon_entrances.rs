@@ -23,16 +23,16 @@
 //!
 //! Deviations / port limits (all inherited from the existing port slices):
 //! - The style-0 wrapper's `TilePaintColor`/`WallPaintColor` are `null`
-//!   (`DungeonGenerationStyles.cs:680-720`), so every paint arm is dead on a
-//!   classic dungeon; the port's 12-byte `Tile` has no wall-paint field, so
-//!   the window glass paints (`OverrideGlassPaint = 26`) are not stored.
+//!   (`DungeonGenerationStyles.cs:680-720`), so every tile/wall paint arm is
+//!   dead on a classic dungeon; the window glass wall paint
+//!   (`OverrideGlassPaint = 26`) goes through `World::set_wall_paint`.
 //! - `DungeonUtils.IsConsideredDungeonWall` reads the classic
 //!   `Main.wallDungeon` set (7/8/9/94..99) — the dual-dungeon augmented
 //!   `genVars.isDungeonWall` is not threaded into the entrance bodies.
-//! - `DungeonUtils.GenerateDungeonTree` (the drunk-only
-//!   `DungeonEntranceHasATree` arm) is NOT ported — the same inherited
-//!   deviation as the Legacy entrance (`LegacyDungeonEntrance.cs:582`),
-//!   tracked as c30351. Everything else in both bodies is ported.
+//! - `DungeonUtils.GenerateDungeonTree` is ported here and called from the
+//!   Dome/Tower bodies (A05 c0655); the Legacy entrance's `:582` call still
+//!   lives in `dungeon.rs` (cross-file; `generate_dungeon_tree` is
+//!   `pub(crate)` for it).
 //! - `CalculateEntrance(generating: false)` is never called by the C#
 //!   (`grep` over `decompiled/Terraria` finds no caller), so the bodies run
 //!   the generating path only.
@@ -85,9 +85,9 @@ pub(crate) struct EntranceCtx {
     /// `GenVars.surfaceIsDesert` — read by `TowerEntrance`'s tree-on-pillar
     /// columns (`num19`/`num20` and the two `TreeOnPillar` rows).
     pub surface_is_desert: bool,
-    /// `SpecialSeedFeatures.DungeonEntranceHasATree` — read only for the
-    /// unported `GenerateDungeonTree` arm (kept so the caller's gate stays
-    /// visible in one place).
+    /// `SpecialSeedFeatures.DungeonEntranceHasATree` — `ctx.has_tree` gates
+    /// `DungeonUtils.GenerateDungeonTree` in both the Dome and Tower bodies
+    /// (`DomeDungeonEntrance.cs:473-476`, `TowerDungeonEntrance.cs:493-496`).
     pub has_tree: bool,
     /// `SpecialSeedFeatures.DungeonEntranceHasStairs`.
     pub has_stairs: bool,
@@ -144,7 +144,13 @@ fn world_active(world: &World, x: i32, y: i32) -> bool {
 /// includeExtras false; `WallIsInStyle(tile.wall)` = includeWindows false,
 /// includeExtras false.
 fn tile_is_in_style(style: &EntranceStyle, tile_type: u16) -> bool {
+    // A05 c0654: `includeCracked` defaults to true, so the colour's cracked
+    // brick (blue 481 / green 482 / pink 483) is in-style too.
     tile_type == style.brick_tile
+        || matches!(
+            (style.brick_tile, tile_type),
+            (41, 481) | (43, 482) | (44, 483)
+        )
 }
 
 fn wall_is_in_style(style: &EntranceStyle, wall: u16) -> bool {
@@ -155,6 +161,14 @@ fn set_wall(world: &mut World, x: i32, y: i32, wall: u16) {
     if let Some(t) = world.tile_mut(x, y) {
         t.wall = wall;
     }
+}
+
+/// `tile.wall = wall; tile.wallColor(paint);` — the window bodies write the
+/// wall paint beside the wall type (`World::set_wall_paint` stores
+/// `wallColor` in `extras`, `world.rs:3116`).
+fn set_wall_painted(world: &mut World, x: i32, y: i32, wall: u16, paint: u8) {
+    set_wall(world, x, y, wall);
+    world.set_wall_paint(x, y, paint);
 }
 
 /// `Bounds.UpdateBounds(x, y)` (`DungeonBounds.cs:274-292`) — the single-cell
@@ -849,8 +863,8 @@ struct BasicWindowSettings {
     height: i32,
     closed: bool,
     override_glass_type: i32,
-    /// Unused by the port's 12-byte `Tile` (no wall paint field); kept so the
-    /// C# sequence (`-1` default, `26` on the Skeletron arm) is visible.
+    /// Wall paint for the glass (`-1` default, `26` on the Skeletron arm),
+    /// written through `World::set_wall_paint`.
     override_glass_paint: i32,
 }
 
@@ -875,8 +889,7 @@ fn window_valid_spot(x: i32, y: i32, width: i32, height: i32) -> bool {
 
 /// `DungeonWindowBasic.Window` (`DungeonWindowBasic.cs:25-109`): returns the
 /// `Bounds.CalculateHitbox()` half-open tuple. The window's `wallColor(...)`
-/// writes are wall paints the port's `Tile` does not store (classic style-0
-/// has `WallPaintColor = null`).
+/// writes go through `World::set_wall_paint`.
 fn window_basic(
     world: &mut World,
     r: &mut HallSeed,
@@ -897,10 +910,12 @@ fn window_basic(
     if s.override_glass_type > 0 {
         wall = s.override_glass_type as u16;
     }
-    // The `wallColor(override_glass_paint > 0 ? override_glass_paint : 0)`
-    // arm writes a wall paint the port's Tile does not carry (always 0 on the
-    // classic style-0 wrapper); read the field so the C# sequence stays wired.
-    let _ = s.override_glass_paint;
+    // `wallColor(override_glass_paint > 0 ? override_glass_paint : 0)`.
+    let paint: u8 = if s.override_glass_paint > 0 {
+        s.override_glass_paint as u8
+    } else {
+        0
+    };
     // `OverridePlatformStyle` stays at its -1 default on every port caller.
     let mut bounds = DungeonBounds::new(world.width, world.height);
     bounds.set_bounds(place_x, place_y, place_x, place_y);
@@ -912,25 +927,25 @@ fn window_basic(
             }
             let num3 = place_y + j - height / 2;
             if i == width / 2 || j == height / 2 {
-                set_wall(world, num2, num3, window_edge_wall_type);
+                set_wall_painted(world, num2, num3, window_edge_wall_type, 0);
             } else {
-                set_wall(world, num2, num3, wall);
+                set_wall_painted(world, num2, num3, wall, paint);
             }
             update_bounds_cell(&mut bounds, num2, num3);
             if !window_valid_spot(i - 1, j, width, height) {
-                set_wall(world, num2 - 1, num3, window_edge_wall_type);
+                set_wall_painted(world, num2 - 1, num3, window_edge_wall_type, 0);
                 update_bounds_cell(&mut bounds, num2 - 1, num3);
             }
             if !window_valid_spot(i + 1, j, width, height) {
-                set_wall(world, num2 + 1, num3, window_edge_wall_type);
+                set_wall_painted(world, num2 + 1, num3, window_edge_wall_type, 0);
                 update_bounds_cell(&mut bounds, num2 + 1, num3);
             }
             if !window_valid_spot(i, j - 1, width, height) {
-                set_wall(world, num2, num3 - 1, window_edge_wall_type);
+                set_wall_painted(world, num2, num3 - 1, window_edge_wall_type, 0);
                 update_bounds_cell(&mut bounds, num2, num3 - 1);
             }
             if !window_valid_spot(i, j + 1, width, height) {
-                set_wall(world, num2, num3 + 1, window_edge_wall_type);
+                set_wall_painted(world, num2, num3 + 1, window_edge_wall_type, 0);
                 update_bounds_cell(&mut bounds, num2, num3 + 1);
                 if num > -1 {
                     if let Some(t) = world.tile_mut(num2, num3 + 1) {
@@ -1058,7 +1073,7 @@ fn window_skeletron(
     place_y: i32,
     glass_wall_type: u16,
     edge_wall_type: u16,
-    _paint: u8,
+    paint: u8,
 ) {
     let point_x = place_x;
     let point_y = place_y;
@@ -1075,18 +1090,18 @@ fn window_skeletron(
         for j in 0..num3 {
             if skeletron_valid_skull_spot(i, j, num, num3) {
                 let num10 = point_y + j - num4;
-                set_wall(world, num9, num10, glass_wall_type);
+                set_wall_painted(world, num9, num10, glass_wall_type, paint);
                 if !skeletron_valid_skull_spot(i - 1, j, num, num3) {
-                    set_wall(world, num9 - 1, num10, edge_wall_type);
+                    set_wall_painted(world, num9 - 1, num10, edge_wall_type, 0);
                 }
                 if !skeletron_valid_skull_spot(i + 1, j, num, num3) {
-                    set_wall(world, num9 + 1, num10, edge_wall_type);
+                    set_wall_painted(world, num9 + 1, num10, edge_wall_type, 0);
                 }
                 if !skeletron_valid_skull_spot(i, j - 1, num, num3) {
-                    set_wall(world, num9, num10 - 1, edge_wall_type);
+                    set_wall_painted(world, num9, num10 - 1, edge_wall_type, 0);
                 }
                 if j < num3 - 1 && !skeletron_valid_skull_spot(i, j + 1, num, num3) {
-                    set_wall(world, num9, num10 + 1, edge_wall_type);
+                    set_wall_painted(world, num9, num10 + 1, edge_wall_type, 0);
                 }
             }
         }
@@ -1096,7 +1111,7 @@ fn window_skeletron(
         for l in 0..num7 {
             let num12 = point_y + l + num4 + num8 - 2;
             if skeletron_valid_jaw_spot(world, num11, num12, glass_wall_type, k, l, num5, num7) {
-                set_wall(world, num11, num12, glass_wall_type);
+                set_wall_painted(world, num11, num12, glass_wall_type, paint);
                 if !skeletron_valid_jaw_spot(
                     world,
                     num11 - 1,
@@ -1107,7 +1122,7 @@ fn window_skeletron(
                     num5,
                     num7,
                 ) {
-                    set_wall(world, num11 - 1, num12, edge_wall_type);
+                    set_wall_painted(world, num11 - 1, num12, edge_wall_type, 0);
                 }
                 if !skeletron_valid_jaw_spot(
                     world,
@@ -1119,7 +1134,7 @@ fn window_skeletron(
                     num5,
                     num7,
                 ) {
-                    set_wall(world, num11 + 1, num12, edge_wall_type);
+                    set_wall_painted(world, num11 + 1, num12, edge_wall_type, 0);
                 }
                 if !skeletron_valid_jaw_spot(
                     world,
@@ -1131,7 +1146,7 @@ fn window_skeletron(
                     num5,
                     num7,
                 ) {
-                    set_wall(world, num11, num12 - 1, edge_wall_type);
+                    set_wall_painted(world, num11, num12 - 1, edge_wall_type, 0);
                 }
                 if !skeletron_valid_jaw_spot(
                     world,
@@ -1143,7 +1158,7 @@ fn window_skeletron(
                     num5,
                     num7,
                 ) {
-                    set_wall(world, num11, num12 + 1, edge_wall_type);
+                    set_wall_painted(world, num11, num12 + 1, edge_wall_type, 0);
                 }
             }
         }
@@ -1160,7 +1175,7 @@ fn window_skeletron(
                     && (num14 != 1 || n != 5)
                     && (num14 != 0 || n < 4)
                 {
-                    set_wall(world, num13, point_y + n - 1, edge_wall_type);
+                    set_wall_painted(world, num13, point_y + n - 1, edge_wall_type, 0);
                 }
             }
         }
@@ -1172,7 +1187,7 @@ fn window_skeletron(
                     && (num15 != 2 || num16 != 5)
                     && (num15 != 3 || num16 < 4)
                 {
-                    set_wall(world, num13, point_y + num16 - 1, edge_wall_type);
+                    set_wall_painted(world, num13, point_y + num16 - 1, edge_wall_type, 0);
                 }
             }
         }
@@ -1180,7 +1195,7 @@ fn window_skeletron(
             let num17 = m - 7;
             for num18 in 0..4 {
                 if ((num17 != 0 && num17 != 2) || num18 != 0) && (num17 != 1 || num18 != 3) {
-                    set_wall(world, num13, point_y + num18 + 3, edge_wall_type);
+                    set_wall_painted(world, num13, point_y + num18 + 3, edge_wall_type, 0);
                 }
             }
         }
@@ -1193,14 +1208,14 @@ fn window_skeletron(
             13 | 14 => num19 += 1,
             _ => {}
         }
-        set_wall(world, num13, num19, edge_wall_type);
+        set_wall_painted(world, num13, num19, edge_wall_type, 0);
         if m == 0 || m == num - 1 {
-            set_wall(world, num13, num19 - 1, edge_wall_type);
-            set_wall(world, num13, num19 + 1, edge_wall_type);
+            set_wall_painted(world, num13, num19 - 1, edge_wall_type, 0);
+            set_wall_painted(world, num13, num19 + 1, edge_wall_type, 0);
         }
         if m == 4 || m == 6 || m == 8 || m == 10 || m == 12 {
             for num20 in 0..4 {
-                set_wall(world, num13, num19 + num20, edge_wall_type);
+                set_wall_painted(world, num13, num19 + num20, edge_wall_type, 0);
             }
         }
         if (5..=11).contains(&m) {
@@ -1208,7 +1223,7 @@ fn window_skeletron(
             if (7..=9).contains(&m) {
                 num21 += 1;
             }
-            set_wall(world, num13, num21, edge_wall_type);
+            set_wall_painted(world, num13, num21, edge_wall_type, 0);
         }
     }
 }
@@ -1263,7 +1278,7 @@ fn window_moonlord(
     place_y: i32,
     glass_wall_type: u16,
     edge_wall_type: u16,
-    _paint: u8,
+    paint: u8,
 ) {
     let num = 8;
     let num2 = num - 1;
@@ -1282,22 +1297,22 @@ fn window_moonlord(
                     let num8 = point_x + j + if flag { -num7 - 1 } else { num7 - num + 2 };
                     let num9 = point_y + k + num2 - 2;
                     update_bounds_cell(bounds, num8, num9);
-                    set_wall(world, num8, num9, glass_wall_type);
+                    set_wall_painted(world, num8, num9, glass_wall_type, paint);
                     if !moonlord_valid_side_eye_spot(j - 1, k, flag, num, num2) {
                         update_bounds_cell(bounds, num8 - 1, num9);
-                        set_wall(world, num8 - 1, num9, edge_wall_type);
+                        set_wall_painted(world, num8 - 1, num9, edge_wall_type, 0);
                     }
                     if !moonlord_valid_side_eye_spot(j + 1, k, flag, num, num2) {
                         update_bounds_cell(bounds, num8 + 1, num9);
-                        set_wall(world, num8 + 1, num9, edge_wall_type);
+                        set_wall_painted(world, num8 + 1, num9, edge_wall_type, 0);
                     }
                     if !moonlord_valid_side_eye_spot(j, k - 1, flag, num, num2) {
                         update_bounds_cell(bounds, num8, num9 - 1);
-                        set_wall(world, num8, num9 - 1, edge_wall_type);
+                        set_wall_painted(world, num8, num9 - 1, edge_wall_type, 0);
                     }
                     if !moonlord_valid_side_eye_spot(j, k + 1, flag, num, num2) {
                         update_bounds_cell(bounds, num8, num9 + 1);
-                        set_wall(world, num8, num9 + 1, edge_wall_type);
+                        set_wall_painted(world, num8, num9 + 1, edge_wall_type, 0);
                     }
                 }
             }
@@ -1308,22 +1323,22 @@ fn window_moonlord(
                     let num10 = point_x + l + if flag { -num7 + 1 } else { num7 - num3 };
                     let num11 = point_y + m - num4 + 2;
                     update_bounds_cell(bounds, num10 - 1, num11);
-                    set_wall(world, num10, num11, glass_wall_type);
+                    set_wall_painted(world, num10, num11, glass_wall_type, paint);
                     if !moonlord_valid_side_eye_spot(l - 1, m, flag, num3, num4) {
                         update_bounds_cell(bounds, num10 - 1, num11);
-                        set_wall(world, num10 - 1, num11, edge_wall_type);
+                        set_wall_painted(world, num10 - 1, num11, edge_wall_type, 0);
                     }
                     if !moonlord_valid_side_eye_spot(l + 1, m, flag, num3, num4) {
                         update_bounds_cell(bounds, num10 + 1, num11);
-                        set_wall(world, num10 + 1, num11, edge_wall_type);
+                        set_wall_painted(world, num10 + 1, num11, edge_wall_type, 0);
                     }
                     if !moonlord_valid_side_eye_spot(l, m - 1, flag, num3, num4) {
                         update_bounds_cell(bounds, num10, num11 - 1);
-                        set_wall(world, num10, num11 - 1, edge_wall_type);
+                        set_wall_painted(world, num10, num11 - 1, edge_wall_type, 0);
                     }
                     if !moonlord_valid_side_eye_spot(l, m + 1, flag, num3, num4) {
                         update_bounds_cell(bounds, num10, num11 + 1);
-                        set_wall(world, num10, num11 + 1, edge_wall_type);
+                        set_wall_painted(world, num10, num11 + 1, edge_wall_type, 0);
                     }
                 }
             }
@@ -1335,22 +1350,22 @@ fn window_moonlord(
                 let num13 = point_x + n - num5 / 2;
                 let num14 = point_y + num12 - num4 - num6;
                 update_bounds_cell(bounds, num13, num14);
-                set_wall(world, num13, num14, glass_wall_type);
+                set_wall_painted(world, num13, num14, glass_wall_type, paint);
                 if !moonlord_valid_mid_eye_spot(n - 1, num12, num5, num6) {
                     update_bounds_cell(bounds, num13 - 1, num14);
-                    set_wall(world, num13 - 1, num14, edge_wall_type);
+                    set_wall_painted(world, num13 - 1, num14, edge_wall_type, 0);
                 }
                 if !moonlord_valid_mid_eye_spot(n + 1, num12, num5, num6) {
                     update_bounds_cell(bounds, num13 + 1, num14);
-                    set_wall(world, num13 + 1, num14, edge_wall_type);
+                    set_wall_painted(world, num13 + 1, num14, edge_wall_type, 0);
                 }
                 if !moonlord_valid_mid_eye_spot(n, num12 - 1, num5, num6) {
                     update_bounds_cell(bounds, num13, num14 - 1);
-                    set_wall(world, num13, num14 - 1, edge_wall_type);
+                    set_wall_painted(world, num13, num14 - 1, edge_wall_type, 0);
                 }
                 if !moonlord_valid_mid_eye_spot(n, num12 + 1, num5, num6) {
                     update_bounds_cell(bounds, num13, num14 + 1);
-                    set_wall(world, num13, num14 + 1, edge_wall_type);
+                    set_wall_painted(world, num13, num14 + 1, edge_wall_type, 0);
                 }
             }
         }
@@ -1449,11 +1464,25 @@ fn stairs_can_place_tile(world: &World, x: i32, y: i32, outer_top: i32) -> bool 
 
 /// `DungeonUtils.GenerateDungeonStairs` (`DungeonUtils.cs:1223-1318`): the
 /// two-pass staircase wedge — pass 1 finds the lowest valid row (no writes),
-/// pass 2 fills and clears the liquids 3 cells above each cell.
-///
-/// Deviation: the `data.genVars.dungeonGenerationStyles` wall loop
-/// (`:1273-1281`) collapses to the style-0 wrapper's brick wall on a classic
-/// world; a dual-dungeon quad's other style walls are not consulted here.
+/// pass 2 fills and clears the liquids 3 cells above each cell. On a dual
+/// world the `:1273-1281` loop accepts any `dungeonGenerationStyles`
+/// `BrickWallType`; the quad walls are the even (`Cavern`/evil/`Jungle`) and
+/// odd (`Snow`/`Desert`/`Hallow`/`Temple`) style rows
+/// (`DungeonCrawler.cs:111-127`, `dungeon.rs` `dungeon_generation_styles`).
+fn dual_style_wall(wall: u16) -> bool {
+    matches!(
+        wall,
+        349 // Cavern
+            | 3 // Corruption
+            | 83 // Crimson
+            | 64 // Jungle
+            | 71 // Snow
+            | 187 // Desert
+            | 28 // Hallow
+            | 87 // Temple
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn generate_dungeon_stairs(
     world: &mut World,
@@ -1463,6 +1492,7 @@ fn generate_dungeon_stairs(
     style: &EntranceStyle,
     depth: i32,
     outer_top: i32,
+    dual: bool,
 ) {
     if !in_world(world, i, j, 20) {
         return;
@@ -1517,9 +1547,10 @@ fn generate_dungeon_stairs(
                 continue;
             }
             let tile_wall = world.tile(m, n).map_or(0, |t| t.wall);
-            // `data.genVars.dungeonStyle.WallIsInStyle(tile.wall)` (classic:
-            // the single style-0 wrapper, `includeWindows=false`).
-            let flag = tile_wall == style.brick_wall;
+            // `data.genVars.dungeonStyle.WallIsInStyle(tile.wall)` plus the
+            // `:1273-1281` `dungeonGenerationStyles` loop on a dual world
+            // (`includeWindows=false`, `includeExtras=false`).
+            let flag = tile_wall == style.brick_wall || (dual && dual_style_wall(tile_wall));
             if flag {
                 if let Some(tile) = world.tile_mut(m, n) {
                     if tile.active() {
@@ -2072,14 +2103,26 @@ pub(crate) fn dome_entrance(
         tree_on_pillar(world, er, r, style, ctx.surface_is_desert, i + num3 - 21, num7 - 37 - 16 + 3 + 1);
     }
     // `:472` — `OldManSpawn = SetOldManSpawnAndSpawnOldManIfDefaultDungeon(i, num7, generating)`.
-    // `:473-476` — `DungeonEntranceHasATree` → `GenerateDungeonTree` is NOT
-    // ported (the inherited c30351 deviation; drunk-only gate).
-    let _ = ctx.has_tree;
+    // `:473-476` — `if (generating && SpecialSeedFeatures.DungeonEntranceHasATree)
+    // { DungeonUtils.GenerateDungeonTree(data, i, (int)Main.worldSurface,
+    // num7 - num3 + 5, generateRoots: false); }` (A05 c0655).
+    if ctx.has_tree {
+        let tree_surface = world.world_surface as i32;
+        generate_dungeon_tree(
+            world,
+            style.brick_tile,
+            i,
+            tree_surface,
+            num7 - num3 + 5,
+            false,
+            r,
+        );
+    }
     // `:477-481` — `DungeonEntranceHasStairs` → GenerateDungeonStairs.
     if ctx.has_stairs {
         let i2 = if left { i + num4 } else { i - num4 };
         let dir = if left { 1 } else { -1 };
-        generate_dungeon_stairs(world, i2, num7, dir, style, num5, ctx.outer_top);
+        generate_dungeon_stairs(world, i2, num7, dir, style, num5, ctx.outer_top, ctx.dual);
     }
     let hitbox = hitbox_tuple(&mut bounds);
     EntranceOutcome {
@@ -2495,13 +2538,25 @@ pub(crate) fn tower_entrance(
     entrance_door(world, r, i, num7, num4, num3, left, buried);
     entrance_door(world, r, i, num7, num4, num3, !left, buried);
     // `:492` — `OldManSpawn = SetOldManSpawnAndSpawnOldManIfDefaultDungeon(i, num7, generating)`.
-    // `:493-496` — `DungeonEntranceHasATree` → `GenerateDungeonTree` is NOT
-    // ported (the inherited c30351 deviation; drunk-only gate).
-    let _ = ctx.has_tree;
+    // `:493-496` — `if (generating && SpecialSeedFeatures.DungeonEntranceHasATree)
+    // { DungeonUtils.GenerateDungeonTree(data, i, (int)Main.worldSurface,
+    // num7 - num16 + 8, generateRoots: false); }` (A05 c0655).
+    if ctx.has_tree {
+        let tree_surface = world.world_surface as i32;
+        generate_dungeon_tree(
+            world,
+            style.brick_tile,
+            i,
+            tree_surface,
+            num7 - num16 + 8,
+            false,
+            r,
+        );
+    }
     // `:497-503` — both staircases.
     if ctx.has_stairs {
-        generate_dungeon_stairs(world, i + num4, num7, 1, style, num5, ctx.outer_top);
-        generate_dungeon_stairs(world, i - num4, num7, -1, style, num5, ctx.outer_top);
+        generate_dungeon_stairs(world, i + num4, num7, 1, style, num5, ctx.outer_top, ctx.dual);
+        generate_dungeon_stairs(world, i - num4, num7, -1, style, num5, ctx.outer_top, ctx.dual);
     }
     let hitbox = hitbox_tuple(&mut bounds);
     EntranceOutcome {
@@ -2510,6 +2565,638 @@ pub(crate) fn tower_entrance(
         platforms,
         window_bounds,
         shared_bounds_rect: None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DungeonUtils.GenerateDungeonTree / GrowDungeonTree / GrowDungeonTree_MakePassage
+// (`DungeonUtils.cs:615-1221`) — A05 c0655.
+// ---------------------------------------------------------------------------
+
+/// `Uses tile 191/192/40/19 and wall 244` — the constants the tree generator
+/// writes. Wall/membership tables mirror the classic (non-dual) world:
+/// `Main.wallDungeon` (`DungeonUtils.IsConsideredDungeonWall`) and
+/// `WallID.Sets.Glass` (`IsConsideredDungeonWallGlass`).
+const DUNGEON_GLASS_WALLS: &[u16] = &[21, 88, 89, 90, 91, 92, 241, 93, 243, 242];
+
+fn tree_is_dungeon_wall(wall: u16) -> bool {
+    super::dungeon_features::is_dungeon_wall(wall)
+}
+
+fn tree_is_dungeon_wall_glass(wall: u16) -> bool {
+    DUNGEON_GLASS_WALLS.contains(&wall)
+}
+
+/// `SetupDungeonDataVariables` (`DungeonCrawler.cs:238-255`) through
+/// `ItemID.Sets.DerivedPlacementDetails[platformItemType]`: blue 1384 → tile
+/// 19 style 6, green 1386 → style 8, pink 1385 → style 7.
+fn tree_platform_style(brick_tile: u16) -> i32 {
+    match brick_tile {
+        43 => 8, // Green: platformItemType 1386
+        44 => 7, // Pink: platformItemType 1385
+        _ => 6,  // Blue: platformItemType 1384
+    }
+}
+
+fn tree_kind(world: &World, x: i32, y: i32) -> u16 {
+    world.tile(x, y).map_or(0, |t| t.kind)
+}
+
+fn tree_wall(world: &World, x: i32, y: i32) -> u16 {
+    world.tile(x, y).map_or(0, |t| t.wall)
+}
+
+fn tree_active(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| t.active())
+}
+
+/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70872-70893`) during
+/// `GrowDungeonTree`: `Main.tileSolid[48] = false` for the whole call
+/// (`DungeonUtils.cs:682`/`:1063`).
+fn tree_solid(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| t.kind != 48) && crate::edit::solid_tile(world, x, y)
+}
+
+/// `Main.tile[x, y].type = kind; active(true); Clear(Slope); if (paint != 0)
+/// color(paint)` — the C# tile writes in `GrowDungeonTree`.
+fn tree_put(world: &mut World, x: i32, y: i32, kind: u16, paint: u8) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = kind;
+        t.flags |= FLAG_ACTIVE;
+        t.clear_slope();
+        if paint != 0 {
+            t.set_paint(paint);
+        }
+    }
+}
+
+/// `type = 191; Clear(Slope)` WITHOUT `active(true)` (`DungeonUtils.cs:777-778`).
+fn tree_put_inactive_branch(world: &mut World, x: i32, y: i32) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 191;
+        t.clear_slope();
+    }
+}
+
+/// `Tile.ClearTileAndPaint()` (`Tile.cs`: `ClearTile()` = `ClearSlope` +
+/// `active(false)` + `inActive(false)`, plus `ClearBlockPaintAndCoating()`).
+/// The stale type/frames survive; wall and liquid survive.
+fn tree_clear_tile_and_paint(world: &mut World, x: i32, y: i32) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.clear_slope();
+        t.flags &= !(FLAG_ACTIVE | FLAG_INACTIVE | FLAG_FULLBRIGHT);
+        t.set_paint(0);
+    }
+    world.set_invisible_block(x, y, false);
+}
+
+/// `WorldGen.PlaceTile(x, y, 19, mute: true, forced: false, -1, style)`
+/// (`WorldGen.cs:59939-60822`): the inactive-cell `Clear(Tile | TilePaint |
+/// Slope)` then `frameY = 18 * style; active(true); type = 19`.
+fn tree_place_platform(world: &mut World, x: i32, y: i32, style: i32) {
+    if x < 0 || y < 0 || x >= world.width || y >= world.height {
+        return;
+    }
+    if tree_active(world, x, y) {
+        return;
+    }
+    world.set_invisible_block(x, y, false);
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        t.frame_y = (18 * style) as i16;
+        t.flags |= FLAG_ACTIVE;
+        t.kind = 19;
+    }
+}
+
+/// `DungeonUtils.GenerateDungeonTree(data, x, y, attachmentY, generateRoots)`
+/// (`DungeonUtils.cs:615-634`): the drunk-world entrance tree. Scans up from
+/// `y` while the column and the four cells above it are blocked (down to 50),
+/// then `GrowDungeonTree`s on the caller's `WorldGen.genRand` stream.
+pub(crate) fn generate_dungeon_tree(
+    world: &mut World,
+    brick_tile: u16,
+    x: i32,
+    y: i32,
+    attachment_y: i32,
+    generate_roots: bool,
+    rng: &mut HallSeed,
+) {
+    if !in_world(world, x, y, 20) {
+        return;
+    }
+    let blocked = |world: &World, ty: i32| -> bool {
+        tree_active(world, x, ty)
+            || tree_wall(world, x, ty) > 0
+            || tree_active(world, x, ty - 1)
+            || tree_wall(world, x, ty - 1) > 0
+            || tree_active(world, x, ty - 2)
+            || tree_wall(world, x, ty - 2) > 0
+            || tree_active(world, x, ty - 3)
+            || tree_wall(world, x, ty - 3) > 0
+            || tree_active(world, x, ty - 4)
+            || tree_wall(world, x, ty - 4) > 0
+    };
+    let mut num = y;
+    while blocked(world, num) {
+        num -= 1;
+        if num < 50 {
+            break;
+        }
+    }
+    if num > 50 {
+        grow_dungeon_tree(
+            world,
+            brick_tile,
+            x,
+            num,
+            attachment_y,
+            false,
+            generate_roots,
+            rng,
+        );
+    }
+}
+
+/// `DungeonUtils.GrowDungeonTree` (`DungeonUtils.cs:636-1065`).
+#[allow(clippy::too_many_arguments)]
+fn grow_dungeon_tree(
+    world: &mut World,
+    brick_tile: u16,
+    i: i32,
+    j: i32,
+    attachment_y: i32,
+    patch: bool,
+    generate_roots: bool,
+    rng: &mut HallSeed,
+) -> bool {
+    let (b, b2) = if world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+    {
+        (0u8, 0u8)
+    } else {
+        (28u8, 28u8)
+    };
+    let mut num: usize = 0;
+    let mut array = [0i32; 1000];
+    let mut array2 = [0i32; 1000];
+    let mut array3 = [0i32; 1000];
+    let mut array4 = [0i32; 1000];
+    let mut num2: usize = 0;
+    let mut array5 = [0i32; 2000];
+    let mut array6 = [0i32; 2000];
+    let mut array7 = [false; 2000];
+    let mut num3 = i - rng.range(2, 3) as i32;
+    let mut num4 = i + rng.range(2, 3) as i32;
+    if rng.next(5) == 0 {
+        if rng.next(2) == 0 {
+            num3 -= 1;
+        } else {
+            num4 += 1;
+        }
+    }
+    let num5 = num4 - num3;
+    let mut num6 = num3;
+    let mut num7 = num4;
+    let minimum_left = num3;
+    let minimum_right = num4;
+    let mut flag = true;
+    let mut num8 = rng.range_i(-8, -4);
+    let mut num9 = rng.next(2) as i32;
+    let mut num10 = j;
+    let mut num11 = rng.range(5, 15) as i32;
+    while flag {
+        num8 += 1;
+        if num8 > num11 {
+            num11 = rng.range(5, 15) as i32;
+            num8 = 0;
+            array2[num] = num10 + rng.next(5) as i32;
+            if rng.next(5) == 0 {
+                num9 = if num9 == 0 { 1 } else { 0 };
+            }
+            if num9 == 0 {
+                array3[num] = -1;
+                array[num] = num3;
+                array4[num] = num4 - num3;
+                if rng.next(2) == 0 {
+                    num3 += 1;
+                }
+                num6 += 1;
+                num9 = 1;
+            } else {
+                array3[num] = 1;
+                array[num] = num4;
+                array4[num] = num4 - num3;
+                if rng.next(2) == 0 {
+                    num4 -= 1;
+                }
+                num7 -= 1;
+                num9 = 0;
+            }
+            if num6 == num7 {
+                flag = false;
+            }
+            num += 1;
+        }
+        for k in num3..=num4 {
+            tree_put(world, k, num10, 191, b);
+        }
+        num10 -= 1;
+    }
+    if num > 0 {
+        for l in 0..(num - 1) {
+            let mut num12 = array[l] + array3[l];
+            let mut num13 = array2[l];
+            let mut num14 =
+                (array4[l] as f64 * (1.0 + rng.range(20, 30) as f64 * 0.1)) as i32;
+            tree_put(world, num12, num13 + 1, 191, b);
+            let mut num15 = rng.range(3, 5) as i32;
+            while num14 > 0 {
+                num14 -= 1;
+                tree_put(world, num12, num13, 191, b);
+                if rng.next(10) == 0 {
+                    num13 = if rng.next(2) != 0 { num13 + 1 } else { num13 - 1 };
+                } else {
+                    num12 += array3[l];
+                }
+                if num15 > 0 {
+                    num15 -= 1;
+                } else if rng.next(2) == 0 {
+                    num15 = rng.range(2, 5) as i32;
+                    if rng.next(2) == 0 {
+                        tree_put(world, num12, num13, 191, b);
+                        tree_put_inactive_branch(world, num12, num13 - 1);
+                        array5[num2] = num12;
+                        array6[num2] = num13;
+                        num2 += 1;
+                    } else {
+                        tree_put(world, num12, num13, 191, b);
+                        tree_put(world, num12, num13 + 1, 191, b);
+                        array5[num2] = num12;
+                        array6[num2] = num13;
+                        num2 += 1;
+                    }
+                }
+                if num14 == 0 {
+                    array5[num2] = num12;
+                    array6[num2] = num13;
+                    num2 += 1;
+                }
+            }
+        }
+    }
+    let mut num16 = (num3 + num4) / 2;
+    let mut num17 = num10;
+    let mut num18 = rng.range_i(num5 * 3, num5 * 5);
+    let mut num19 = 0i32;
+    let mut num20 = 0i32;
+    while num18 > 0 {
+        tree_put(world, num16, num17, 191, b);
+        if num19 > 0 {
+            num19 -= 1;
+        }
+        if num20 > 0 {
+            num20 -= 1;
+        }
+        for m in -1..2 {
+            // `(m == 0 || ((m >= 0 || num19 != 0) && (m <= 0 || num20 != 0)) ||
+            // genRand.Next(2) != 0) continue` — the draw is short-circuited.
+            if m == 0 {
+                continue;
+            }
+            if m < 0 && num19 != 0 {
+                continue;
+            }
+            if m > 0 && num20 != 0 {
+                continue;
+            }
+            if rng.next(2) != 0 {
+                continue;
+            }
+            let mut num21 = num16;
+            let mut num22 = num17;
+            let mut num23 = rng.range_i(num5, num5 * 3);
+            if m < 0 {
+                num19 = rng.range(3, 5) as i32;
+            }
+            if m > 0 {
+                num20 = rng.range(3, 5) as i32;
+            }
+            let mut num24 = 0i32;
+            while num23 > 0 {
+                num23 -= 1;
+                num21 += m;
+                tree_put(world, num21, num22, 191, b);
+                if num23 == 0 {
+                    array5[num2] = num21;
+                    array6[num2] = num22;
+                    array7[num2] = true;
+                    num2 += 1;
+                }
+                if rng.next(5) == 0 {
+                    num22 = if rng.next(2) != 0 { num22 + 1 } else { num22 - 1 };
+                    tree_put(world, num21, num22, 191, b);
+                }
+                if num24 > 0 {
+                    num24 -= 1;
+                } else if rng.next(3) == 0 {
+                    num24 = rng.range(2, 4) as i32;
+                    let num25 = num21;
+                    let mut num26 = num22;
+                    num26 = if rng.next(2) != 0 { num26 + 1 } else { num26 - 1 };
+                    tree_put(world, num25, num26, 191, b);
+                    array5[num2] = num25;
+                    array6[num2] = num26;
+                    array7[num2] = true;
+                    num2 += 1;
+                    array5[num2] = num25 + rng.range_i(-5, 6);
+                    array6[num2] = num26 + rng.range_i(-5, 6);
+                    array7[num2] = true;
+                    num2 += 1;
+                }
+            }
+        }
+        array5[num2] = num16;
+        array6[num2] = num17;
+        num2 += 1;
+        if rng.next(4) == 0 {
+            num16 = if rng.next(2) != 0 { num16 + 1 } else { num16 - 1 };
+            tree_put(world, num16, num17, 191, b);
+        }
+        num17 -= 1;
+        num18 -= 1;
+    }
+    if generate_roots {
+        for n in minimum_left..=minimum_right {
+            let mut num27 = rng.range(1, 6) as i32;
+            let mut num28 = j + 1;
+            while num27 > 0 {
+                if tree_solid(world, n, num28) {
+                    num27 -= 1;
+                }
+                tree_put(world, n, num28, 191, 0);
+                num28 += 1;
+            }
+            let num29 = num28;
+            let num30 = rng.range_i(2, num5 + 1);
+            for _ in 0..num30 {
+                num28 = num29;
+                let num32 = (minimum_left + minimum_right) / 2;
+                let mut num33;
+                let mut num34 = 1i32;
+                num33 = if n >= num32 { 1 } else { -1 };
+                if n == num32 || (num5 > 6 && (n == num32 - 1 || n == num32 + 1)) {
+                    num33 = 0;
+                }
+                let num35 = num33;
+                let mut num36 = n;
+                num27 = rng.range_i((num5 as f64 * 3.5) as i32, num5 * 6);
+                while num27 > 0 {
+                    num27 -= 1;
+                    num36 += num33;
+                    if tree_wall(world, num36, num28) != 244 {
+                        tree_put(world, num36, num28, 191, 0);
+                    }
+                    num28 += num34;
+                    if tree_wall(world, num36, num28) != 244 {
+                        tree_put(world, num36, num28, 191, 0);
+                    }
+                    if !tree_active(world, num36, num28 + 1) {
+                        num33 = 0;
+                        num34 = 1;
+                    }
+                    if rng.next(3) == 0 {
+                        if num35 < 0 {
+                            num33 = if num33 == 0 { -1 } else { 0 };
+                        } else {
+                            num33 = if num35 <= 0 {
+                                rng.range_i(-1, 2)
+                            } else if num33 == 0 {
+                                1
+                            } else {
+                                0
+                            };
+                        }
+                    }
+                    if rng.next(3) == 0 {
+                        num34 = if num34 == 0 { 1 } else { 0 };
+                    }
+                }
+            }
+        }
+    }
+    if !world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+        for num37 in 0..num2 {
+            let mut num38 = rng.range(5, 8) as i32;
+            num38 = (num38 as f64 * (1.0 + num5 as f64 * 0.05)) as i32;
+            if array7[num37] {
+                num38 = rng.range(6, 12) as i32 + num5;
+            }
+            let num39 = array5[num37] - num38 * 2;
+            let num40 = array5[num37] + num38 * 2;
+            let num41 = array6[num37] - num38 * 2;
+            let num42 = array6[num37] + num38 * 2;
+            let num43 = 2.0 - rng.next(5) as f64 * 0.1;
+            for num44 in num39..=num40 {
+                for num45 in num41..=num42 {
+                    if tree_kind(world, num44, num45) == 191 {
+                        continue;
+                    }
+                    if array7[num37] {
+                        let dx = array5[num37] as f64 - num44 as f64;
+                        let dy = array6[num37] as f64 - num45 as f64;
+                        if (dx * dx + dy * dy).sqrt() < num38 as f64 * 0.9 {
+                            tree_put(world, num44, num45, 192, b2);
+                        }
+                    } else if (array5[num37] - num44).abs() as f64
+                        + (array6[num37] - num45).abs() as f64 * num43
+                        < num38 as f64
+                    {
+                        tree_put(world, num44, num45, 192, b2);
+                    }
+                }
+            }
+        }
+    }
+    let mut minimum_left = minimum_left;
+    let mut minimum_right = minimum_right;
+    grow_dungeon_tree_make_passage(
+        world,
+        brick_tile,
+        j,
+        attachment_y,
+        num5,
+        &mut minimum_left,
+        &mut minimum_right,
+        patch,
+        rng,
+    );
+    true
+}
+
+/// `DungeonUtils.GrowDungeonTree_MakePassage` (`DungeonUtils.cs:1067-1221`).
+#[allow(clippy::too_many_arguments)]
+fn grow_dungeon_tree_make_passage(
+    world: &mut World,
+    brick_tile: u16,
+    j: i32,
+    attachment_y: i32,
+    width: i32,
+    minimum_left: &mut i32,
+    minimum_right: &mut i32,
+    _no_secret_room: bool,
+    rng: &mut HallSeed,
+) {
+    let num = *minimum_left;
+    let num2 = *minimum_right;
+    let num3 = 5i32;
+    let mut num4 = j - 6;
+    let mut num5 = 0i32;
+    let mut flag = true;
+    let _ = rng.range(5, 16); // discarded draw (`:1077`)
+    // `DerivedPlacementDetails[data.platformItemType]`: tile 19, colour style.
+    let tile_style = tree_platform_style(brick_tile);
+    loop {
+        num4 += 1;
+        if num4 > attachment_y {
+            break;
+        }
+        let num6 = (*minimum_left + *minimum_right) / 2;
+        let mut num7 = 1i32;
+        if num4 > j && width <= 4 {
+            num7 += 1;
+        }
+        for i in (*minimum_left - num7)..=(*minimum_right + num7) {
+            if i > num6 - 2 && i <= num6 + 1 {
+                if num4 > j - 4 {
+                    let blocked_kind = |k: u16| matches!(k, 19 | 15 | 304 | 21 | 10);
+                    if !blocked_kind(tree_kind(world, i, num4))
+                        && !matches!(tree_kind(world, i, num4 - 1), 15 | 304 | 21 | 10)
+                        && tree_kind(world, i, num4 + 1) != 10
+                    {
+                        tree_clear_tile_and_paint(world, i, num4);
+                    }
+                    if !tree_is_dungeon_wall(tree_wall(world, i, num4)) {
+                        if let Some(t) = world.tile_mut(i, num4) {
+                            t.wall = 244;
+                        }
+                    }
+                    if !tree_is_dungeon_wall(tree_wall(world, i - 1, num4))
+                        && (tree_wall(world, i - 1, num4) > 0
+                            || num4 as f64 >= world.world_surface)
+                    {
+                        if let Some(t) = world.tile_mut(i - 1, num4) {
+                            t.wall = 244;
+                        }
+                    }
+                    if !tree_is_dungeon_wall(tree_wall(world, i + 1, num4))
+                        && (tree_wall(world, i + 1, num4) > 0
+                            || num4 as f64 >= world.world_surface)
+                    {
+                        if let Some(t) = world.tile_mut(i + 1, num4) {
+                            t.wall = 244;
+                        }
+                    }
+                    if num4 == j && i > num6 - 2 && i <= num6 + 1 {
+                        tree_clear_tile_and_paint(world, i, num4 + 1);
+                        tree_place_platform(world, i, num4 + 1, tile_style);
+                    }
+                }
+            } else {
+                let k = tree_kind(world, i, num4);
+                if !matches!(k, 15 | 304 | 21 | 10)
+                    && tree_kind(world, i - 1, num4) != 10
+                    && tree_kind(world, i + 1, num4) != 10
+                {
+                    if !tree_is_dungeon_wall(tree_wall(world, i, num4)) {
+                        tree_put(world, i, num4, 191, 0);
+                    }
+                    if tree_kind(world, i - 1, num4) == 40 {
+                        if let Some(t) = world.tile_mut(i - 1, num4) {
+                            t.kind = 0;
+                        }
+                    }
+                    if tree_kind(world, i + 1, num4) == 40 {
+                        if let Some(t) = world.tile_mut(i + 1, num4) {
+                            t.kind = 0;
+                        }
+                    }
+                }
+                if num4 <= j
+                    && num4 > j - 4
+                    && i > *minimum_left - num7
+                    && i <= *minimum_right + num7 - 1
+                {
+                    if let Some(t) = world.tile_mut(i, num4) {
+                        t.wall = 244;
+                    }
+                }
+            }
+        }
+        num5 += 1;
+        if num5 < 6 {
+            continue;
+        }
+        num5 = 0;
+        let mut num8 = rng.next(3) as i32;
+        if num8 == 0 {
+            num8 = -1;
+        }
+        if flag {
+            num8 = 2;
+        }
+        if num8 == -1 && tree_wall(world, *minimum_left - num3, num4) == 244 {
+            num8 = 1;
+        } else if num8 == 1 && tree_wall(world, *minimum_right + num3, num4) == 244 {
+            num8 = -1;
+        }
+        if num8 == 2 {
+            flag = false;
+            let mut flag2 = false;
+            if tree_is_dungeon_wall(tree_wall(world, *minimum_left, num4 + 1))
+                || tree_is_dungeon_wall(tree_wall(world, *minimum_left + 1, num4 + 1))
+                || tree_is_dungeon_wall(tree_wall(world, *minimum_left + 2, num4 + 1))
+            {
+                flag2 = true;
+            }
+            if !tree_solid(world, *minimum_left - 1, num4 + 1)
+                && !tree_solid(world, *minimum_right + 1, num4 + 1)
+                && flag2
+            {
+                continue;
+            }
+            for k in *minimum_left..=*minimum_right {
+                if k > num6 - 2 && k <= num6 + 1 {
+                    tree_clear_tile_and_paint(world, k, num4 + 1);
+                    tree_place_platform(world, k, num4 + 1, tile_style);
+                }
+            }
+        } else {
+            *minimum_left += num8;
+            *minimum_right += num8;
+        }
+    }
+    *minimum_left = num;
+    *minimum_right = num2;
+    for l in *minimum_left..=*minimum_right {
+        for m in (j - 3)..=j {
+            // `Tile tile = Main.tile[l, m]; tile.ClearTileAndPaint(); if
+            // (!IsConsideredDungeonWall(tile.wall) && !IsConsideredDungeonWallGlass(
+            // tile.wall)) tile.wall = 244;`
+            let wall = tree_wall(world, l, m);
+            tree_clear_tile_and_paint(world, l, m);
+            if !tree_is_dungeon_wall(wall) && !tree_is_dungeon_wall_glass(wall) {
+                if let Some(t) = world.tile_mut(l, m) {
+                    t.wall = 244;
+                }
+            }
+        }
     }
 }
 
@@ -2843,5 +3530,162 @@ mod tests {
         let mut probe = HallSeed::new(0x77);
         let _ = probe.next(1);
         assert_eq!(r.next_i32(), probe.next_i32());
+    }
+
+    /// A05 c0654 — `TileIsInStyle(tile.type)` defaults to `includeCracked =
+    /// true` (`DungeonGenerationStyleData.cs:108-128`): a same-colour cracked
+    /// brick (481/482/483) is in-style and must not be rewritten as foreign.
+    #[test]
+    fn a5_c0654_tile_is_in_style_includes_cracked_bricks() {
+        let blue = blue_style();
+        assert!(tile_is_in_style(&blue, 41), "plain blue brick");
+        assert!(tile_is_in_style(&blue, 481), "blue cracked brick is in-style");
+        assert!(!tile_is_in_style(&blue, 482), "green cracked is foreign");
+        let green = EntranceStyle { brick_tile: 43, ..blue_style() };
+        assert!(tile_is_in_style(&green, 43));
+        assert!(tile_is_in_style(&green, 482), "green cracked brick is in-style");
+        assert!(!tile_is_in_style(&green, 481));
+        let pink = EntranceStyle { brick_tile: 44, ..blue_style() };
+        assert!(tile_is_in_style(&pink, 44));
+        assert!(tile_is_in_style(&pink, 483), "pink cracked brick is in-style");
+        assert!(!tile_is_in_style(&pink, 483 ^ 2));
+    }
+
+    /// A05 c0655 — the drunk-world entrance tree (`GenerateDungeonTree`) is
+    /// generated by both Dome and Tower when `ctx.has_tree` is set: wood tiles
+    /// 191 / leaves 192 appear and the pass `genRand` stream advances; the
+    /// same air world without the flag gets no tree.
+    #[test]
+    fn a5_c0655_dome_and_tower_generate_the_dungeon_tree_when_has_tree() {
+        let count_tree = |w: &World| {
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && (t.kind == 191 || t.kind == 192))
+                .count()
+        };
+        // Dome at (160, 160), worldSurface 100 → tree found at y = 100.
+        let seed = 0x1234_5678u64 as i32;
+        let run_dome = |has_tree: bool| {
+            let mut w = air_world(340, 340, 100.0);
+            let mut er = HallSeed::from_i32(seed);
+            let mut r = HallSeed::new(0x5EED_0013);
+            let mut ctx = test_ctx(false, 130);
+            ctx.has_tree = has_tree;
+            let _ = dome_entrance(&mut w, 160, 160, &ctx, &mut er, &mut r);
+            (w, r.next_i32())
+        };
+        let (dome_plain, plain_next) = run_dome(false);
+        let (dome_tree, tree_next) = run_dome(true);
+        assert_eq!(count_tree(&dome_plain), 0, "no tree without the drunk flag");
+        assert!(count_tree(&dome_tree) > 0, "dome generated tree tiles (191/192)");
+        assert_ne!(plain_next, tree_next, "the tree consumed the pass genRand stream");
+        // Tower at (160, 200), worldSurface 100, num7 = 170.
+        let run_tower = |has_tree: bool| {
+            let mut w = air_world(340, 340, 100.0);
+            let mut er = HallSeed::from_i32(seed);
+            let mut r = HallSeed::new(0x5EED_0013);
+            let mut ctx = test_ctx(false, 80);
+            ctx.has_tree = has_tree;
+            let _ = tower_entrance(&mut w, 160, 200, &ctx, &mut er, &mut r);
+            (w, r.next_i32())
+        };
+        let (tower_plain, tower_plain_next) = run_tower(false);
+        let (tower_tree, tower_tree_next) = run_tower(true);
+        assert_eq!(count_tree(&tower_plain), 0, "no tower tree without the flag");
+        assert!(count_tree(&tower_tree) > 0, "tower generated tree tiles (191/192)");
+        assert_ne!(tower_plain_next, tower_tree_next, "tower tree draws on the pass stream");
+    }
+
+    /// C1117/C1120 — `DungeonWindowBasic.cs:61-69`: glass cells write the
+    /// wall paint (`override_glass_paint > 0 ? override : 0`), edge cells
+    /// reset `wallColor(0)`.
+    #[test]
+    fn a5_c1117_window_basic_glass_paint_and_edge_reset() {
+        let style = blue_style();
+        let mut w = air_world(80, 80, 20.0);
+        w.set_wall_paint(39, 39, 26);
+        w.set_wall_paint(40, 40, 26);
+        let basic = BasicWindowSettings {
+            width: 5,
+            height: 24,
+            closed: false,
+            override_glass_type: -1,
+            override_glass_paint: 26,
+        };
+        let mut r = HallSeed::new(0x77);
+        let _ = window_basic(&mut w, &mut r, &style, &basic, 40, 40);
+        assert_eq!(w.wall_paint(39, 39), 26, "glass cell gets override paint 26");
+        assert_eq!(w.wall_paint(40, 40), 0, "edge cell resets wall paint");
+
+        let mut w2 = air_world(80, 80, 20.0);
+        w2.set_wall_paint(39, 39, 26);
+        let plain = BasicWindowSettings {
+            override_glass_paint: -1,
+            ..basic
+        };
+        let mut r2 = HallSeed::new(0x77);
+        let _ = window_basic(&mut w2, &mut r2, &style, &plain, 40, 40);
+        assert_eq!(w2.wall_paint(39, 39), 0, "no override paints glass with 0");
+    }
+
+    /// C1120 — `DungeonWindowMosaic.cs:68-141, 300-449`: Skeletron and
+    /// MoonLord glass cells get the paint, all edge writes reset to 0.
+    #[test]
+    fn a5_c1120_window_mosaic_glass_paint_and_edge_reset() {
+        let style = blue_style();
+        let mut w = air_world(80, 80, 20.0);
+        w.set_wall_paint(40, 40, 26);
+        w.set_wall_paint(31, 40, 26);
+        let skel = MosaicWindowSettings {
+            closed: false,
+            mosaic_type: WindowType::SkeletronMosaic,
+            override_glass_type: 89,
+            override_glass_paint: 26,
+        };
+        let _ = window_mosaic(&mut w, &style, &skel, 40, 40);
+        assert_eq!(w.wall_paint(40, 40), 26, "skull glass paint");
+        assert_eq!(w.wall_paint(31, 40), 0, "skull edge resets wall paint");
+
+        let mut w2 = air_world(80, 80, 20.0);
+        w2.set_wall_paint(40, 26, 26);
+        w2.set_wall_paint(40, 25, 26);
+        let moon = MosaicWindowSettings {
+            closed: false,
+            mosaic_type: WindowType::MoonLordMosaic,
+            override_glass_type: 91,
+            override_glass_paint: 26,
+        };
+        let _ = window_mosaic(&mut w2, &style, &moon, 40, 40);
+        assert_eq!(w2.wall_paint(40, 26), 26, "mid-eye glass paint");
+        assert_eq!(w2.wall_paint(40, 25), 0, "mid-eye edge resets wall paint");
+
+        let mut w3 = air_world(80, 80, 20.0);
+        w3.set_wall_paint(40, 40, 26);
+        let no_paint = MosaicWindowSettings {
+            override_glass_paint: -1,
+            ..skel
+        };
+        let _ = window_mosaic(&mut w3, &style, &no_paint, 40, 40);
+        assert_eq!(w3.wall_paint(40, 40), 0, "default mosaic paint clears old paint");
+    }
+
+    /// C1119 — `DungeonUtils.cs:1270-1281`: on a dual world the stairs' wall
+    /// test also accepts the other `dungeonGenerationStyles` brick walls.
+    #[test]
+    fn a5_c1119_dungeon_stairs_accepts_dual_style_walls() {
+        let style = blue_style();
+        let mut w = air_world(80, 80, 20.0);
+        w.tile_mut(40, 21).unwrap().wall = 349; // Cavern style wall
+        generate_dungeon_stairs(&mut w, 40, 20, 1, &style, 10, 70, true);
+        let t = w.tile(40, 21).copied().unwrap();
+        assert!(!t.active(), "dual in-style wall leaves inactive cell inactive");
+        assert_eq!(t.wall, 7, "first row rewrites the wall to brick_wall");
+
+        let mut w2 = air_world(80, 80, 20.0);
+        w2.tile_mut(40, 21).unwrap().wall = 349;
+        generate_dungeon_stairs(&mut w2, 40, 20, 1, &style, 10, 70, false);
+        let t2 = w2.tile(40, 21).copied().unwrap();
+        assert!(t2.active() && t2.kind == 41, "classic foreign wall activates brick");
+        assert_eq!(t2.wall, 349, "first row of the foreign arm keeps the wall");
     }
 }

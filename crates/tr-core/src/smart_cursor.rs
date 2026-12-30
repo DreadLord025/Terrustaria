@@ -312,6 +312,54 @@ fn math_sign(v: f32) -> i32 {
     }
 }
 
+thread_local! {
+    static SCRATCH_CELLS: std::cell::RefCell<Vec<Vec<(i32, i32)>>> =
+        std::cell::RefCell::new(Vec::new());
+}
+
+/// A checked-out candidate list from the per-thread scratch pool. The C#
+/// `SmartCursorHelper` keeps `_targets`/`_points`/`_endpoints` as static
+/// `List<Point>`s (`SmartCursorHelper.cs:43-57`) and calls `Clear()` in every
+/// step; this guard mirrors that by handing out a cleared `Vec` and returning
+/// its allocation to the pool on drop, so repeated lookups do not regrow the
+/// candidate buffers from zero (C1093).
+struct ScratchVec {
+    buf: Option<Vec<(i32, i32)>>,
+}
+
+impl ScratchVec {
+    fn new() -> Self {
+        let mut buf = SCRATCH_CELLS
+            .try_with(|pool| pool.borrow_mut().pop())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        buf.clear();
+        Self { buf: Some(buf) }
+    }
+}
+
+impl std::ops::Deref for ScratchVec {
+    type Target = Vec<(i32, i32)>;
+    fn deref(&self) -> &Self::Target {
+        self.buf.as_ref().expect("scratch buffer is live")
+    }
+}
+
+impl std::ops::DerefMut for ScratchVec {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.buf.as_mut().expect("scratch buffer is live")
+    }
+}
+
+impl Drop for ScratchVec {
+    fn drop(&mut self) {
+        if let Some(buf) = self.buf.take() {
+            let _ = SCRATCH_CELLS.try_with(|pool| pool.borrow_mut().push(buf));
+        }
+    }
+}
+
 /// The seed/herb steps' shared neighbour halves (`:236-239`): `flag` =
 /// any of the four orthogonal neighbours inactive, `flag2` = any of the
 /// four diagonals. The C# reads the neighbours' raw `active()` (a present
@@ -538,7 +586,7 @@ pub fn step_staff_of_regrowth(
     if (l.item.kind != 213 && l.item.kind != 5295) || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -570,7 +618,7 @@ pub fn step_grass_seeds(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Optio
     if fx > -1 || fy > -1 || !GRASS_SEED_ITEMS.contains(&l.item.kind) {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -603,7 +651,7 @@ pub fn step_moss(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32,
     if fx > -1 || fy > -1 || !MOSS_ITEMS.contains(&l.item.kind) {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -643,7 +691,7 @@ pub fn step_clay_pots(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     ) {
         skip = true;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     if !skip {
         for i in l.start_x..=l.end_x {
             for j in l.start_y..=l.end_y {
@@ -685,7 +733,7 @@ pub fn step_planter_box(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Optio
     let skip = w
         .tile(l.screen_target.0, l.screen_target.1)
         .is_some_and(|t| t.active() && t.kind == 380);
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     if !skip {
         for i in l.start_x..=l.end_x {
             for j in l.start_y..=l.end_y {
@@ -722,7 +770,7 @@ pub fn step_alchemy_seeds(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
         return None;
     }
     let style = l.item.place_style;
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let (Some(t), Some(t2)) = (w.tile(i, j), w.tile(i, j + 1)) else {
@@ -782,7 +830,7 @@ pub fn step_pigronata(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     // `:987` — the column stops at the world surface minus two rows (the
     // C# fuses the bound into the j-loop condition).
     let j_max = l.end_y.min((w.world_surface - 2.0).floor() as i32);
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=j_max {
             // `:989-1006` — the 4x4 sweep: the row below the candidate is
@@ -878,7 +926,7 @@ pub fn step_boulders_with_players(
     {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             // `:906-907` — the 2-wide base row below the footprint.
@@ -936,7 +984,7 @@ pub fn step_pumpkin_seeds(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
     if l.item.create_tile != 254 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             // `:1047-1048` — the two ground cells are read before the
@@ -990,7 +1038,7 @@ pub fn step_lawn_mower(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option
     if l.item.kind != 4049 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1020,7 +1068,7 @@ pub fn step_paint_scrapper(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Op
     if !PAINT_SCRAPER_ITEMS.contains(&l.item.kind) || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1064,7 +1112,7 @@ pub fn step_paint_brush(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Optio
         return None;
     }
     let (paint, coating) = (l.paint_lookup, l.paint_coating_lookup);
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     // `:741` — the C#'s redundant `paintLookup != 0 || paintCoatingLookup != 0`
     // re-check (the gate above already refused the both-zero case).
     if paint != 0 || coating != 0 {
@@ -1104,7 +1152,7 @@ pub fn step_paint_roller(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opti
         return None;
     }
     let (paint, coating) = (l.paint_lookup, l.paint_coating_lookup);
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1156,7 +1204,7 @@ pub fn step_acorns(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i3
         return None;
     }
     let (num, num2, num3) = (9, 14, 20); // `:2044-2046` — the height budgets
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             // `:2056-2064` — the nine reads; an out-of-world cell skips the
@@ -1286,7 +1334,7 @@ pub fn step_gem_corns(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     if fx != -1 || fy != -1 || l.start_y <= 20 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             // `:2180-2188` — the nine reads (an out-of-world cell skips,
@@ -1373,7 +1421,7 @@ pub fn step_empty_buckets(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
     if l.item.kind != 205 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1443,7 +1491,7 @@ pub fn step_blocks_lines(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opti
     ) {
         skip = true;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     if !skip {
         for i in l.start_x..=l.end_x {
             for j in l.start_y..=l.end_y {
@@ -1605,7 +1653,7 @@ pub fn step_walls(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32
     if l.item.create_wall <= 0 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1779,8 +1827,8 @@ pub fn step_platforms(
     {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
-    let mut dirs: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
+    let mut dirs = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1907,7 +1955,7 @@ pub fn step_wire_cutter(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Optio
     if l.item.kind != 510 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1930,7 +1978,7 @@ pub fn step_actuators(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     if l.item.kind != 849 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1958,7 +2006,7 @@ pub fn step_actuation_rod(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
     if l.item.kind != 3620 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -1997,7 +2045,7 @@ pub fn step_colored_wrenches(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> 
     // channel → the scan stands down (the C#'s four arms each test the
     // channel that matches `num`).
     let held = wire_at(w, l.screen_target.0, l.screen_target.1, color);
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     if !held {
         for i in l.start_x..=l.end_x {
             for j in l.start_y..=l.end_y {
@@ -2056,7 +2104,7 @@ pub fn step_multicolor_wrench(
     // the scan stands down (the C#'s `toolMode & ~Cutter == multiToolMode`).
     let tool_mode = l.tool_mode;
     let matches = (tool_mode & !multi_tool_mode::CUTTER) == hovered;
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     if !matches {
         // `:1764-1768` — the channel arms + the cutter arm.
         let (red, blue, green, yellow) = (
@@ -2261,7 +2309,7 @@ pub fn step_minecart_tracks(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> O
         if is_track(w, l.screen_target.0, l.screen_target.1) {
             held = true;
         }
-        let mut cands: Vec<(i32, i32)> = Vec::new();
+        let mut cands = ScratchVec::new();
         if !held {
             for i in l.start_x..=l.end_x {
                 for j in l.start_y..=l.end_y {
@@ -2330,7 +2378,7 @@ pub fn step_minecart_tracks(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> O
     if is_track(w, l.screen_target.0, l.screen_target.1) {
         held = true;
     }
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     if !held {
         for i in l.start_x..=l.end_x {
             for j in l.start_y..=l.end_y {
@@ -2580,7 +2628,7 @@ pub fn step_pickaxe_mine_shinies(
     }
     // `:2294-2300` — the C#'s `if (item.type != 1333 && ...)` arm is a
     // decompiler artifact with no side effects (dropped).
-    let mut cands: Vec<(i32, i32)> = Vec::new();
+    let mut cands = ScratchVec::new();
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=l.end_y {
             let Some(t) = w.tile(i, j) else {
@@ -2825,8 +2873,8 @@ pub fn step_pickaxe_mine_solids(
     // (int)Center.X / 16` — no side effects, dropped).
     let (position, width) = (l.player_position, l.player_width);
     // `:2394-2395` — the beam's start points and end points.
-    let mut points: Vec<(i32, i32)> = Vec::new();
-    let mut endpoints: Vec<(i32, i32)> = Vec::new();
+    let mut points = ScratchVec::new();
+    let mut endpoints = ScratchVec::new();
     let mut num3 = 1;
     if num2 == -1 && num != 0 {
         num3 = -1;
@@ -2903,7 +2951,7 @@ pub fn step_pickaxe_mine_solids(
     // A05-0194: borrow the caller's hook cells instead of cloning the Vec
     // on every lookup.
     let grapple_targets: &[(i32, i32)] = &l.grapple_targets;
-    let mut targets: Vec<(i32, i32)> = Vec::new();
+    let mut targets = ScratchVec::new();
     while !points.is_empty() && !endpoints.is_empty() {
         let (a, b) = (points[0], endpoints[0]);
         let col = match hit_line(
@@ -2964,7 +3012,7 @@ pub fn step_pickaxe_mine_solids(
         // `:2572-2580` — the vote from the (possibly perturbed) centre.
         let mut best: Option<(i32, i32)> = None;
         let mut best_dist = -1.0f32;
-        for &(x, y) in &targets {
+        for &(x, y) in targets.iter() {
             let d = dist_to_mouse(x, y, vote);
             if best_dist == -1.0 || d < best_dist {
                 best_dist = d;
@@ -3205,8 +3253,8 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
         // (int)Center.X / 16` — no side effects, dropped).
         let position = l.player_position;
         // `:1567` — the beam's start and end grids.
-        let mut points: Vec<(i32, i32)> = Vec::new();
-        let mut endpoints: Vec<(i32, i32)> = Vec::new();
+        let mut points = ScratchVec::new();
+        let mut endpoints = ScratchVec::new();
         let mut num3 = 1;
         if num2 == -1 && num != 0 {
             num3 = -1;
@@ -3274,7 +3322,7 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
         // indexes `_endpoints[0]` unguarded and relies on the caller's
         // try/catch at the world edge; the port pairs the lists (like
         // `step_pickaxe_mine_solids`) instead of panicking.
-        let mut targets: Vec<(i32, i32)> = Vec::new();
+        let mut targets = ScratchVec::new();
         while !points.is_empty() && !endpoints.is_empty() {
             let (a, b) = (points[0], endpoints[0]);
             let hit = hit_line_wall(w, a.0, a.1, b.0, b.1);
@@ -3296,7 +3344,7 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
         // altar tile (26 — the hammer cannot Pound it).
         let mut best: Option<(i32, i32)> = None;
         let mut best_dist = -1.0f32;
-        for &(x, y) in &targets {
+        for &(x, y) in targets.iter() {
             if let Some(t) = w.tile(x, y) {
                 if !t.active() || t.kind != 26 {
                     let d = dist_to_mouse(x, y, center);
@@ -3317,7 +3365,7 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
     if l.item.hammer <= 0 || fx != -1 || fy != -1 {
         return None;
     }
-    let mut targets: Vec<(i32, i32)> = Vec::new();
+    let mut targets = ScratchVec::new();
     for n in l.start_x..=l.end_x {
         for m in l.start_y..=l.end_y {
             if w.tile(n, m).is_some_and(|t| t.wall > 0) && hit_wall_substep(w, n, m) {
@@ -3328,7 +3376,7 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
     // `:1708-1730` — the vote from the mouse, again skipping the altar.
     let mut best: Option<(i32, i32)> = None;
     let mut best_dist = -1.0f32;
-    for &(x, y) in &targets {
+    for &(x, y) in targets.iter() {
         if let Some(t) = w.tile(x, y) {
             if !t.active() || t.kind != 26 {
                 let d = dist_to_mouse(x, y, vote_mouse);
@@ -6218,5 +6266,32 @@ mod tests {
             prod.contains("let mut owned: Option<Lookup> = None;"),
             "the lookup copy is built lazily on a mouse snap"
         );
+    }
+
+    /// C1093 / `SmartCursorHelper.cs:43-57`: the per-step candidate Vecs reuse
+    /// a per-thread scratch pool instead of allocating fresh `Vec`s each
+    /// lookup.
+    #[test]
+    fn a5_c1093_candidate_buffers_are_reused_across_steps() {
+        let src = include_str!("smart_cursor.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("mod tests {").expect("tests module")];
+        assert!(
+            !prod.contains("let mut cands: Vec<(i32, i32)> = Vec::new();"),
+            "step candidate lists must come from the scratch pool"
+        );
+        assert!(
+            !prod.contains("let mut targets: Vec<(i32, i32)> = Vec::new();"),
+            "beam target lists must come from the scratch pool"
+        );
+        let (ptr, cap) = {
+            let mut v = ScratchVec::new();
+            v.push((1, 2));
+            v.push((3, 4));
+            (v.as_ptr(), v.capacity())
+        };
+        let v = ScratchVec::new();
+        assert!(v.is_empty(), "a checked-out buffer is cleared");
+        assert_eq!(v.as_ptr(), ptr, "the same allocation is handed back");
+        assert_eq!(v.capacity(), cap, "capacity is retained across steps");
     }
 }

@@ -429,21 +429,22 @@ fn apply_coating(app: &mut App, tx: i32, ty: i32, wall: bool, slot: PaintSlot, c
 
 /// `Player.TryPainting` (`Player.cs:42346-42360`): the `FindPaintOrCoating`
 /// pick, then the coating arm FIRST (`paintCoating != 0`) and the paint arm
-/// (`paint != 0`) — a single item never carries both (`Item.SetDefaults`),
-/// but the C# checks both and the port keeps the order. Returns whether
-/// either arm landed a write.
+/// (`paint != 0`). C# passes the live `item` reference to `ApplyCoating`,
+/// which resets a consumed stack to air (`SetDefaults(0)`), and then re-reads
+/// `item.paint` — so the paint arm re-reads the live slot here too. (No
+/// shipped `ItemDef` carries both fields; the order is still required.)
 fn try_painting(app: &mut App, tx: i32, ty: i32, wall: bool) -> bool {
     let Some(slot) = find_paint_slot(app) else {
         return false;
     };
-    let pick = slot.get(app);
-    let def = registry::get(pick.kind);
-    let coat = def.map_or(0, |d| d.paint_coating) as u8;
-    let paint = def.map_or(0, |d| d.paint) as u8;
+    let coat = registry::get(slot.get(app).kind).map_or(0, |d| d.paint_coating) as u8;
     let mut wrote = false;
     if coat != 0 {
         wrote |= apply_coating(app, tx, ty, wall, slot, coat);
     }
+    // A05-C1019 — `Player.cs:42355` (`if (item.paint != 0)`): re-read the live
+    // slot AFTER `ApplyCoating`, which may have emptied the last item to air.
+    let paint = registry::get(slot.get(app).kind).map_or(0, |d| d.paint) as u8;
     if paint != 0 {
         wrote |= apply_paint(app, tx, ty, wall, slot, paint);
     }
@@ -846,6 +847,38 @@ mod tests {
             .filter(|d| d.active && d.dust_type == 143 && d.color == glow)
             .count();
         assert_eq!(n, 10, "paintCoatEffect's Glow colour");
+    }
+
+    /// A05-C1019 — `Player.TryPainting` (`Player.cs:42346-42360`) passes the
+    /// live `item` reference: `ApplyCoating` empties a consumed last item
+    /// (`targetItem.SetDefaults(0)`, `:42372`/`:42385`) and the following
+    /// `if (item.paint != 0)` (`:42355`) reads the updated item. The port
+    /// must re-read the live slot after `apply_coating` instead of a
+    /// pre-coating snapshot. (No shipped `ItemDef` has both paint and
+    /// paint_coating, so this pins the source shape directly.)
+    #[test]
+    fn a5_c1019_try_painting_rereads_the_live_slot_after_coating() {
+        let src = include_str!("paint.rs").replace("\r\n", "\n");
+        let prod = src
+            .split_once("#[cfg(test)]")
+            .map_or(src.as_str(), |(production, _)| production);
+        let tail = prod
+            .split("fn try_painting(app: &mut App, tx: i32, ty: i32, wall: bool) -> bool {")
+            .nth(1)
+            .expect("try_painting present");
+        let body = &tail[..tail.find("\n}\n").expect("fn body end")];
+        let coat_call = body.find("apply_coating(app").expect("coating arm");
+        let live_read = body
+            .rfind("slot.get(app)")
+            .expect("live slot re-read");
+        assert!(
+            live_read > coat_call,
+            "the paint read comes from the live slot AFTER apply_coating"
+        );
+        assert!(
+            !body[..coat_call].contains("let paint"),
+            "no paint snapshot before the coating arm"
+        );
     }
 
     /// The scraper strips the tile paint FIRST (the `||` chain,

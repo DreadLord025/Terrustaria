@@ -14,7 +14,7 @@
 
 use super::noise::Rng;
 use crate::tile::FLAG_ACTIVE;
-use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::TILE_SOLID_TOP;
 use crate::world::World;
 
 /// `WorldGen.InWorld(int, int, int)` (`WorldGen.cs:9640-9647`): the fluff
@@ -33,7 +33,7 @@ fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
         return true;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && t.slope() == 0
         && !t.half_brick()
         && !t.inactive()
@@ -52,7 +52,7 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && ((crate::tiledata::SET_PLATFORMS.has(t.kind)
             && (t.half_brick() || matches!(t.slope(), 1 | 2)))
             || t.slope() == 0)
@@ -322,13 +322,13 @@ pub(crate) fn place_3x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
 /// overload — null reads solid; `nactive()` (active AND not
 /// actuated-inactive) + `tileSolid` + NOT `tileSolidTop` + no half brick
 /// + no slope. `CanPlaceSink` passes a Tile, so the inactive veto applies.
-fn solid_tile_t(t: Option<&crate::tile::Tile>) -> bool {
+fn solid_tile_t(world: &World, t: Option<&crate::tile::Tile>) -> bool {
     let Some(t) = t else {
         return true;
     };
     t.active()
         && !t.inactive()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -344,7 +344,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -368,7 +368,7 @@ fn can_place_sink(world: &World, x: i32, y: i32) -> bool {
             }
         }
         let floor = world.tile(x + i, y + 2);
-        if !floor.is_some_and(|t| t.active() && !t.inactive()) || !solid_tile_t(floor) {
+        if !floor.is_some_and(|t| t.active() && !t.inactive()) || !solid_tile_t(world, floor) {
             result = false;
         }
     }
@@ -418,7 +418,7 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
                     if !ceil.is_some_and(|t| {
                         t.active()
                             && !t.inactive()
-                            && TILE_SOLID.has(t.kind)
+                            && world.tile_solid_live(t.kind)
                             && !TILE_SOLID_TOP.has(t.kind)
                     }) {
                         return;
@@ -676,7 +676,7 @@ pub(crate) fn place_on_table_1x1(
         && below.is_some_and(|t| {
             t.active()
                 && !t.inactive()
-                && TILE_SOLID.has(t.kind)
+                && world.tile_solid_live(t.kind)
                 && !t.half_brick()
                 && t.slope() == 0
         });
@@ -1068,7 +1068,7 @@ pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32
         if !ceil.is_some_and(|t| {
             t.active()
                 && !t.inactive()
-                && TILE_SOLID.has(t.kind)
+                && world.tile_solid_live(t.kind)
                 && !TILE_SOLID_TOP.has(t.kind)
         }) {
             flag = false;
@@ -1387,7 +1387,7 @@ pub(crate) fn solid_tile_no_platforms(world: &World, x: i32, y: i32) -> bool {
     };
     t.active()
         && !crate::tiledata::SET_PLATFORMS.has(t.kind)
-        && (TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind))
+        && (world.tile_solid_live(t.kind) || TILE_SOLID_TOP.has(t.kind))
         && !t.inactive()
 }
 
@@ -1403,7 +1403,7 @@ pub(crate) fn solid_tile_allow_platform_top_frame(world: &World, x: i32, y: i32)
     };
     t.active()
         && (!crate::tiledata::SET_PLATFORMS.has(t.kind) || platform_proper_top_frame(t.frame_x))
-        && (TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind))
+        && (world.tile_solid_live(t.kind) || TILE_SOLID_TOP.has(t.kind))
         && !t.inactive()
 }
 
@@ -1421,7 +1421,7 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     };
     let platform = crate::tiledata::SET_PLATFORMS.has(t.kind);
     t.active()
-        && (TILE_SOLID.has(t.kind) || t.kind == 380)
+        && (world.tile_solid_live(t.kind) || t.kind == 380)
         && ((!platform && !matches!(t.slope(), 3 | 4)) || (platform && t.half_brick()))
         && !t.inactive()
 }
@@ -1437,7 +1437,7 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !t.half_brick()
         && !matches!(t.slope(), 1 | 3)
         && !crate::tiledata::SET_PLATFORMS.has(t.kind)
@@ -1452,7 +1452,7 @@ pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> boo
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !t.half_brick()
         && !matches!(t.slope(), 2 | 4)
         && !crate::tiledata::SET_PLATFORMS.has(t.kind)
@@ -2034,5 +2034,74 @@ mod tests {
             !w2.tile(19, 18).unwrap().active(),
             "the refused CreateChest leaves the tiles unwritten"
         );
+    }
+
+    /// A5 C0664 — `WorldGen.SolidTile*` and the `Place*` inline `tileSolid`
+    /// arms read the live `Main.tileSolid` (`World::tile_solid_live`), not the
+    /// boot `TILE_SOLID` table (`WorldGen.cs:70725,70880,70903,71261,11511,
+    /// 16303`): 484 boots solid but is cleared for the settle window.
+    #[test]
+    fn a5_c0664_place_helpers_read_live_tile_solid() {
+        let mut w = floor_world();
+        assert!(crate::tiledata::TILE_SOLID.has(484), "484 boots solid");
+        for x in 0..w.width {
+            let i = w.index(x, 20);
+            w.tiles[i].kind = 484;
+        }
+        assert!(solid_tile(&w, 10, 20));
+        assert!(solid_tile2(&w, 10, 20));
+        assert!(solid_tile2_tile(&w, 10, 20));
+        assert!(solid_tile_t(&w, w.tile(10, 20)));
+        assert!(solid_tile_no_platforms(&w, 10, 20));
+        assert!(solid_tile_allow_platform_top_frame(&w, 10, 20));
+        assert!(solid_tile_allow_top_slope(&w, 10, 20));
+        assert!(solid_tile_allow_left_slope(&w, 10, 20));
+        assert!(solid_tile_allow_right_slope(&w, 10, 20));
+        w.tile_solid_484 = false;
+        assert!(!solid_tile(&w, 10, 20));
+        assert!(!solid_tile2(&w, 10, 20));
+        assert!(!solid_tile2_tile(&w, 10, 20));
+        assert!(!solid_tile_t(&w, w.tile(10, 20)));
+        assert!(!solid_tile_no_platforms(&w, 10, 20));
+        assert!(!solid_tile_allow_platform_top_frame(&w, 10, 20));
+        assert!(!solid_tile_allow_top_slope(&w, 10, 20));
+        assert!(!solid_tile_allow_left_slope(&w, 10, 20));
+        assert!(!solid_tile_allow_right_slope(&w, 10, 20));
+        // `place_on_table_1x1`'s book (78) arm reads the same live slot.
+        let mut rng = Rng::from_seed(3);
+        place_on_table_1x1(&mut w, &mut rng, 10, 19, 78, 0);
+        assert!(!w.tile(10, 19).is_some_and(|t| t.active()));
+        w.tile_solid_484 = true;
+        place_on_table_1x1(&mut w, &mut rng, 10, 19, 78, 0);
+        assert!(w.tile(10, 19).is_some_and(|t| t.active() && t.kind == 78));
+        // `place_2x2` ceiling arm (95): the boot-solid / live-false ceiling
+        // refuses.
+        let ceiling_world = || {
+            let mut c = World::new("ph".into(), 60, 60);
+            for col in [9, 10] {
+                let i = c.index(col, 18);
+                c.tiles[i].flags |= FLAG_ACTIVE;
+                c.tiles[i].kind = 484;
+            }
+            c
+        };
+        let mut c = ceiling_world();
+        place_2x2(&mut c, 10, 19, 95, 0);
+        assert!(c.tile(10, 19).is_some_and(|t| t.active() && t.kind == 95));
+        let mut c = ceiling_world();
+        c.tile_solid_484 = false;
+        place_2x2(&mut c, 10, 19, 95, 0);
+        assert!(!c.tile(10, 19).is_some_and(|t| t.active()));
+        // `place_3x3` hanging ceiling arm (42 is not in the standing set).
+        let mut h = World::new("ph".into(), 60, 60);
+        let ci = h.index(10, 9);
+        h.tiles[ci].flags |= FLAG_ACTIVE;
+        h.tiles[ci].kind = 484;
+        h.tile_solid_484 = false;
+        place_3x3(&mut h, 10, 10, 42, 0);
+        assert!(!h.tile(10, 10).unwrap().active());
+        h.tile_solid_484 = true;
+        place_3x3(&mut h, 10, 10, 42, 0);
+        assert!(h.tile(10, 10).is_some_and(|t| t.active() && t.kind == 42));
     }
 }

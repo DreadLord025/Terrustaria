@@ -348,21 +348,25 @@ fn finish_flight(
                 // `:17604`/`:20456-20459` skip and hold the position while
                 // the ramp counts down.
                 p.ai[1] = 1.0;
+                // A05 C0397 — `:17602-17603`/`:17865`/`:17868` with
+                // GetCollisionParams: the collision clip uses the
+                // `(cw, ch)` box anchored at `(bx, by)` (680 → 4x4 at
+                // pos+(6,6)), exactly like the dry probe above.
                 let tc = crate::collision::tile_collision(
                     world,
-                    [p.pos.x, p.pos.y],
+                    [bx, by],
                     [p.vel.x, p.vel.y],
-                    p.w,
-                    p.h,
+                    cw,
+                    ch,
                     true,
                     true,
                 );
                 let sc = crate::collision::slope_collision(
                     world,
-                    [p.pos.x, p.pos.y],
+                    [bx, by],
                     tc.vel,
-                    p.w,
-                    p.h,
+                    cw,
+                    ch,
                     true,
                 );
                 p.pos += Vec2::new(sc.vel[0], sc.vel[1]);
@@ -385,21 +389,25 @@ fn finish_flight(
                 // The 601 `Kill()` dust census (`:73763-73779`) is owned by
                 // the deferred death-dust lane (`projectile_death_dust.rs`),
                 // which replays it once per death — no draws here.
+                // A05 C0397 — `:17602-17603`/`:17865`/`:17868` with
+                // GetCollisionParams: the collision clip uses the
+                // `(cw, ch)` box anchored at `(bx, by)` (680 → 4x4 at
+                // pos+(6,6)), exactly like the dry probe above.
                 let tc = crate::collision::tile_collision(
                     world,
-                    [p.pos.x, p.pos.y],
+                    [bx, by],
                     [p.vel.x, p.vel.y],
-                    p.w,
-                    p.h,
+                    cw,
+                    ch,
                     true,
                     true,
                 );
                 let sc = crate::collision::slope_collision(
                     world,
-                    [p.pos.x, p.pos.y],
+                    [bx, by],
                     tc.vel,
-                    p.w,
-                    p.h,
+                    cw,
+                    ch,
                     true,
                 );
                 if p.kind == CANNON_EXPLOSIVE {
@@ -791,8 +799,8 @@ pub(crate) fn step_dust(
             if let Some(d) = dust.slots_mut().get_mut(idx) {
                 d.scale *= 0.85;
                 d.velocity += p.vel * 0.85;
-                // `Color.Purple` (XNA: 160, 32, 240).
-                d.color = Color::new(160, 32, 240, 255);
+                // `Color.Purple` (XNA: 128, 0, 128).
+                d.color = Color::new(128, 0, 128, 255);
             }
         }
     }
@@ -1751,5 +1759,80 @@ mod tests {
         // Sanity: the old full box would have hit.
         assert!(crate::player::collides_rect(&w, 1604.0, 800.0, 16.0, 16.0));
         assert!(!crate::player::collides_rect(&w, 1610.0, 806.0, 4.0, 4.0));
+    }
+
+    /// A05 C0397 — the blocked-move collision clip in `finish_flight` uses
+    /// the GetCollisionParams box (680: 4x4 at pos+(6,6)), like the dry
+    /// probe, not the full 16x16 rect at pos.
+    #[test]
+    fn a5_c0397_blocked_move_clip_uses_collision_params_box() {
+        let mut w = air();
+        // Tile (101, 50) spans px 1616..1632 x 800..816.
+        let i = w.index(101, 50);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = shot(BALLISTA_SHOT);
+        p.vel = Vec2::new(12.0, 0.0);
+        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
+        assert!(!p.active, "the blocked 680 dies");
+        // Reference: the clip evaluated with the GetCollisionParams box
+        // (4x4 at pos+(6,6) = (1606,806)).
+        let tc = crate::collision::tile_collision(&w, [1606.0, 806.0], [12.0, 0.0], 4.0, 4.0, true, true);
+        let sc = crate::collision::slope_collision(&w, [1606.0, 806.0], tc.vel, 4.0, 4.0, true);
+        let dx = sc.vel[0];
+        // The old full 16x16 box at pos clips earlier.
+        let otc = crate::collision::tile_collision(&w, [1600.0, 800.0], [12.0, 0.0], 16.0, 16.0, true, true);
+        let osc = crate::collision::slope_collision(&w, [1600.0, 800.0], otc.vel, 16.0, 16.0, true);
+        assert!(dx > osc.vel[0], "the 4x4 box advances further before the clip");
+        // position += clipped twice (death tick + trailing UpdatePosition).
+        assert!(
+            (p.pos.x - (1600.0 + 2.0 * dx)).abs() < 1e-3,
+            "clipped death position {} vs {}",
+            p.pos.x,
+            1600.0 + 2.0 * dx
+        );
+        assert!((p.pos.y - 800.0).abs() < 1e-3);
+    }
+
+    struct ZeroRng;
+    impl DropRng for ZeroRng {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    /// C0898 — `:57493` `dust18.color = Color.Purple` is XNA `(128,0,128)`,
+    /// not X11 `(160,32,240)`.
+    #[test]
+    fn a5_c0898_betsy_old_pos_dust_uses_xna_purple() {
+        let w = air();
+        let mut p = shot(BETSY_FIREBALL);
+        p.old_pos[9] = Vec2::new(1500.0, 700.0);
+        let mut pool = DustPool::new();
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(3200.0, 3200.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = ZeroRng;
+        step_dust(&mut p, &w, None, &mut rng, &[], &[], &mut pool, &ctx);
+        let purple = Color::new(128, 0, 128, 255);
+        let wrong = Color::new(160, 32, 240, 255);
+        assert!(
+            pool.slots()
+                .iter()
+                .any(|d| d.active && d.dust_type == 55 && d.color == purple),
+            "oldPos[9] trail dust 55 carries XNA Color.Purple (128,0,128)"
+        );
+        assert!(
+            !pool.slots().iter().any(|d| d.active && d.color == wrong),
+            "must not carry X11 purple (160,32,240)"
+        );
     }
 }

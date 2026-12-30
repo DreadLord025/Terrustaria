@@ -3619,13 +3619,14 @@ impl App {
         let mouse = self.mouse_held();
         let Some(m) = self.map.as_mut() else { return };
         let step = 16.0 / m.scale;
-        let binds = self.keybinds.clone();
-        let map_binds = self.map_binds.clone();
+        let binds = &self.keybinds;
+        let map_binds = &self.map_binds;
+        let keys = &self.keys;
         // The pan rows are the movement binds (`Main.cUp`..`Main.cRight`,
         // `Main.cs:2161-2167`) and nothing else: the C# has no arrow-key
         // pan (`Player.cs:24950-24971`).
         let held = |action: crate::input_map::Action| {
-            crate::input_map::is_bound_hold(&binds, action, self.keys.iter(), mouse)
+            crate::input_map::is_bound_hold(binds, action, keys.iter(), mouse)
         };
         // `Player.cs:24950-24971`: each held movement row pans the map AND
         // cancels an armed pylon pan target (`PanTargetMapFullscreen =
@@ -3653,14 +3654,14 @@ impl App {
         // keyboard scan, `PlayerInput.cs:1521`; c2220).
         if crate::input_map::bind_name_held(
             map_binds[crate::input_map::MapAction::ZoomIn.index()].as_str(),
-            self.keys.iter(),
+            keys.iter(),
             mouse,
         ) {
             m.scale = map::map_key_scale(m.scale, true);
         }
         if crate::input_map::bind_name_held(
             map_binds[crate::input_map::MapAction::ZoomOut.index()].as_str(),
-            self.keys.iter(),
+            keys.iter(),
             mouse,
         ) {
             m.scale = map::map_key_scale(m.scale, false);
@@ -3743,7 +3744,8 @@ impl App {
         }
         let (sw, sh) = self.screen_size();
         let mouse = self.mouse_held();
-        let map_binds = self.map_binds.clone();
+        let map_binds = &self.map_binds;
+        let keys = &self.keys;
         // `PlayerInput.cs:1516-1519`: while `WritingText` (a search bar owns
         // the keyboard) the pressed keyboard list is cleared before the
         // triggers are built — only the tracked mouse keys still scan.
@@ -3751,7 +3753,7 @@ impl App {
         let held = |action: crate::input_map::MapAction| {
             crate::input_map::bind_name_held(
                 map_binds[action.index()].as_str(),
-                self.keys.iter().take(key_limit),
+                keys.iter().take(key_limit),
                 mouse,
             )
         };
@@ -3826,7 +3828,8 @@ impl App {
             return;
         }
         let mouse = self.mouse_held();
-        let map_binds = self.map_binds.clone();
+        let map_binds = &self.map_binds;
+        let keys = &self.keys;
         // `PlayerInput.cs:1516-1519`: `WritingText` clears the pressed
         // keyboard list; the held Tab then reads false and the else arm
         // re-arms the release latch exactly like the C#.
@@ -3834,7 +3837,7 @@ impl App {
         let bound = |action: crate::input_map::MapAction| {
             crate::input_map::bind_name_held(
                 map_binds[action.index()].as_str(),
-                self.keys.iter().take(key_limit),
+                keys.iter().take(key_limit),
                 mouse,
             )
         };
@@ -3913,23 +3916,25 @@ impl App {
         } else {
             crate::input_profiles::InputMode::Keyboard
         };
-        let (zoom_in_binds, zoom_out_binds) = {
-            let profile = self.ingame_options.controls.registry.current();
-            (
-                profile.keys(profile_mode, "ViewZoomIn").to_vec(),
-                profile.keys(profile_mode, "ViewZoomOut").to_vec(),
-            )
-        };
         let writing_text = self.text_input_active() || self.menu_front_writing_text();
         let key_limit = if writing_text { 0 } else { usize::MAX };
-        let held = |binds: &[String]| {
-            let mouse = self.mouse_held();
-            binds.iter().any(|name| {
-                crate::input_map::bind_name_held(name, self.keys.iter().take(key_limit), mouse)
-            })
+        let mouse = self.mouse_held();
+        let (zoom_in, zoom_out) = {
+            let profile = self.ingame_options.controls.registry.current();
+            let held = |binds: &[String]| {
+                binds.iter().any(|name| {
+                    crate::input_map::bind_name_held(
+                        name,
+                        self.keys.iter().take(key_limit),
+                        mouse,
+                    )
+                })
+            };
+            (
+                held(profile.keys(profile_mode, "ViewZoomIn")),
+                held(profile.keys(profile_mode, "ViewZoomOut")),
+            )
         };
-        let zoom_in = held(&zoom_in_binds);
-        let zoom_out = held(&zoom_out_binds);
         let mut changed = false;
         if zoom_in {
             self.zoom = (self.zoom + 0.02).clamp(1.0, 2.0);
@@ -4959,6 +4964,20 @@ impl App {
         for (slot, &(kind, stack, prefix)) in self.inventory.iter_mut().zip(file.inventory.iter()) {
             *slot = plr_inventory_slot(kind, stack, prefix);
         }
+        // `SetPlayerDataToOutOfClassFields` (`Player.cs:55711-55736`): the four
+        // `.plr` temp slots restore the live out-of-class slots (`Main.mouseItem`,
+        // `CreativeMenu` slot 0 / `journey.sacrifice`, `Main.guideItem`,
+        // `Main.reforgeItem`), so a Multiplayer Join / CharPlay hydration matches
+        // `App::new` and the next save does not erase the saved items.
+        let temp = |i: usize| {
+            file.temp_slots[i].map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p))
+        };
+        self.mouse_item = temp(0);
+        self.mouse_favorited = false;
+        self.journey.sacrifice = temp(1);
+        self.guide_item = temp(2);
+        self.reforge_slot = temp(3);
+        self.reforge_favorite = false;
         let mut file_share_flags = 0u32;
         for (i, (slot, &(kind, prefix, favorited))) in self
             .equip
@@ -11335,11 +11354,22 @@ impl App {
     /// tile/wall sheet repack lags one frame").
     pub(crate) fn ensure_world_sheets(&mut self) {
         let mut needed = false;
+        // Kinds newly negative-cached by THIS call; rolled back on every
+        // failure arm below so a transient repack error is retried next frame
+        // instead of permanently suppressing the kinds (C0696).
+        let mut added_tiles: Vec<u16> = Vec::new();
+        let mut added_walls: Vec<u16> = Vec::new();
         for &kind in &self.lookups.missing_tiles {
-            needed |= self.requested_tile_sheets.insert(kind);
+            if self.requested_tile_sheets.insert(kind) {
+                added_tiles.push(kind);
+                needed = true;
+            }
         }
         for &wall in &self.lookups.missing_walls {
-            needed |= self.requested_wall_sheets.insert(wall);
+            if self.requested_wall_sheets.insert(wall) {
+                added_walls.push(wall);
+                needed = true;
+            }
         }
         if !needed {
             // Drop the repeated misses so the draw's set stays small.
@@ -11349,9 +11379,21 @@ impl App {
         }
         // Headless tests / captures have no renderer texture to replace.
         if self.gpu.is_none() {
+            for kind in added_tiles {
+                self.requested_tile_sheets.remove(&kind);
+            }
+            for wall in added_walls {
+                self.requested_wall_sheets.remove(&wall);
+            }
             return;
         }
         let Some(content) = assets::content_dir() else {
+            for kind in added_tiles {
+                self.requested_tile_sheets.remove(&kind);
+            }
+            for wall in added_walls {
+                self.requested_wall_sheets.remove(&wall);
+            }
             return;
         };
         let mut static_cache = self.static_sheets.take();
@@ -11367,6 +11409,14 @@ impl App {
         self.static_sheets = static_cache;
         self.fonts_cache = fonts_cache;
         let Ok((atlas, new_font_atlas, lookups, atlas_stats)) = built else {
+            // Roll back this call's negative-cache entries: a failed repack
+            // must be retried for the same kinds on the next frame.
+            for kind in added_tiles {
+                self.requested_tile_sheets.remove(&kind);
+            }
+            for wall in added_walls {
+                self.requested_wall_sheets.remove(&wall);
+            }
             log::warn!("l8-assets: the lazy world-sheet repack failed");
             return;
         };
@@ -16322,6 +16372,71 @@ mod f616_audit3_tests {
             "Copper Shortsword is prefixable; 65 passes TryGetPrefixStatMultipliers (:558)"
         );
     }
+
+    /// fix7 c0198 — `apply_loaded_character` restores the four `.plr` temp slots
+    /// (`SetPlayerDataToOutOfClassFields`, `Player.cs:55711-55736`), so an MP
+    /// Join / CharPlay hydration does not leave cursor/sacrifice/guide/reforge
+    /// empty for the next save to overwrite.
+    #[test]
+    fn a5_c0198_apply_loaded_character_restores_temp_slots() {
+        let _env = super::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(content) = find_content_dir() else {
+            eprintln!("no assets/Content junction: skipping the c0198 temp-slot test");
+            return;
+        };
+        assets::set_content_dir(content.clone());
+        let dir = crate::test_world_helpers::test_scratch("a5-c0198-temp-slots");
+        let path = dir.join("Temps.trwld");
+        let mut w = World::new("Temps".into(), 64, 64);
+        w.compute_column_surface();
+        save::save(&path, &w, &save::WorldSide::default()).unwrap();
+        let plr = dir.join("Temps.plr");
+        crate::player_file::write_player_file(
+            &plr,
+            &crate::player_file::PlayerFileWrite {
+                name: "Temps".into(),
+                temp_slots: [
+                    Some((3507, 1, 0)),
+                    Some((1, 5, 0)),
+                    Some((2, 7, 0)),
+                    Some((4, 1, 0)),
+                ],
+                ..Default::default()
+            },
+        )
+        .expect("the .plr writes");
+        let (mut world, sections) = load_world(&path).unwrap();
+        let (atlas, font_atlas, lookups, stats) = build_atlas_reusing_static(
+            &mut world,
+            &content.join("Images"),
+            &mut None,
+            &mut None,
+        )
+        .expect("boot atlas");
+        let mut app = App::new(
+            settings::Settings::default(),
+            world,
+            sections,
+            path.clone(),
+            atlas,
+            font_atlas,
+            lookups,
+            stats,
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        app.mouse_favorited = true;
+        app.reforge_favorite = true;
+        app.apply_loaded_character(&crate::player_file::read_player_file(&plr).unwrap());
+        assert_eq!(app.mouse_item, super::plr_inventory_slot(3507, 1, 0));
+        assert_eq!(app.journey.sacrifice, super::plr_inventory_slot(1, 5, 0));
+        assert_eq!(app.guide_item, super::plr_inventory_slot(2, 7, 0));
+        assert_eq!(app.reforge_slot, super::plr_inventory_slot(4, 1, 0));
+        assert!(!app.mouse_favorited, "C# assigns a fresh Item (favorited false)");
+        assert!(!app.reforge_favorite, "C# assigns a fresh Item (favorited false)");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
 }
 
 /// A09-0053/A09-0055/A09-0056/A09-0057 — audit-09 MED/LOW wave fix6, M487.
@@ -17419,5 +17534,71 @@ mod a09_m529_tests {
             set < cloud,
             "world_seed is updated right after the registry lands back"
         );
+    }
+}
+
+/// AUDIT-5 low-b07 — C0696 / C0697 (low-11).
+#[cfg(test)]
+mod a5_b07_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// C0696 — a failed/headless lazy world-sheet repack must not leave the
+    /// attempted kinds in `requested_*`; otherwise the next `ensure_world_sheets`
+    /// sees `insert() == false`, clears the misses and never retries.
+    #[test]
+    fn a5_c0696_failed_repack_rolls_back_requested_sheets() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.lookups.missing_tiles.insert(65000);
+        app.lookups.missing_walls.insert(65001);
+        app.ensure_world_sheets();
+        assert!(
+            !app.requested_tile_sheets.contains(&65000),
+            "an unbuilt tile kind must stay retryable"
+        );
+        assert!(
+            !app.requested_wall_sheets.contains(&65001),
+            "an unbuilt wall kind must stay retryable"
+        );
+        // The miss survives the failed attempt so the next frame retries it.
+        assert!(app.lookups.missing_tiles.contains(&65000));
+        assert!(app.lookups.missing_walls.contains(&65001));
+
+        let src = include_str!("mod.rs");
+        let fn_at = src
+            .find("pub(crate) fn ensure_world_sheets(&mut self)")
+            .expect("ensure_world_sheets");
+        let body = &src[fn_at..];
+        let err_at = body
+            .find("the lazy world-sheet repack failed")
+            .expect("failure arm");
+        let before_err = &body[..err_at];
+        assert!(
+            before_err.matches("self.requested_tile_sheets.remove").count() >= 2
+                && before_err.matches("self.requested_wall_sheets.remove").count() >= 2,
+            "all three failure arms roll back the attempted kinds"
+        );
+    }
+
+    /// C0697 — the per-tick map/zoom key readers borrow `self.keybinds` /
+    /// `self.map_binds` / the active profile in place instead of cloning the
+    /// String tables or `.to_vec()`ing the zoom rows every tick.
+    #[test]
+    fn a5_c0697_per_tick_map_key_readers_do_not_clone_tables() {
+        let src = include_str!("mod.rs");
+        for (name, next) in [
+            ("pub(crate) fn update_map_input(&mut self)", "\n    /// "),
+            ("pub(crate) fn update_minimap_zoom_keys(&mut self)", "\n    /// "),
+            ("pub(crate) fn update_map_style_keys(&mut self)", "\n    /// "),
+            ("pub(crate) fn update_view_zoom_keys(&mut self)", "\n    /// "),
+        ] {
+            let start = src.find(name).unwrap_or_else(|| panic!("missing {name}"));
+            let rest = &src[start..];
+            let end = rest.find(next).unwrap_or(rest.len());
+            let body = &rest[..end];
+            assert!(!body.contains("self.map_binds.clone()"), "{name} clones map_binds");
+            assert!(!body.contains("self.keybinds.clone()"), "{name} clones keybinds");
+            assert!(!body.contains(".to_vec()"), "{name} copies zoom binds");
+        }
     }
 }

@@ -516,62 +516,44 @@ impl DustPool {
                 self.slots[i].lit = false;
                 continue;
             }
-            let mut dust = self.slots[i];
-            if !dust.active {
+            if !self.slots[i].active {
                 // Dead slot: no UpdateDust body this tick, so no light arm.
+                // C1089: checked before any struct copy so the 6000-slot scan
+                // touches inactive slots in place.
                 self.slots[i].lit = false;
                 continue;
             }
             // `:441` — this slot ran the body: its light arm fires this tick
             // even if the body later sets `active = false` (the C# shape).
-            dust.lit = true;
             // `:448` — the running pressure (the spawn cull/bands read it).
             d_count += 1.0;
-            if dust.scale > 10.0 {
-                dust.active = false;
+            if children.is_none() {
+                // C1089: the common `UpdateDust` pass borrows the live slot in
+                // place (the C# `Dust dust = Main.dust[i]` is a reference); no
+                // ~200-byte struct copy per active slot. Only the spawning path
+                // below still snapshots the slot, because its inline `NewDust`
+                // borrows the whole pool.
+                let dust = &mut self.slots[i];
+                let matched = Self::update_slot_pre(
+                    dust,
+                    rng,
+                    &mut type_arm,
+                    child_safety_on,
+                    &mut self.lava_bubbles,
+                    &mut child_requests,
+                );
+                Self::update_slot_tail(dust, matched, bottom, d_count);
+                continue;
             }
-            if dust.first_frame && child_safety_on && ChildSafety::dangerous_dust(dust.dust_type) {
-                if rng.next_max(2) == 0 {
-                    dust.first_frame = false;
-                    dust.dust_type = 16;
-                    dust.scale = rng.next_float() * 1.6 + 0.3;
-                    dust.color = Color::TRANSPARENT;
-                    dust.frame_x = 10 * dust.dust_type;
-                    dust.frame_y = 10 * rng.next_max(3);
-                    let num2 = dust.dust_type / 100;
-                    dust.frame_x -= 1000 * num2;
-                    dust.frame_y += 30 * num2;
-                    dust.no_gravity = true;
-                } else {
-                    dust.active = false;
-                }
-            }
-            // `:475-480` — the 299/300/301/305 pre-move shrink+lift, BEFORE
-            // the move (the W4-d50 wiring; `dust_physics::pre_move` owns the
-            // statements, research/69 §4 — the skeleton lacked them).
-            crate::dust_physics::pre_move(&mut dust);
-            // `:481-484` — the lava-bubble budget: every live type-35 slot
-            // increments the static BEFORE the move (the C# order). The
-            // head reset (`:435`) above zeroes it each pass; the draw-path
-            // `Dust.lavaBubbles < 200` gate (`Main.cs:59398`, the retro
-            // lava-bubble pair, W4-g13) reads the running total. No RNG draw.
-            // CANONICAL increment — d50's `pre_move` 35 arm is stripped
-            // (research/69 §4 strip-contract): exactly one per live 35.
-            if dust.dust_type == 35 {
-                self.lava_bubbles += 1;
-            }
-            // `:485` — the move.
-            dust.position += dust.velocity;
-            // `:486-2411` — the per-type chain + its standalone arms: the
-            // hook is `dust_physics::type_chain` (the W4-d50 wiring); it
-            // returns true when a SECOND-chain arm matched, because the
-            // generic gravity tail below is the chain's final `else if`
-            // (`:2412`) and must not run when an arm did.
-            let matched = type_arm(&mut dust, rng, &mut child_requests);
-            // `Dust.cs:1158-1163` (and the 159/164/173/160/162 siblings): the
-            // child `NewDust` runs HERE, at the triggering slot — its `:102`
-            // cull reads the live `Dust.dCount` and its spawn block draws at
-            // this stream position, not after the pass.
+            let mut dust = self.slots[i];
+            let matched = Self::update_slot_pre(
+                &mut dust,
+                rng,
+                &mut type_arm,
+                child_safety_on,
+                &mut self.lava_bubbles,
+                &mut child_requests,
+            );
             if let Some((spawn_ctx, world)) = children {
                 // `Dust.cs:441` — `Dust dust = Main.dust[i]` is a REFERENCE:
                 // the body's writes so far (including the `scale > 10` /
@@ -633,53 +615,7 @@ impl DustPool {
                     dust = self.slots[i];
                 }
             }
-            if !matched && dust.dust_type != 304 && dust.no_gravity {
-                // `:2412-2419` — the no-gravity drift; `fadeIn` gates the scale.
-                dust.velocity *= 0.92;
-                if dust.fade_in == 0.0 {
-                    dust.scale -= 0.04;
-                }
-            }
-            if dust.position.y > bottom {
-                dust.active = false;
-            }
-            // `:2424-2444` — the `==` dCount nibbles (dead: dCount is integral,
-            // see the method doc). Transcribed verbatim.
-            if d_count == 0.5 {
-                dust.scale -= 0.001;
-            }
-            if d_count == 0.6 {
-                dust.scale -= 0.0025;
-            }
-            if d_count == 0.7 {
-                dust.scale -= 0.005;
-            }
-            if d_count == 0.8 {
-                dust.scale -= 0.01;
-            }
-            if d_count == 0.9 {
-                dust.scale -= 0.02;
-            }
-            // `:2445-2464` — the `num86` scale floor (same dead `==` form).
-            let mut num86 = 0.1f32;
-            if d_count == 0.5 {
-                num86 = 0.11;
-            }
-            if d_count == 0.6 {
-                num86 = 0.13;
-            }
-            if d_count == 0.7 {
-                num86 = 0.16;
-            }
-            if d_count == 0.8 {
-                num86 = 0.22;
-            }
-            if d_count == 0.9 {
-                num86 = 0.25;
-            }
-            if dust.scale < num86 {
-                dust.active = false;
-            }
+            Self::update_slot_tail(&mut dust, matched, bottom, d_count);
             self.slots[i] = dust;
         }
         // `:2475-2499` — the recompute ladder over the (never-incremented)
@@ -699,6 +635,128 @@ impl DustPool {
             d_count = 0.0;
         }
         self.d_count = d_count;
+    }
+
+    /// The `Dust.UpdateDust` slot body up to the hook: the `scale > 10` kill,
+    /// the ChildSafety firstFrame re-type (`Dust.cs:453-474`, C0647 clears
+    /// `shader`/`customData`), the pre-move shrink+lift, the type-35
+    /// `lavaBubbles` increment, the move and the hook call. Returns the hook's
+    /// `matched` flag for the gravity tail.
+    fn update_slot_pre<R: DustRng, F: FnMut(&mut Dust, &mut R, &mut Vec<DustChildSpawn>) -> bool>(
+        dust: &mut Dust,
+        rng: &mut R,
+        type_arm: &mut F,
+        child_safety_on: bool,
+        lava_bubbles: &mut i32,
+        child_requests: &mut Vec<DustChildSpawn>,
+    ) -> bool {
+        dust.lit = true;
+        if dust.scale > 10.0 {
+            dust.active = false;
+        }
+        if dust.first_frame && child_safety_on && ChildSafety::dangerous_dust(dust.dust_type) {
+            if rng.next_max(2) == 0 {
+                dust.first_frame = false;
+                dust.dust_type = 16;
+                dust.scale = rng.next_float() * 1.6 + 0.3;
+                dust.color = Color::TRANSPARENT;
+                dust.frame_x = 10 * dust.dust_type;
+                dust.frame_y = 10 * rng.next_max(3);
+                // `Dust.cs:463-464`: `dust.shader = null; dust.customData = null;`
+                // — the re-typed slot drops the old occupant's shader and tags
+                // (C0647), matching the spawn reset (`:183-184`).
+                dust.shader = 0;
+                dust.custom_color = None;
+                dust.custom_npc = None;
+                dust.custom_vec = None;
+                dust.custom_int = None;
+                dust.custom_float = None;
+                dust.custom_player = false;
+                dust.custom_projectile = None;
+                let num2 = dust.dust_type / 100;
+                dust.frame_x -= 1000 * num2;
+                dust.frame_y += 30 * num2;
+                dust.no_gravity = true;
+            } else {
+                dust.active = false;
+            }
+        }
+        // `:475-480` — the 299/300/301/305 pre-move shrink+lift, BEFORE the
+        // move (the W4-d50 wiring; `dust_physics::pre_move` owns the
+        // statements, research/69 §4 — the skeleton lacked them).
+        crate::dust_physics::pre_move(dust);
+        // `:481-484` — the lava-bubble budget: every live type-35 slot
+        // increments the static BEFORE the move (the C# order). The head reset
+        // (`:435`) above zeroes it each pass; the draw-path
+        // `Dust.lavaBubbles < 200` gate (`Main.cs:59398`, the retro
+        // lava-bubble pair, W4-g13) reads the running total. No RNG draw.
+        // CANONICAL increment — d50's `pre_move` 35 arm is stripped
+        // (research/69 §4 strip-contract): exactly one per live 35.
+        if dust.dust_type == 35 {
+            *lava_bubbles += 1;
+        }
+        // `:485` — the move.
+        dust.position += dust.velocity;
+        // `:486-2411` — the per-type chain + its standalone arms: the hook is
+        // `dust_physics::type_chain` (the W4-d50 wiring); it returns true when
+        // a SECOND-chain arm matched, because the generic gravity tail below
+        // is the chain's final `else if` (`:2412`) and must not run when an arm
+        // did.
+        type_arm(dust, rng, child_requests)
+    }
+
+    /// The `Dust.UpdateDust` tail after the hook / inline children: the
+    /// gravity/no-gravity drift (`:2412-2419`), the screen-bottom kill
+    /// (`:2420-2423`), the dead `== dCount` nibbles (`:2424-2444`) and the
+    /// `num86` scale-floor kill (`:2445-2468`).
+    fn update_slot_tail(dust: &mut Dust, matched: bool, bottom: f32, d_count: f32) {
+        if !matched && dust.dust_type != 304 && dust.no_gravity {
+            // `:2412-2419` — the no-gravity drift; `fadeIn` gates the scale.
+            dust.velocity *= 0.92;
+            if dust.fade_in == 0.0 {
+                dust.scale -= 0.04;
+            }
+        }
+        if dust.position.y > bottom {
+            dust.active = false;
+        }
+        // `:2424-2444` — the `==` dCount nibbles (dead: dCount is integral,
+        // see the method doc). Transcribed verbatim.
+        if d_count == 0.5 {
+            dust.scale -= 0.001;
+        }
+        if d_count == 0.6 {
+            dust.scale -= 0.0025;
+        }
+        if d_count == 0.7 {
+            dust.scale -= 0.005;
+        }
+        if d_count == 0.8 {
+            dust.scale -= 0.01;
+        }
+        if d_count == 0.9 {
+            dust.scale -= 0.02;
+        }
+        // `:2445-2464` — the `num86` scale floor (same dead `==` form).
+        let mut num86 = 0.1f32;
+        if d_count == 0.5 {
+            num86 = 0.11;
+        }
+        if d_count == 0.6 {
+            num86 = 0.13;
+        }
+        if d_count == 0.7 {
+            num86 = 0.16;
+        }
+        if d_count == 0.8 {
+            num86 = 0.22;
+        }
+        if d_count == 0.9 {
+            num86 = 0.25;
+        }
+        if dust.scale < num86 {
+            dust.active = false;
+        }
     }
 
     /// `Dust.NewDust`'s pre-loop guard chain and off-screen cull
@@ -3039,5 +3097,78 @@ pub(crate) mod tests {
             child.scale
         );
         assert!(!pool.slot(1).active, "no child landed in the next slot");
+    }
+
+    /// C0647: the ChildSafety firstFrame re-type (`Dust.cs:453-474`) clears
+    /// `shader` and every `customData` tag (`:463-464`) before re-typing a
+    /// dangerous dust to 16. Seed 1's first `Next(2)` is 0, so the re-type arm
+    /// runs.
+    #[test]
+    fn a5_c0647_child_safety_retype_clears_shader_and_custom_data() {
+        let mut pool = new_pool();
+        pool.child_safety.disabled = false;
+        {
+            let s = pool.slot_mut(0);
+            s.active = true;
+            s.first_frame = true;
+            s.dust_type = 5;
+            s.position = Vec2::new(100.0, 200.0);
+            s.velocity = Vec2::new(0.0, 0.0);
+            s.scale = 1.0;
+            s.shader = 2870;
+            s.custom_color = Some(Color::new(1, 2, 3, 4));
+            s.custom_npc = Some(0);
+            s.custom_vec = Some(Vec2::new(1.0, 2.0));
+            s.custom_int = Some(1);
+            s.custom_float = Some(2.0);
+            s.custom_player = true;
+            s.custom_projectile = Some(0);
+        }
+        let mut rng = UnifiedRandom::new(1);
+        let t = uctx(6000);
+        tick(&mut pool, &mut rng, &t);
+        let d = pool.slot(0);
+        assert_eq!(d.dust_type, 16, "seed 1 retypes the dangerous dust");
+        assert_eq!(d.shader, 0, "Dust.cs:463 dust.shader = null");
+        assert_eq!(d.custom_color, None, "Dust.cs:464 customData = null");
+        assert_eq!(d.custom_npc, None);
+        assert_eq!(d.custom_vec, None);
+        assert_eq!(d.custom_int, None);
+        assert_eq!(d.custom_float, None);
+        assert!(!d.custom_player);
+        assert_eq!(d.custom_projectile, None);
+    }
+
+    /// C1089: the plain `UpdateDust` path borrows the live slot in place (no
+    /// `Dust` struct copy per active slot), and the inactive check precedes the
+    /// child-path snapshot so dead slots are not copied at all.
+    #[test]
+    fn a5_c1089_update_dust_borrows_slot_in_place() {
+        let src = include_str!("particles.rs").replace("\r\n", "\n");
+        let at = src.find("fn update_dust_impl").expect("update_dust_impl");
+        let end = src[at..]
+            .find("fn update_slot_pre")
+            .map(|i| at + i)
+            .expect("update_slot_pre follows");
+        let body = &src[at..end];
+        assert!(
+            body.contains("let dust = &mut self.slots[i];"),
+            "the plain path must borrow the slot in place"
+        );
+        let inactive = body
+            .find("if !self.slots[i].active")
+            .expect("the inactive fast path");
+        let copy = body
+            .find("let mut dust = self.slots[i];")
+            .expect("the child-path snapshot remains");
+        assert!(
+            inactive < copy,
+            "inactive slots are skipped before any struct copy"
+        );
+        assert_eq!(
+            body.matches("let mut dust = self.slots[i];").count(),
+            1,
+            "only the spawning path snapshots the slot"
+        );
     }
 }

@@ -179,13 +179,24 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
 /// SkeletonCommando 293, the five spider walk forms 163/164/236/239/530,
 /// Lihzahrd 198 / LihzahrdCrawler 199) `- the kinds with their own arm in
 /// update_kind_ai` (zombie family, frost, martians, shooters, ...).
-/// Unported per-type arms this stand-in does NOT reproduce: Clown 109
-/// grenade, Nailhead 463 volley, Medusa 480 petrify, Butcher 460 per-tick
-/// knockBackResist, ThePossessed 469 wall-dash, Fritz 462, GraniteGolem
-/// 482 wind-up, Psycho 466 statue alpha, ChaosElemental 120 warp, IceGolem
-/// 243 shots, Eyezor 251 shots, the shooter block (110/449-452/468/481/
-/// 498-506), BoneLee 287 dash, MushiLadybug 258 steer/hop, Gnome 624
-/// turn-to-stone, ZombieMerman 586, CreatureFromTheDeep 461 swim.
+/// A02-0005 (audit 5 c0316) — the per-type arms of `AI_003_Fighters` now
+/// ported into `fighter_core_step` in C# order:
+/// - `fighter_pre_chase_arms` (`:56541-58013`, before the chase gate):
+///   Psycho 466 statue alpha, Granite Golem 482 i-frame wind-up,
+///   Nailhead 463 498 volley, Butcher 460 per-tick knockBackResist,
+///   The Possessed 469 wall dash, Fritz 462 counter-drift kick;
+/// - `fighter_post_ladder_arms` (`:59118-59673`, after the ladder):
+///   Mushi Ladybug 258 steer/hop, Ice Golem 243 257 shots, Eyezor 251
+///   83 shots;
+/// - BoneLee 287's 150x50 dash + rising boost live in
+///   `npc_ai_fighter_scan` (`:60957-60967`, already ported).
+///
+/// STILL on the generic walker (unported per-type arms): Clown 109
+/// grenade (needs the NPC pool for `AnyNPCs(378)`), Medusa 480 petrify
+/// (needs a player-buff request channel), the `:59759-60493` shooter
+/// block (110/449-452/468/481/498-506), Gnome 624 turn-to-stone,
+/// Creature from the Deep 461, Zombie Merman 586, Chaos Elemental 120
+/// warp/dust.
 pub(crate) fn fallback_fighter(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -311,6 +322,14 @@ pub(crate) fn fighter_core_step(
     let flag8 = crate::npc_ai_fighter_scan::fighter_flag8(t);
     // `:57797-57827` — the idle counter: the sim's pre-pass ticked it
     // (S1-E-21e); no re-tick here (the module header).
+    // A02-0005 (audit 5 c0316) — the per-type arms that sit between the
+    // head/flag8 and the chase gate in C# (`:56541-58013`). `Some(gravity_on)`
+    // = the arm `return`ed from `AI()`: skip chase/ladder/scan and run the
+    // post-AI integration only (the C# early-return shape).
+    if let Some(gravity_on) = fighter_pre_chase_arms(npc, world, player, rng) {
+        integrate_with_gravity(npc, world, gravity_on);
+        return;
+    }
     // `:58014` — the chase gate; `:58016-58046` the moan arms ride the
     // sim's PRE-SLOT head emitter (no draw HERE; its lists do name
     // claimed kinds — the module header's census).
@@ -373,7 +392,7 @@ pub(crate) fn fighter_core_step(
     // keep walking at their `ai3_walk_speed` row (the shooters' default
     // 1f) instead of standing still — the `update_zombie` stand-in shape.
     // The claimed set is all ladder-named types and stays untouched.
-    let hop_flag = match run_ladder(npc, world, pcx, pcy, player.dead) {
+    let mut hop_flag = match run_ladder(npc, world, pcx, pcy, player.dead) {
         Some(h) => h,
         None if fallback_fighter(npc.kind) => {
             npc.vx = npc.facing as f32 * npc.kind.ai3_walk_speed().unwrap_or(1.0);
@@ -381,6 +400,9 @@ pub(crate) fn fighter_core_step(
         }
         None => false,
     };
+    // A02-0005 (audit 5 c0316) — the per-type arms after the velocity
+    // ladder and before the obstacle scan (`:59118-59673`).
+    fighter_post_ladder_arms(npc, world, player, rng, &mut hop_flag);
     // `:60525-60990` — the obstacle scan tail (the ground probe, the
     // step-up, the door bash, the jump ladder), at the C#'s position:
     // after the chase/ladder arms, BEFORE the integration.
@@ -515,10 +537,417 @@ fn run_ladder(
 /// `TileCollision` contact clamp, MoveWhileWet/Dry, MoveSlopesAndStairFall).
 fn integrate(npc: &mut Npc, world: &World, _w: f32, _h: f32) {
     // I2-5 / A04: depth gravity + the full UpdateCollision port.
-    npc.integrate_town_collision(world, true, None);
+    integrate_with_gravity(npc, world, true);
+}
+
+/// The same tail with `gravity_on` — `false` mirrors the C# `noGravity`
+/// arm (The Possessed 469 dash, `NPC.cs:57953`/`:57955`).
+fn integrate_with_gravity(npc: &mut Npc, world: &World, gravity_on: bool) {
+    npc.integrate_town_collision(world, gravity_on, None);
     // The world-bottom cull (the update_zombie convention).
     if npc.y > world.height as f32 * TILE_PX + 200.0 {
         npc.hp = 0;
+    }
+}
+
+/// XNA `Vector2.Length()`: the f32 sum widened to f64 for the root.
+fn vec_len(x: f32, y: f32) -> f32 {
+    ((x * x + y * y) as f64).sqrt() as f32
+}
+
+/// XNA `Vector2.Normalize()` — UNGUARDED: a zero vector gives NaN (the
+/// style87 `normalize_xna` precedent).
+fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
+    let num = 1.0f32 / vec_len(x, y);
+    (x * num, y * num)
+}
+
+/// The shared `TargetClosest()` (`NPC.cs:58047`) over the one session
+/// player candidate.
+fn target_closest_session(npc: &mut Npc, world: &World, player: &crate::player::Player) {
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
+    crate::npc_target::target_closest(npc, world, &[cand], true, 3, 0);
+}
+
+/// `AI_003_Fighters` per-type arms between the head/flag8 and the chase
+/// gate (`NPC.cs:56541-58013`), in C# order, for the fallback roster
+/// whose branch is ported (A02-0005 / audit 5 c0316):
+/// - Psycho 466 statue alpha (`:56541-56576`);
+/// - Granite Golem 482 i-frame wind-up (`:56897-56935`);
+/// - Nailhead 463 hit-triggered 498 volley (`:57828-57895`, host only);
+/// - Butcher 460 per-tick `knockBackResist` (`:57897-57906`);
+/// - The Possessed 469 wall-adjacent dash (`:57908-57958`);
+/// - Fritz 462 grounded counter-drift kick (`:57960-57991`).
+///
+/// Returns `Some(gravity_on)` when the C# arm `return`s from `AI()` (skip
+/// the chase/ladder/scan; the post-AI integration still runs — The
+/// Possessed's dash sets `noGravity = true`, so its gravity is off).
+///
+/// NOT ported here (still on the generic walker, documented in the module
+/// header): Gnome 624, Creature from the Deep 461, Zombie Merman 586,
+/// Chaos Elemental 120 warp, Medusa 480 (needs a player-buff request
+/// channel), Clown 109 (needs the NPC pool for `AnyNPCs(378)`) and the
+/// `:59759-60493` shooter block.
+fn fighter_pre_chase_arms(
+    npc: &mut Npc,
+    world: &World,
+    player: &crate::player::Player,
+    rng: &mut tr_core::UnifiedRandom,
+) -> Option<bool> {
+    let t = npc.kind.cs_id();
+    let host = npc.buffs.net_mode != 1;
+    // `:56541-56576` — Psycho 466 (statue alpha wind-down).
+    if t == 466 {
+        let num5: i32 = 200;
+        if npc.ai[2] == 0.0 {
+            npc.alpha = num5 as u8;
+            target_closest_session(npc, world, player);
+            let (cx, cy) = npc.center();
+            let (pcx, pcy) = player.center();
+            if !player.dead && vec_len(pcx - cx, pcy - cy) < 170.0 {
+                npc.ai[2] = -16.0;
+            }
+            if npc.vx != 0.0 || npc.vy < 0.0 || npc.vy > 2.0 || npc.just_hit {
+                npc.ai[2] = -16.0;
+            }
+            return Some(true);
+        }
+        if npc.ai[2] < 0.0 {
+            if npc.alpha > 0 {
+                // `alpha -= num5 / 16` — INTEGER division (200 / 16 = 12).
+                let a = npc.alpha as i32 - num5 / 16;
+                npc.alpha = if a < 0 { 0 } else { a as u8 };
+            }
+            npc.ai[2] += 1.0;
+            if npc.ai[2] == 0.0 {
+                npc.ai[2] = 1.0;
+                npc.vx = (npc.facing * 2) as f32;
+            }
+            return Some(true);
+        }
+        npc.alpha = 0;
+    }
+    // `:56897-56935` — Granite Golem 482 (i-frame wind-up).
+    if t == 482 {
+        let num15 = 300.0f32;
+        let num16 = 120.0f32;
+        npc.dont_take_damage = false;
+        if npc.ai[2] < 0.0 {
+            npc.dont_take_damage = true;
+            npc.ai[2] += 1.0;
+            npc.vx *= 0.9;
+            if (npc.vx.abs() as f64) < 0.001 {
+                npc.vx = 0.001 * npc.facing as f32;
+            }
+            if npc.vy.abs() > 1.0 {
+                npc.ai[2] += 10.0;
+            }
+            if npc.ai[2] >= 0.0 {
+                npc.net_update = true;
+                npc.vx += npc.facing as f32 * 0.3;
+            }
+            return Some(true);
+        }
+        if npc.ai[2] < num15 {
+            if npc.just_hit {
+                npc.ai[2] += 15.0;
+            }
+            npc.ai[2] += 1.0;
+        } else if npc.vy == 0.0 {
+            npc.ai[2] = -num16;
+            npc.net_update = true;
+        }
+    }
+    // `:57828-57895` — Nailhead 463 (`Main.netMode != 1`): the hit-triggered
+    // 498 volley. The C# gathers the live players that `CanHitLine` sees
+    // (up to `num67`, shuffled when more than one); the port's core carries
+    // the one session player (the `session_candidate_for` stand-in), so the
+    // array holds it when its box is in line of sight and the shuffle is a
+    // no-op.
+    if t == 463 && host {
+        if npc.local_ai[3] > 0.0 {
+            npc.local_ai[3] -= 1.0;
+        }
+        if npc.just_hit && npc.local_ai[3] <= 0.0 && rng.next_max(3) == 0 {
+            npc.local_ai[3] = 30.0;
+            let num67 = rng.next_range(3, 6);
+            let (w, h) = npc.size();
+            let mut num68: i32 = 0;
+            if !player.dead
+                && crate::projectile::can_hit_line(
+                    world,
+                    npc.x,
+                    npc.y,
+                    w,
+                    h,
+                    player.x,
+                    player.y,
+                    player.width,
+                    player.height,
+                )
+            {
+                num68 = 1;
+            }
+            let (cx, cy) = npc.center();
+            let (pcx, pcy) = player.center();
+            let mut v20 = (-1.0f32, -1.0f32);
+            if num68 > 0 {
+                let (nx, ny) = normalize_xna(pcx - cx, pcy - cy);
+                v20 = (v20.0 + nx, v20.1 + ny);
+            }
+            let v20 = normalize_xna(v20.0, v20.1);
+            let dmg =
+                crate::npc_ai_style37::attack_damage_for_projectiles(npc.difficulty, 15.0, 25.0);
+            let shoot_y = npc.y + (w as i32 / 4) as f32;
+            for _ in 0..num67 {
+                let num76 = rng.next_range(8, 13) as f32;
+                let mut v22 = normalize_xna(
+                    rng.next_range(-100, 101) as f32,
+                    rng.next_range(-100, 101) as f32,
+                );
+                if num68 > 0 {
+                    v22 = normalize_xna(v22.0 + v20.0, v22.1 + v20.1);
+                }
+                v22 = (v22.0 * num76, v22.1 * num76);
+                if num68 > 0 {
+                    num68 -= 1;
+                    let (tx, ty) = normalize_xna(pcx - cx, pcy - cy);
+                    v22 = (tx * num76, ty * num76);
+                }
+                npc.wants_hostile_shot
+                    .push((498u16, cx, shoot_y, v22.0, v22.1, dmg));
+            }
+        }
+    }
+    // `:57897-57906` — Butcher 460: air/ground per-tick knockBackResist.
+    if t == 460 {
+        let gravity = npc.depth_gravity(world);
+        npc.kb_resist_override = Some(if npc.vy < -gravity || npc.vy > gravity {
+            0.0
+        } else {
+            crate::npc_scaling::knockback_scaled(0.25, npc.difficulty)
+        });
+    }
+    // `:57908-57958` — The Possessed 469: the wall-adjacent dash. `flag11`
+    // = a wall in the 3x3 tile window around Center (`wall > 0`).
+    if t == 469 {
+        npc.kb_resist_override = Some(if npc.ai[2] == 1.0 {
+            0.0
+        } else {
+            crate::npc_scaling::knockback_scaled(0.45, npc.difficulty)
+        });
+        let (cx, cy) = npc.center();
+        let (num77, num78) = ((cx as i32) / 16, (cy as i32) / 16);
+        let mut flag11 = false;
+        'tiles: for tx in (num77 - 1)..=(num77 + 1) {
+            for ty in (num78 - 1)..=(num78 + 1) {
+                if world.tile(tx, ty).is_some_and(|tile| tile.wall > 0) {
+                    flag11 = true;
+                    break 'tiles;
+                }
+            }
+        }
+        if npc.ai[2] == 0.0 && flag11 {
+            if npc.vy == 0.0 {
+                npc.vy = -4.6;
+                npc.vx *= 1.3;
+            } else if npc.vy > 0.0 && !player.dead {
+                npc.ai[2] = 1.0;
+            }
+        }
+        let (pcx, pcy) = player.center();
+        if flag11
+            && npc.ai[2] == 1.0
+            && !player.dead
+            && crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0)
+        {
+            let num81 = vec_len(pcx - cx, pcy - cy);
+            let (nx, ny) = normalize_xna(pcx - cx, pcy - cy);
+            let dx = nx * (4.5 + num81 / 300.0);
+            let dy = ny * (4.5 + num81 / 300.0);
+            npc.vx = (npc.vx * 29.0 + dx) / 30.0;
+            npc.vy = (npc.vy * 29.0 + dy) / 30.0;
+            npc.ai[2] = 1.0;
+            // `noGravity = true; return;`
+            return Some(false);
+        }
+        npc.ai[2] = 0.0;
+    }
+    // `:57960-57991` — Fritz 462: the 150x50 grounded counter-drift kick.
+    if t == 462 && npc.vy == 0.0 {
+        let (cx, cy) = npc.center();
+        let (pcx, pcy) = player.center();
+        if vec_len(pcx - cx, pcy - cy) < 150.0
+            && npc.vx.abs() > 3.0
+            && ((npc.vx < 0.0 && cx > pcx) || (npc.vx > 0.0 && cx < pcx))
+        {
+            npc.vx *= 1.75;
+            npc.vy -= 4.5;
+            if cy - pcy > 20.0 {
+                npc.vy -= 0.5;
+            }
+            if cy - pcy > 40.0 {
+                npc.vy -= 1.0;
+            }
+            if cy - pcy > 80.0 {
+                npc.vy -= 1.5;
+            }
+            if cy - pcy > 100.0 {
+                npc.vy -= 1.5;
+            }
+            if npc.vx.abs() > 7.0 {
+                npc.vx = if npc.vx < 0.0 { -7.0 } else { 7.0 };
+            }
+        }
+    }
+    None
+}
+
+/// `AI_003_Fighters` per-type arms after the velocity ladder and before
+/// the obstacle scan (`NPC.cs:59118-59673`), for the fallback roster
+/// (A02-0005 / audit 5 c0316):
+/// - Mushi Ladybug 258 airborne steer / grounded hop (`:59118-59146`);
+/// - Ice Golem 243 `ai[2]` fire timer + aimed 257 (`:59592-59630`);
+/// - Eyezor 251 `ai[2]` fire timer + aimed 83 (`:59631-59673`).
+fn fighter_post_ladder_arms(
+    npc: &mut Npc,
+    world: &World,
+    player: &crate::player::Player,
+    rng: &mut tr_core::UnifiedRandom,
+    hop_flag: &mut bool,
+) {
+    let t = npc.kind.cs_id();
+    let host = npc.buffs.net_mode != 1;
+    let (w, h) = npc.size();
+    let (pcx, pcy) = player.center();
+    // `:59118-59146` — Mushi Ladybug 258: the airborne steer / grounded hop.
+    if t == 258 {
+        if npc.vy != 0.0 {
+            target_closest_session(npc, world, player);
+            npc.sprite_dir = npc.facing;
+            if pcx < npc.x && npc.vx > 0.0 {
+                npc.vx *= 0.95;
+            } else if pcx > npc.x + w && npc.vx < 0.0 {
+                npc.vx *= 0.95;
+            }
+            if pcx < npc.x && npc.vx > -5.0 {
+                npc.vx -= 0.1;
+            } else if pcx > npc.x + w && npc.vx < 5.0 {
+                npc.vx += 0.1;
+            }
+        } else if pcy + 50.0 < npc.y
+            && crate::projectile::can_hit(
+                world,
+                npc.x,
+                npc.y,
+                w,
+                h,
+                player.x,
+                player.y,
+                player.width,
+                player.height,
+            )
+        {
+            *hop_flag = true;
+            npc.vy = -7.0;
+        }
+    }
+    // `:59592-59630` — Ice Golem 243: the `ai[2]` fire timer + aimed 257.
+    if t == 243 {
+        if npc.just_hit && rng.next_max(3) == 0 {
+            npc.ai[2] -= rng.next_max(30) as f32;
+        }
+        if npc.ai[2] < 0.0 {
+            npc.ai[2] = 0.0;
+        }
+        if npc.confused {
+            npc.ai[2] = 0.0;
+        }
+        npc.ai[2] += 1.0;
+        let mut num137 = rng.next_range(30, 900) as f32;
+        num137 *= npc.hp as f32 / npc.max_hp as f32;
+        num137 += 30.0;
+        let (cx, cy) = npc.center();
+        let aimed = (npc.facing > 0 && cx < pcx) || (npc.facing < 0 && cx > pcx);
+        if host
+            && npc.ai[2] >= num137
+            && npc.vy == 0.0
+            && !player.dead
+            && !player.frozen
+            && aimed
+            && crate::projectile::can_hit(
+                world,
+                npc.x,
+                npc.y,
+                w,
+                h,
+                player.x,
+                player.y,
+                player.width,
+                player.height,
+            )
+        {
+            let mut sx = npc.x + w * 0.5 + 10.0 * npc.facing as f32;
+            let sy = npc.y + 20.0;
+            let mut ax = pcx - sx + rng.next_range(-40, 41) as f32;
+            let mut ay = pcy - sy + rng.next_range(-40, 41) as f32;
+            let num140 = vec_len(ax, ay);
+            npc.net_update = true;
+            ax *= 15.0 / num140;
+            ay *= 15.0 / num140;
+            sx += ax * 3.0;
+            let sy2 = sy + ay * 3.0;
+            npc.wants_hostile_shot.push((257u16, sx, sy2, ax, ay, 32));
+            npc.ai[2] = 0.0;
+        }
+    }
+    // `:59631-59673` — Eyezor 251: the `ai[2]` fire timer + aimed 83.
+    if t == 251 {
+        if npc.just_hit {
+            npc.ai[2] -= rng.next_max(30) as f32;
+        }
+        if npc.ai[2] < 0.0 {
+            npc.ai[2] = 0.0;
+        }
+        if npc.confused {
+            npc.ai[2] = 0.0;
+        }
+        npc.ai[2] += 1.0;
+        let mut num143 = rng.next_range(60, 1800) as f32;
+        num143 *= npc.hp as f32 / npc.max_hp as f32;
+        num143 += 15.0;
+        let (cx, cy) = npc.center();
+        let flag14 = crate::npc_ai_bat::global_firing_distance_check((cx, cy), (pcx, pcy));
+        if host && npc.ai[2] >= num143 && npc.vy == 0.0 && !player.dead && !player.frozen {
+            let aimed = (npc.facing > 0 && cx < pcx) || (npc.facing < 0 && cx > pcx);
+            if aimed
+                && flag14
+                && crate::projectile::can_hit(
+                    world,
+                    npc.x,
+                    npc.y,
+                    w,
+                    h,
+                    player.x,
+                    player.y,
+                    player.width,
+                    player.height,
+                )
+            {
+                let mut sx = npc.x + w * 0.5 + 6.0 * npc.facing as f32;
+                let mut sy = npc.y + 12.0;
+                let mut ax = pcx - sx + rng.next_range(-40, 41) as f32;
+                let mut ay = pcy - sy + rng.next_range(-30, 0) as f32;
+                let num146 = vec_len(ax, ay);
+                ax *= 15.0 / num146;
+                ay *= 15.0 / num146;
+                sx += ax * 3.0;
+                sy += ay * 3.0;
+                npc.wants_hostile_shot.push((83u16, sx, sy, ax, ay, 30));
+            }
+            npc.ai[2] = 0.0;
+            npc.net_update = true;
+        }
     }
 }
 
@@ -859,6 +1288,184 @@ mod tests {
         for t in [3u16, 21, 26, 27, 28, 44, 212, 305, 326, 429, 518] {
             assert!(!can_be_busy_with_action(t), "type {t} is not listed");
         }
+    }
+
+    fn fighter_of(kind: NpcKind, tx: i32) -> Npc {
+        let mut n = Npc::new(kind, tx as f32 * TILE_PX, 440.0, 1, 0.0);
+        n.facing = 1;
+        n.sprite_dir = 1;
+        n.on_ground = true;
+        n
+    }
+
+    /// Audit 5 c0316 — the ported `AI_003_Fighters` per-type arms
+    /// (`fighter_pre_chase_arms` / `fighter_post_ladder_arms`) for the
+    /// fallback roster: each pins its C# side effect.
+    #[test]
+    fn a5_c0316_fighter_per_type_arms() {
+        let mut w = ground();
+        w.day_time = false;
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 30.0 * TILE_PX;
+        p.y = 440.0 - crate::player::HEIGHT;
+        p.dead = false;
+
+        // Butcher 460 (`NPC.cs:57897-57906`): in the gravity band the scaled
+        // 0.25 kb; outside it 0.
+        let mut b = fighter_of(NpcKind::Butcher, 20);
+        b.difficulty = 1.0;
+        fighter_core_step(&mut b, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(b.kb_resist_override, Some(0.25), "grounded Butcher kb 0.25");
+        let mut b2 = fighter_of(NpcKind::Butcher, 20);
+        b2.difficulty = 1.0;
+        b2.vy = 5.0;
+        fighter_core_step(&mut b2, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(b2.kb_resist_override, Some(0.0), "airborne Butcher kb 0");
+
+        // Fritz 462 (`:57960-57991`): the grounded close-range reverse kick.
+        // NPC at tx 21 (centre ~345), player centre ~490 → dist < 150,
+        // vx > 0 and cx < pcx.
+        let mut f = fighter_of(NpcKind::Fritz, 21);
+        f.vx = 4.0;
+        f.vy = 0.0;
+        fighter_core_step(&mut f, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert!((f.vx - 7.0).abs() < 1e-5, "Fritz 4.0 * 1.75 = 7.0 (cap): {}", f.vx);
+        assert!(
+            (f.vy - (-4.925)).abs() < 1e-4,
+            "Fritz vertical kick -4.5 - 0.5 (33 > 20) + gravity 0.075: {}",
+            f.vy
+        );
+
+        // Psycho 466 (`:56541-56576`): the statue alpha wind-down.
+        let mut ps = fighter_of(NpcKind::Psycho, 20);
+        ps.ai[2] = -2.0;
+        ps.alpha = 5;
+        ps.facing = 1;
+        fighter_core_step(&mut ps, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(ps.alpha, 0, "alpha floors at 0 (5 - 200/16)");
+        assert_eq!(ps.ai[2], -1.0, "ai[2] ticks toward 0");
+        fighter_core_step(&mut ps, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(ps.ai[2], 1.0, "-1 + 1 == 0 latches 1");
+        assert_eq!(ps.vx, 2.0, "vx = direction * 2");
+
+        // Granite Golem 482 (`:56897-56935`): wind-up transition + i-frames.
+        let mut g = fighter_of(NpcKind::GraniteGolem, 20);
+        g.ai[2] = -1.0;
+        g.dont_take_damage = false;
+        g.vx = 0.0;
+        g.vy = 0.0;
+        g.just_hit = false;
+        fighter_core_step(&mut g, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert!(g.dont_take_damage, "ai[2] < 0 is invulnerable");
+        assert!(g.net_update, "reaching 0 flags netUpdate");
+        assert!(
+            (g.vx - 0.301).abs() < 1e-6,
+            "vx = 0.001 floor then += direction * 0.3: {}",
+            g.vx
+        );
+        let mut g2 = fighter_of(NpcKind::GraniteGolem, 20);
+        g2.ai[2] = 0.0;
+        g2.dont_take_damage = true;
+        g2.just_hit = true;
+        fighter_core_step(&mut g2, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert!(!g2.dont_take_damage, "dontTakeDamage = false in the wind-up branch");
+        assert_eq!(g2.ai[2], 16.0, "justHit +15 then ++");
+
+        // The Possessed 469 (`:57908-57958`): the wall-adjacent dash.
+        let mut ww = ground();
+        ww.day_time = false;
+        // Center (329, 460) → tile window cols 19..21 rows 27..29; put a wall
+        // at (20, 27).
+        let wi = ww.index(20, 27);
+        ww.tiles[wi].wall = 1;
+        let mut t469 = fighter_of(NpcKind::ThePossessed, 20);
+        t469.ai[2] = 1.0;
+        t469.vy = 0.5;
+        t469.vx = 0.0;
+        fighter_core_step(&mut t469, &ww, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(t469.ai[2], 1.0, "the dash holds ai[2] = 1");
+        assert_eq!(t469.kb_resist_override, Some(0.0), "dashing kb 0");
+        assert!(t469.vx > 0.0, "steered toward the player: {}", t469.vx);
+        // No wall in the window: the dash does not latch (ai[2] = 0).
+        let mut t469b = fighter_of(NpcKind::ThePossessed, 25);
+        t469b.ai[2] = 1.0;
+        t469b.vy = 0.5;
+        fighter_core_step(&mut t469b, &ww, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(t469b.ai[2], 0.0, "no wall → noGravity = false; ai[2] = 0");
+
+        // Nailhead 463 (`:57828-57895`): the hit-triggered 498 volley.
+        let mut seed = 0;
+        while tr_core::UnifiedRandom::new(seed).next_max(3) != 0 {
+            seed += 1;
+        }
+        let mut nl = fighter_of(NpcKind::Nailhead, 20);
+        nl.just_hit = true;
+        nl.local_ai[3] = 0.0;
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        fighter_core_step(&mut nl, &w, &p, &mut rng);
+        assert_eq!(nl.local_ai[3], 30.0, "the 30-tick volley cooldown");
+        let shots = nl.wants_hostile_shot.len();
+        assert!((3..=5).contains(&shots), "Next(3,6) = 3..5 volleys: {shots}");
+        let dmg = crate::npc_ai_style37::attack_damage_for_projectiles(nl.difficulty, 15.0, 25.0);
+        for (kind, _, _, _, _, d) in &nl.wants_hostile_shot {
+            assert_eq!(*kind, 498);
+            assert_eq!(*d, dmg);
+        }
+        // Client (`Main.netMode != 1` gate): no latch, no volley, no draws.
+        let mut nl_c = fighter_of(NpcKind::Nailhead, 20);
+        nl_c.just_hit = true;
+        nl_c.buffs.net_mode = 1;
+        let mut rng_c = tr_core::UnifiedRandom::new(seed);
+        let pristine = rng_c.clone();
+        fighter_core_step(&mut nl_c, &w, &p, &mut rng_c);
+        assert_eq!(nl_c.local_ai[3], 0.0, "client: no cooldown latch");
+        assert!(nl_c.wants_hostile_shot.is_empty(), "client: no volley");
+        assert_eq!(rng_c, pristine, "client: no draws");
+
+        // Mushi Ladybug 258 (`:59118-59146`): the grounded hop when the
+        // player centre is 50+ px above with clear LOS.
+        let mut p_above = crate::player::Player::spawn(&w);
+        p_above.x = 480.0;
+        p_above.y = 100.0;
+        p_above.dead = false;
+        let mut mu = fighter_of(NpcKind::MushiLadybug, 20);
+        let (_, mh) = mu.size();
+        mu.y = 480.0 - mh; // bottom on the row-30 floor top
+        mu.vx = 0.0;
+        mu.vy = 0.0;
+        fighter_core_step(&mut mu, &w, &p_above, &mut tr_core::UnifiedRandom::new(0));
+        assert!(mu.vy < -6.0 && (mu.vy + 7.0).abs() < 1.0, "the -7 hop (+ gravity): {}", mu.vy);
+
+        // Ice Golem 243 (`:59592-59630`): the ai[2] fire timer → aimed 257.
+        let mut ig = fighter_of(NpcKind::IceGolem, 20);
+        ig.ai[2] = 100000.0;
+        ig.vy = 0.0;
+        ig.facing = 1;
+        fighter_core_step(&mut ig, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(ig.wants_hostile_shot.len(), 1, "one 257 shot");
+        let (kind, _, _, _, _, dmg) = ig.wants_hostile_shot[0];
+        assert_eq!(kind, 257);
+        assert_eq!(dmg, 32);
+        assert_eq!(ig.ai[2], 0.0, "the fire timer resets");
+        let mut ig_c = fighter_of(NpcKind::IceGolem, 20);
+        ig_c.ai[2] = 100000.0;
+        ig_c.vy = 0.0;
+        ig_c.facing = 1;
+        ig_c.buffs.net_mode = 1;
+        fighter_core_step(&mut ig_c, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert!(ig_c.wants_hostile_shot.is_empty(), "client: no 257 shot");
+
+        // Eyezor 251 (`:59631-59673`): the ai[2] fire timer → aimed 83.
+        let mut ez = fighter_of(NpcKind::Eyezor, 20);
+        ez.ai[2] = 100000.0;
+        ez.vy = 0.0;
+        ez.facing = 1;
+        fighter_core_step(&mut ez, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(ez.wants_hostile_shot.len(), 1, "one 83 shot");
+        let (kind, _, _, _, _, dmg) = ez.wants_hostile_shot[0];
+        assert_eq!(kind, 83);
+        assert_eq!(dmg, 30);
+        assert_eq!(ez.ai[2], 0.0, "the fire timer resets");
     }
 }
 

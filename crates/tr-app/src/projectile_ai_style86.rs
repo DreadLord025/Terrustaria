@@ -433,7 +433,7 @@ mod tests {
     fn p1_the_spoke_hitbox_and_spawner_movement_are_wired() {
         let src = include_str!("projectile.rs");
         let dp = src
-            .find("fn damage_player(")
+            .find("fn damage_player_in(")
             .expect("the player-contact entry");
         let end = src[dp..]
             .find("\n    fn ")

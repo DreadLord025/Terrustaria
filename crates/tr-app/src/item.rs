@@ -1800,15 +1800,27 @@ fn world_item_glow_frame(
         )?;
         return Some((uv, rect.width as f32, h as f32));
     }
-    let name = format!("Glow_{}", def.glow_mask);
-    if let Some([sx, sy, sw, sh]) = frame_src {
-        if sw <= 0 || sh <= 0 {
-            return None;
-        }
-        let uv = lookups.glow_uv(&name, sx, sy, sw as u32, sh as u32)?;
-        return Some((uv, sw as f32, sh as f32));
+    // A5 C0239 — reuse one name buffer per thread instead of `format!` on
+    // every glow item draw (`Lookups::glow_uv`/`glow_frame_uv` take `&str`).
+    thread_local! {
+        static GLOW_NAME_BUF: std::cell::RefCell<String> =
+            const { std::cell::RefCell::new(String::new()) };
     }
-    lookups.glow_frame_uv(&name)
+    GLOW_NAME_BUF.with(|buf| {
+        let mut name = buf.borrow_mut();
+        name.clear();
+        use std::fmt::Write as _;
+        let _ = write!(name, "Glow_{}", def.glow_mask);
+        let name = name.as_str();
+        if let Some([sx, sy, sw, sh]) = frame_src {
+            if sw <= 0 || sh <= 0 {
+                return None;
+            }
+            let uv = lookups.glow_uv(name, sx, sy, sw as u32, sh as u32)?;
+            return Some((uv, sw as f32, sh as f32));
+        }
+        lookups.glow_frame_uv(name)
+    })
 }
 
 /// `Main.DrawItem`'s frame anchor (`Main.cs:39650-39652`): `vector =
@@ -2821,9 +2833,10 @@ impl ItemDrop {
         // the `:39661-39674` shimmer fade over the resulting RGBA.
         // `Main.gFade` (the ghost items 1446/1506/1507/1543-1545,
         // `Item.cs:41437-41443`) replays the C# f32 accumulator
-        // (`Main.cs:722-726`, :19849-19869) from the app clock's tick count:
-        // 0-start ramp then the 1020-tick steady cycle (`main_g_fade`).
-        let g_fade = main_g_fade(anim_time);
+        // (`Main.cs:722-726`, :19849-19869) from the monotonic 60 Hz update
+        // tick count: 0-start ramp then the 1020-tick steady cycle. Not from
+        // `anim_time`, which wraps at 3600 s and would replay the ramp (A5 C0238).
+        let g_fade = world_item_g_fade();
         let def_alpha = registry::get(self.kind).map_or(0, |d| d.alpha);
         let lit_bytes = [
             (c[0] * 255.0) as u8,
@@ -2880,22 +2893,29 @@ impl ItemDrop {
         let mut quads = 0u32;
         let half = [vis_w * 0.5 * scale, vis_h * 0.5 * scale];
         // `Main.cs:39707-39767` — the aura echo copies, drawn BEFORE the
-        // main sprite (the offsets/tints ride `aura_echo_offsets`).
-        for (off, col4) in aura_echo_offsets(self.kind, self.age_ticks, anim_time % 3600.0) {
-            let pos = [
-                center[0] + off[0] - half[0],
-                center[1] + off[1] - half[1],
-            ];
-            r.push_sprite_origin_rot(
-                pos,
-                [vis_w * scale, vis_h * scale],
-                uv,
-                col4,
-                rot,
-                half,
-            );
-            quads += 1;
-        }
+        // main sprite (the offsets/tints ride `aura_echo_offsets_into`).
+        // A5 C0239 — the per-thread scratch Vec avoids a fresh allocation
+        // on every drop draw.
+        let gtw = anim_time % 3600.0;
+        AURA_ECHO_BUF.with(|buf| {
+            let mut echoes = buf.borrow_mut();
+            aura_echo_offsets_into(self.kind, self.age_ticks, gtw, &mut echoes);
+            for &(off, col4) in echoes.iter() {
+                let pos = [
+                    center[0] + off[0] - half[0],
+                    center[1] + off[1] - half[1],
+                ];
+                r.push_sprite_origin_rot(
+                    pos,
+                    [vis_w * scale, vis_h * scale],
+                    uv,
+                    col4,
+                    rot,
+                    half,
+                );
+                quads += 1;
+            }
+        });
         if self.kind == 4143 {
             // `:39766` — the white 128-alpha copy at the anchor, BEFORE the
             // lit main draw.
@@ -3121,11 +3141,30 @@ pub(crate) fn main_g_fade(anim_time: f32) -> u8 {
 /// wrapped `GlobalTimeWrappedHourly` seconds: `DoUpdate_AnimateVisualPlayerAura`
 /// (`Main.cs:17422`) ticks once per game update and `Main.gFade` is static
 /// state that never resets at the 3600 s wrap (A07-0233).
+///
+/// A5 C0239 — the C# `gFade` byte is updated once per update tick and read
+/// O(1) by every draw site (`Main.cs:722-726`, `:19849-19869`); replaying
+/// the 0..=2020-step f32 loop per call was a hot-path tax (ItemDrop::draw
+/// per drop/frame, UI pulses, player layers, jars). The last `(ticks, fade)`
+/// pair is memoised per thread: all draws of one frame share the same tick,
+/// so the replay runs once per tick instead of once per call. Out-of-order
+/// tick queries simple recompute the exact same byte.
+thread_local! {
+    static G_FADE_CACHE: std::cell::Cell<(i64, u8)> =
+        const { std::cell::Cell::new((i64::MIN, 0)) };
+}
+
 pub(crate) fn main_g_fade_ticks(ticks: i64) -> u8 {
     const RAMP_TICKS: i64 = 1000;
     const CYCLE_TICKS: i64 = 1020;
     if ticks <= 0 {
         return 0;
+    }
+    if let Some(fade) = G_FADE_CACHE.with(|c| {
+        let (t, fade) = c.get();
+        (t == ticks).then_some(fade)
+    }) {
+        return fade;
     }
     // Replay at most the ramp plus one full steady-state cycle; the state at
     // update 1000 equals the state at update 2020 (period 1020).
@@ -3152,7 +3191,18 @@ pub(crate) fn main_g_fade_ticks(ticks: i64) -> u8 {
             }
         }
     }
+    G_FADE_CACHE.with(|c| c.set((ticks, fade)));
     fade
+}
+
+/// The world-drop read of `Main.gFade` (`Item.cs:41443`): driven by the
+/// monotonic 60 Hz update tick (`ui::slot::item_animation_tick`, advanced once
+/// per update by `update_item_animations` like
+/// `DoUpdate_AnimateVisualPlayerAura`, `Main.cs:17422`), NOT the wrapped
+/// `anim_time` - so the hourly wall-clock wrap does not reset the ramp
+/// (A5 C0238).
+fn world_item_g_fade() -> u8 {
+    main_g_fade_ticks(crate::ui::slot::item_animation_tick() as i64)
 }
 
 /// `Main.DrawItem`'s shimmer colour fade (`Main.cs:39661-39674`; `:39654-39657`
@@ -3212,7 +3262,29 @@ pub(crate) fn mana_crystal_pulse(mouse_text_color: u8, shimmer_time: f32) -> ([f
 /// (no light). Returns (offset, colour) pairs in draw order — the caller
 /// adds the anchor and spins each copy with the main sprite's `rot`.
 /// `gtw` is `Main.GlobalTimeWrappedHourly` (`anim_time % 3600`).
+///
+/// A5 C0239 — the body is [`aura_echo_offsets_into`] over a reusable buffer.
 pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f32; 2], [f32; 4])> {
+    let mut out = Vec::new();
+    aura_echo_offsets_into(kind, age_ticks, gtw, &mut out);
+    out
+}
+
+thread_local! {
+    /// Reusable aura-echo scratch buffer for [`ItemDrop::draw`] (A5 C0239).
+    static AURA_ECHO_BUF: std::cell::RefCell<Vec<([f32; 2], [f32; 4])>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Buffer-writing form of [`aura_echo_offsets`] (A5 C0239): clears `out` and
+/// pushes the copies; no allocation once `out` has grown.
+pub(crate) fn aura_echo_offsets_into(
+    kind: u16,
+    age_ticks: i32,
+    gtw: f32,
+    out: &mut Vec<([f32; 2], [f32; 4])>,
+) {
+    out.clear();
     // (radius, k-step, pulse period, tint) per ring, in the C# draw order.
     let rings: &[(f32, f32, f32, [u8; 4])] = if crate::entity_lights::BOSS_BAG.contains(&kind) {
         // `:39707-39726` — 4 copies at radius 8 step 0.25, then 3 at
@@ -3236,10 +3308,10 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
             (4.0, 0.34, 5.0, [60, 60, 127, 57]),
         ]
     } else {
-        return Vec::new();
+        return;
     };
     let phase = age_ticks as f32 / 240.0 + gtw * 0.04;
-    let mut out = Vec::with_capacity(7);
+    out.reserve(7);
     for &(radius, step, period, tint) in rings {
         // `Main.cs:39711-39712` `% 4f / 2f`, `:39731-39732`/`:39751-39752` `% 5f / 2.5f` — the
         // divisor is `period / 2`, NOT a fixed 2.0 (G1-2).
@@ -3271,7 +3343,6 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
             k += step;
         }
     }
-    out
 }
 
 /// Hash of the item list for the G6 world-range key; includes the animation
@@ -3491,6 +3562,58 @@ mod tests {
         let dwell = (1000..2020).filter(|&t| at(t) == 150).count();
         assert_eq!(peak, 1, "one 151 tick per steady 1020-tick cycle");
         assert_eq!(dwell, 18, "nine 150 ticks up and nine down");
+    }
+
+    /// A5 C0239 — `Main.gFade` is a once-per-update static (`Main.cs:722-726`,
+    /// `:19849-19869`), not a per-draw replay: `main_g_fade_ticks` memoises
+    /// the last `(ticks, byte)` pair so every draw of one frame hits the
+    /// O(1) cache instead of rerunning up to 2020 f32 steps, and
+    /// `aura_echo_offsets_into` clears and refills a caller-owned buffer
+    /// without reallocating once it is warm.
+    #[test]
+    fn a5_c0239_g_fade_is_memoised_and_aura_buffer_reused() {
+        // A cold call computes and stores `(ticks, byte)`.
+        let first = main_g_fade_ticks(1234);
+        G_FADE_CACHE.with(|c| assert_eq!(c.get(), (1234, first)));
+        // Poison the cached byte: a same-tick call must return the cached
+        // value verbatim (cache hit, no replay) — the hot draw path.
+        G_FADE_CACHE.with(|c| c.set((1234, 0xAB)));
+        assert_eq!(main_g_fade_ticks(1234), 0xAB, "same tick is O(1) cached");
+        // A different tick is a miss and recomputes the exact C# byte
+        // (tick 1001 = first 100, tick 1510 = the single 151 peak, above).
+        assert_eq!(main_g_fade_ticks(1001), 100);
+        assert_eq!(main_g_fade_ticks(1510), 151);
+        G_FADE_CACHE.with(|c| assert_eq!(c.get(), (1510, 151)));
+
+        // The per-thread aura scratch buffer: `_into` clears and matches the
+        // allocating wrapper, and keeps its capacity across calls.
+        let mut buf = Vec::new();
+        aura_echo_offsets_into(3318, 0, 0.0, &mut buf);
+        assert_eq!(buf, aura_echo_offsets(3318, 0, 0.0), "boss bag 4+3 echoes");
+        assert_eq!(buf.len(), 7);
+        let cap = buf.capacity();
+        aura_echo_offsets_into(75, 0, 0.0, &mut buf);
+        assert_eq!(buf, aura_echo_offsets(75, 0, 0.0), "fallen star echoes");
+        aura_echo_offsets_into(4143, 0, 0.0, &mut buf);
+        assert_eq!(buf, aura_echo_offsets(4143, 0, 0.0), "mana-cloak star echoes");
+        aura_echo_offsets_into(2, 0, 0.0, &mut buf);
+        assert!(buf.is_empty(), "non-aura kind clears the buffer");
+        assert!(buf.capacity() >= cap, "the scratch storage survives reuse");
+    }
+
+    /// A5 C0238 - `ItemDrop::draw` reads `Main.gFade` from the monotonic
+    /// update tick, not the 3600 s-wrapped `anim_time` (which replayed the
+    /// 1000-tick start-up ramp at every wall-clock hour boundary).
+    #[test]
+    fn a5_c0238_world_drop_g_fade_uses_monotonic_update_tick() {
+        let src = include_str!("item.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        assert!(prod.contains("let g_fade = world_item_g_fade();"));
+        assert!(!prod.contains("main_g_fade(anim_time)"));
+        let tick = crate::ui::slot::item_animation_tick() as i64;
+        assert_eq!(world_item_g_fade(), main_g_fade_ticks(tick));
+        // 216000 updates (one wall-clock hour) is past the 1000-tick ramp.
+        assert!(main_g_fade_ticks(216000) >= 100);
     }
 
     /// W4-g15 lane 5 — the aura echoes (`Main.cs:39707-39766`): the boss

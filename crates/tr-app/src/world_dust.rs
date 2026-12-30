@@ -101,8 +101,9 @@ pub fn chest_unlock_dust(
 /// the per-style colour switch (the `TeleportPylonType` byte enum), then
 /// ONE `NewDust(dustBox.TopLeft(), dustBox.Width, dustBox.Height, 43, 0, 0,
 /// 254, Color(r, g, b, 1), 0.5)`; `velocity *= 0.1`, `velocity.Y -= 0.2`.
-/// The float colour is XNA's `(byte)(v*255)` per channel (the Snow/Mushroom
-/// 1.2 blue clamps at 255). `tile_style` is the pylon style byte.
+/// The float colour is FNA `new Color(r, g, b, 1f)`'s clamp + round-half-to-even
+/// per channel (the Snow/Mushroom 1.2 blue clamps at 255). `tile_style` is the
+/// pylon style byte.
 pub fn pylon_spawn_dust(
     tile_style: i32,
     box_top_left: Vec2,
@@ -128,9 +129,11 @@ pub fn pylon_spawn_dust(
         8 => (0.7, 0.7, 0.7),    // Victory
         _ => (1.0, 1.0, 1.0),
     };
-    // `:401` — `new Color(r, g, b, 1f)`: (byte)(v*255) per channel, the 1.2
-    // clamps (XNA's float ctor clamps to [0, 1]).
-    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    // `:401` — `new Color(r, g, b, 1f)`: FNA clamps to [0, 1] and rounds the
+    // scaled channel (`Math.Round`, ties-to-even), NOT truncates
+    // (`0.05 → 12.75 → 13`, `0.5 → 127.5 → 128`, `0.3 → 76.5f → 76`); the
+    // Snow/Mushroom 1.2 blue clamps to 255. Mirrors `teleport_dust.rs`.
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
     let color = Color::new(byte(r), byte(g), byte(b), 255);
     let idx = dust.new_dust(
         rng, ctx, world, box_top_left, box_w, box_h, 43, 0.0, 0.0, 254, color, 0.5,
@@ -911,18 +914,44 @@ mod tests {
         let mut jpool = DustPool::new();
         let mut jrng = UnifiedRandom::new(97);
         pylon_spawn_dust(1, tl, 30, 52, &mut jrng, &mut jpool, &c, &w);
-        assert_eq!(jpool.slot(0).color, Color::new(178, 204, 12, 255));
+        assert_eq!(jpool.slot(0).color, Color::new(178, 204, 13, 255));
         // `:343` — `(TeleportPylonType)(byte)tileStyle`: the byte cast wraps
-        // the int mod 256, so 256 takes the SurfacePurity arm (12, 204, 76)
+        // the int mod 256, so 256 takes the SurfacePurity arm (13, 204, 76)
         // while 255 stays the white default.
         let mut wpool = DustPool::new();
         let mut wrng = UnifiedRandom::new(97);
         pylon_spawn_dust(256, tl, 30, 52, &mut wrng, &mut wpool, &c, &w);
-        assert_eq!(wpool.slot(0).color, Color::new(12, 204, 76, 255));
+        assert_eq!(wpool.slot(0).color, Color::new(13, 204, 76, 255));
         let mut xpool = DustPool::new();
         let mut xrng = UnifiedRandom::new(97);
         pylon_spawn_dust(255, tl, 30, 52, &mut xrng, &mut xpool, &c, &w);
         assert_eq!(xpool.slot(0).color, Color::new(255, 255, 255, 255));
+    }
+
+    /// A05-C1004 — `TeleportPylonsSystem.cs:401` `new Color(r, g, b, 1f)` is
+    /// FNA's clamp + `Math.Round` (ties-to-even) per channel: fractional
+    /// channels round instead of truncating, matching `teleport_dust.rs`.
+    #[test]
+    fn a5_c1004_pylon_dust_rounds_like_fna_color() {
+        let w = world();
+        let c = ctx();
+        let tl = Vec2::new(480.0, 480.0);
+        for (style, want) in [
+            (0, [13u8, 204, 76]),   // SurfacePurity/Underworld/Shimmer: 12.75, 204, 76.5f -> 76
+            (1, [178, 204, 13]),    // Jungle: 178.5f -> 178, 204, 12.75 -> 13
+            (2, [128, 76, 178]),    // Hallow: 127.5 -> ties-to-even 128, 76.5f -> 76, 178.5f -> 178
+            (5, [217, 115, 26]),    // Desert: 216.75 -> 217, 114.75 -> 115, 25.5 -> 26
+            (6, [255, 255, 255]),   // Snow: 1.2 blue clamps
+        ] {
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(97);
+            pylon_spawn_dust(style, tl, 30, 52, &mut rng, &mut pool, &c, &w);
+            assert_eq!(
+                pool.slot(0).color,
+                Color::new(want[0], want[1], want[2], 255),
+                "style {style}"
+            );
+        }
     }
 
     /// Replay `void_lens_dust`'s full chain for one seed and pin the record;

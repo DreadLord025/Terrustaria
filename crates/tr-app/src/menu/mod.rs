@@ -408,14 +408,16 @@ fn menu_row_tint(
 const VERSION_NUMBER: &str = "v1.4.6.2";
 
 /// `Main.DrawMenu`'s `num114` (`Main.cs:53258-53268`): `0` off the title
-/// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`),
-/// and `0` in a drunk world (`!WorldGen.drunkWorldGen && menuMode == 0` gates
-/// the strip and the bump). The strip itself is drawn by
-/// [`draw_social_media_buttons`]; the vanilla line position is kept
-/// (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`, which
-/// suppresses both, is the `Menu::drunk_world` gate in `draw`.
-fn version_up_bump(page: Page, drunk_world: bool) -> f32 {
-    if page == Page::Main && !drunk_world {
+/// screen or under a `MenuUI` overlay (`menuMode != 0`), `32` on menuMode 0
+/// after `DrawSocialMediaButtons` (`num114 += 32f`), and `0` in a drunk world
+/// (`!WorldGen.drunkWorldGen && menuMode == 0` gates the strip and the bump).
+/// The strip itself is drawn by [`draw_social_media_buttons`]; the vanilla
+/// line position is kept (`Main.cs:53511` subtracts `upBump`).
+/// `WorldGen.drunkWorldGen`, which suppresses both, is the `Menu::drunk_world`
+/// gate in `draw`. `legacy_rows` is false for a non-`menuMode == 0` `MenuUI`
+/// state (the achievements overlay, menuMode 888), where C# suppresses both.
+fn version_up_bump(page: Page, drunk_world: bool, legacy_rows: bool) -> f32 {
+    if legacy_rows && page == Page::Main && !drunk_world {
         32.0
     } else {
         0.0
@@ -806,6 +808,16 @@ pub struct Menu {
     /// `SkyManager.Activate("CreditsRoll")` cinematic, which the port renders
     /// as this page body.
     credits: Option<Vec<pages::CreditsLine>>,
+    /// C0768 — `header` flags of the rows the last drawn frame built, keyed by
+    /// the `(page, connecting)` they came from, so [`Menu::update_hover`] does
+    /// not rebuild the localized row list on every pointer move.
+    row_headers: Vec<bool>,
+    row_headers_key: Option<(Page, bool)>,
+    /// C0772 — `CreditsRollComposer.FillSegments`' cached per-line peaks and
+    /// `_endTime` computed once when [`Menu::credits`] is built (vanilla keeps
+    /// them in the segment list and `_endTime` instead of recomputing).
+    credits_starts: Vec<f32>,
+    credits_end_time: f32,
     /// The credits roll's upward scroll in pixels (vanilla `_currentTime *
     /// 0.75`: `Segments.cs:48-49`). Restarts only from a fully faded-out state
     /// (`CreditsRollSky.Activate`'s `if (_opacity == 0f)`).
@@ -911,6 +923,10 @@ impl Menu {
             hint: None,
             pending_cue: None,
             credits: None,
+            row_headers: Vec::new(),
+            row_headers_key: None,
+            credits_starts: Vec::new(),
+            credits_end_time: 0.0,
             credits_scroll: 0.0,
             credits_opacity: 0.0,
             credits_active: false,
@@ -1150,18 +1166,32 @@ impl Menu {
         // PREVIOUS page until the next draw rebuilds them) is a miss too: the
         // C# hit test only ever sees the current frame's rows.
         if let Some(i) = self.hover {
-            match self.items().get(i) {
-                Some(item) if !item.header => {
-                    self.selected = i;
-                    self.focus_keyboard = true;
-                    self.keyboard_selected = false; // pointer pick, not arrow keys (A08-0077)
-                    // A08-0081 — `Main.setKey = selectedMenu`
-                    // (`Main.cs:51913-51916`/`:51820-51823`) reads the
-                    // CLICKED row (`selectedMenu`, `:53185-53188`), not the
-                    // hovered one; the capture retarget lives in `activate`'s
-                    // `Act::BindKey` arm, never on pointer motion.
-                }
-                _ => self.hover = None,
+            // C0768 — the last drawn frame's row headers answer the hit test;
+            // only a stale/missing cache (e.g. before the first draw) falls
+            // back to building the rows.
+            let cached = if self.row_headers_key == Some((self.page, self.connecting)) {
+                self.row_headers.get(i).copied()
+            } else {
+                None
+            };
+            let is_header = match cached {
+                Some(header) => header,
+                None => self
+                    .items()
+                    .get(i)
+                    .map_or(true, |item| item.header),
+            };
+            if is_header {
+                self.hover = None;
+            } else {
+                self.selected = i;
+                self.focus_keyboard = true;
+                self.keyboard_selected = false; // pointer pick, not arrow keys (A08-0077)
+                // A08-0081 — `Main.setKey = selectedMenu`
+                // (`Main.cs:51913-51916`/`:51820-51823`) reads the
+                // CLICKED row (`selectedMenu`, `:53185-53188`), not the
+                // hovered one; the capture retarget lives in `activate`'s
+                // `Act::BindKey` arm, never on pointer motion.
             }
         }
         // `focusMenu = -1` is re-derived from the pointer every `DrawMenu`
@@ -1187,7 +1217,9 @@ impl Menu {
     /// `mouseX`/`mouseY` every `DrawMenu`). Unlike [`Menu::update_hover`] it
     /// does not clear `focus_keyboard` when the pointer is over empty space,
     /// so arrow-key focus survives a resting pointer (AUDIT 4 c6536).
-    fn refresh_hover_from_mouse(&mut self) {
+    /// C0768 — takes the frame's already-built rows so the draw path does not
+    /// rebuild the localized `items()` list a second time.
+    fn refresh_hover_from_mouse(&mut self, items: &[Item]) {
         // A08-0259 / A08-0260 — `Main.cs:52453` (`num50 = focusMenu`) before
         // the hit test overwrites it: the focus the previous DrawMenu left.
         let focus_before = self
@@ -1201,7 +1233,7 @@ impl Menu {
                 && self.mouse.y < b[1] + b[3]
         });
         if let Some(i) = self.hover {
-            if self.items().get(i).map_or(true, |item| item.header) {
+            if items.get(i).map_or(true, |item| item.header) {
                 self.hover = None;
             } else {
                 self.selected = i;
@@ -1257,15 +1289,17 @@ impl Menu {
     }
 
     fn step_animation(&mut self, dt: f32) {
-        let f = (dt * 60.0).clamp(0.0, 3.0);
+        // C0769 — the logo scale/rotation easing is literal per-frame in C#
+        // (`Main.cs:49601-49706`: `logoScaleSpeed++`, `logoRotationSpeed++`,
+        // no dt); only `self.time` below is a wall-clock timer.
         self.time += dt;
 
         if self.remix_world {
             // `Main.cs:49601-49645`: the Remix world spins the logo around
             // (rotation anchored near pi) and eases the scale 0.9..1.0.
-            self.logo_rot += self.rot_speed * 4.0e-5 * f;
+            self.logo_rot += self.rot_speed * 4.0e-5;
             if self.logo_rot < 3.04 {
-                self.logo_rot += self.rot_speed * 0.0016 * f;
+                self.logo_rot += self.rot_speed * 0.0016;
                 if self.rot_speed < 0.0 {
                     self.rot_speed = 0.0;
                 }
@@ -1276,31 +1310,31 @@ impl Menu {
                 self.rot_dir = 1.0;
             }
             if self.rot_speed < 20.0 && self.rot_dir == 1.0 {
-                self.rot_speed += f;
+                self.rot_speed += 1.0;
             } else if self.rot_speed > -20.0 && self.rot_dir == -1.0 {
-                self.rot_speed -= f;
+                self.rot_speed -= 1.0;
             }
-            self.logo_scale += self.logo_speed * 9.0e-5 * f;
+            self.logo_scale += self.logo_speed * 9.0e-5;
             if self.logo_scale > 1.0 {
                 self.logo_dir = -1.0;
             } else if self.logo_scale < 0.9 {
                 self.logo_dir = 1.0;
             }
             if self.logo_speed < 50.0 && self.logo_dir == 1.0 {
-                self.logo_speed += f;
+                self.logo_speed += 1.0;
             } else if self.logo_speed > -50.0 && self.logo_dir == -1.0 {
-                self.logo_speed -= f;
+                self.logo_speed -= 1.0;
             }
         } else if self.drunk_world && !self.not_the_bees {
             // `Main.cs:49646-49662`: the drunk world spins the logo up to a
             // stop and shrinks it to zero.
-            self.logo_rot += self.rot_speed * 4.0e-6 * f;
+            self.logo_rot += self.rot_speed * 4.0e-6;
             if self.rot_speed > 0.0 {
-                self.rot_speed += 1500.0 * f;
+                self.rot_speed += 1500.0;
             } else {
-                self.rot_speed -= 1500.0 * f;
+                self.rot_speed -= 1500.0;
             }
-            self.logo_scale -= 0.05 * f;
+            self.logo_scale -= 0.05;
             if self.logo_scale < 0.0 {
                 self.logo_scale = 0.0;
             }
@@ -1316,36 +1350,36 @@ impl Menu {
             if self.logo_scale < 0.98 {
                 self.logo_scale *= 1.05;
             }
-            self.logo_scale += self.logo_speed * 9.0e-6 * f;
+            self.logo_scale += self.logo_speed * 9.0e-6;
             if self.logo_scale > 1.35 {
                 self.logo_dir = -1.0;
             } else if self.logo_scale < 1.0 {
                 self.logo_dir = 1.0;
             }
             if self.logo_speed < 50.0 && self.logo_dir == 1.0 {
-                self.logo_speed += f;
+                self.logo_speed += 1.0;
             } else if self.logo_speed > -50.0 && self.logo_dir == -1.0 {
-                self.logo_speed -= f;
+                self.logo_speed -= 1.0;
             }
             // `Main.cs:49674-49681`: past 0.09 rad the rotation is pushed back by
             // its own speed and a positive speed is cancelled, so the logo settles
             // instead of winding past the limit.
             if self.logo_rot > 0.09 {
-                self.logo_rot += self.rot_speed * 0.0016 * f;
+                self.logo_rot += self.rot_speed * 0.0016;
                 if self.rot_speed > 0.0 {
                     self.rot_speed = 0.0;
                 }
             }
-            self.logo_rot += self.rot_speed * 4.0e-6 * f;
+            self.logo_rot += self.rot_speed * 4.0e-6;
             if self.logo_rot > 0.08 {
                 self.rot_dir = -1.0;
             } else if self.logo_rot < -0.08 {
                 self.rot_dir = 1.0;
             }
             if self.rot_speed < 20.0 && self.rot_dir == 1.0 {
-                self.rot_speed += f;
+                self.rot_speed += 1.0;
             } else if self.rot_speed > -20.0 && self.rot_dir == -1.0 {
-                self.rot_speed -= f;
+                self.rot_speed -= 1.0;
             }
         }
     }
@@ -1491,6 +1525,10 @@ impl Menu {
             self.input_frame();
         }
         let items = self.items();
+        // C0768 — cache the row header flags for `update_hover` between frames.
+        self.row_headers.clear();
+        self.row_headers.extend(items.iter().map(|item| item.header));
+        self.row_headers_key = Some((self.page, self.connecting));
         if self.page == Page::JoinIp {
             self.input_frame();
         }
@@ -1596,7 +1634,7 @@ impl Menu {
         // every `DrawMenu`: refresh `hover` from the stored pointer against
         // the boxes just built so the row under a stationary pointer is
         // focused immediately after a page change too (AUDIT 4 c6536).
-        self.refresh_hover_from_mouse();
+        self.refresh_hover_from_mouse(&items);
 
         // `Main.cs:53228-53245`: the `menuItemScale` easing runs AFTER the row
         // loop on the fresh hit-tested `focusMenu`. Focused rows gain a fixed
@@ -1627,8 +1665,10 @@ impl Menu {
         // `Main.cs:53258-53262`: `if (!WorldGen.drunkWorldGen && menuMode == 0)
         // { DrawSocialMediaButtons(color, num114); num114 += 32f; }` — the
         // strip sits at `screenHeight - 26` (`upBump = 0`), the 32 px bump
-        // goes to the version line below (`version_up_bump`).
-        if self.page == Page::Main && !self.drunk_world {
+        // goes to the version line below (`version_up_bump`). `menuMode == 0`
+        // is `legacy_rows`: a `MenuUI` overlay (menuMode 888, C0770)
+        // suppresses both like C#.
+        if legacy_rows && self.page == Page::Main && !self.drunk_world {
             draw_social_media_buttons(r, lookups, screen.y, self.mouse);
         }
 
@@ -1650,7 +1690,8 @@ impl Menu {
             // (`version_up_bump`), so the line sits above it.
             let (x, y) = (
                 10.0,
-                screen.y - h - 2.0 - version_up_bump(self.page, self.drunk_world),
+                screen.y - h - 2.0
+                    - version_up_bump(self.page, self.drunk_world, legacy_rows),
             );
             let alpha = 76.0 / 255.0;
             // `color.R = (255 + b) / 2`, then `color.G = color.B =
@@ -1700,18 +1741,9 @@ impl Menu {
             );
             note_y -= 24.0;
         }
-        if let Some(status) = &self.status {
-            let w = hud_text_width(r, lookups, status, 0.9);
-            hud_text(
-                r,
-                lookups,
-                (screen.x - w) * 0.5,
-                note_y,
-                0.9,
-                [0.7, 0.95, 0.7, 1.0],
-                status,
-            );
-        }
+        // C0771 — the connecting overlay's row 0 already renders `statusText`
+        // (`Main.cs:49948-49985`: `array9[0] = statusText`); the C# has no
+        // second HUD echo of `self.status` at the bottom of the screen.
     }
 
     /// `CreditsRollSky.Activate` (`CreditsRollSky.cs:110-119`): sets
@@ -1739,7 +1771,14 @@ impl Menu {
             return;
         }
         if self.credits.is_none() {
-            self.credits = Some(pages::credits_lines());
+            let lines = pages::credits_lines();
+            // C0772 — compute the FillSegments timeline once with the roll,
+            // like vanilla's segment list / `_endTime`, instead of rebuilding
+            // it in `step_credits` and `draw_credits` every frame.
+            let (starts, end_time) = credits_timeline(&lines);
+            self.credits = Some(lines);
+            self.credits_starts = starts;
+            self.credits_end_time = end_time;
         }
         let frames = (dt * 60.0).max(0.0);
         // `_currentTime++` (`:41`) at 0.75 px/frame (`Segments.cs:48-49`).
@@ -1752,10 +1791,7 @@ impl Menu {
             self.credits_active = false;
             return;
         }
-        let end_frames = self
-            .credits
-            .as_ref()
-            .map_or(0.0, |lines| credits_timeline(lines).1);
+        let end_frames = self.credits_end_time;
         let playing =
             self.page == Page::Credits && self.credits_scroll / 0.75 < end_frames;
         if !playing {
@@ -1787,7 +1823,8 @@ impl Menu {
         let Some(lines) = self.credits.as_ref() else {
             return;
         };
-        let (starts, _) = credits_timeline(lines);
+        // C0772 — the peaks cached with the roll when `credits` was built.
+        let starts = &self.credits_starts;
         // `Segments.cs:48-49`: `position.Y = peak - time`, i.e. 0.75 px/frame.
         let scroll = self.credits_scroll;
         // Frames since the roll started; line `i` peaks at `starts[i]`.
@@ -2320,7 +2357,7 @@ mod tests {
     use super::pages::port_is_valid;
     use super::*;
 
-    fn menu(page: Page) -> Menu {
+    pub(super) fn menu(page: Page) -> Menu {
         let mut m = Menu::new(Settings::default(), "Test".into());
         m.page = page;
         m.persist = false;
@@ -4745,10 +4782,19 @@ mod tests {
         // `num114` by 32 only on the title screen (menuMode 0) and only while
         // `!WorldGen.drunkWorldGen` (`:53259`).
         assert_eq!(VERSION_NUMBER, "v1.4.6.2");
-        assert_eq!(version_up_bump(Page::Main, false), 32.0);
-        assert_eq!(version_up_bump(Page::Main, true), 0.0, "`!WorldGen.drunkWorldGen`");
-        assert_eq!(version_up_bump(Page::Settings, false), 0.0);
-        assert_eq!(version_up_bump(Page::Credits, false), 0.0);
+        assert_eq!(version_up_bump(Page::Main, false, true), 32.0);
+        assert_eq!(
+            version_up_bump(Page::Main, true, true),
+            0.0,
+            "`!WorldGen.drunkWorldGen`"
+        );
+        assert_eq!(version_up_bump(Page::Settings, false, true), 0.0);
+        assert_eq!(version_up_bump(Page::Credits, false, true), 0.0);
+        assert_eq!(
+            version_up_bump(Page::Main, false, false),
+            0.0,
+            "menuMode 888 suppresses the strip and the bump"
+        );
     }
 
     /// The credits body (`CreditsRollComposer.cs:75-121`): every
@@ -5614,6 +5660,7 @@ mod tests {
 #[cfg(test)]
 mod menu_header_focus_tests {
     use super::*;
+    use super::tests::menu;
 
     /// The Video→Effects page's row 0 is the `UI.Effects` title
     /// (`array[0] = true`, `Main.cs:51466-51481`: `array9[0] = "UI.Effects"`
@@ -5700,7 +5747,8 @@ mod menu_header_focus_tests {
         assert_eq!(m.mouse, Vec2::ZERO, "fresh menu has no cached pointer");
         let live = Vec2::new(500.0, 220.0);
         m.set_frame_pointer(live);
-        m.refresh_hover_from_mouse();
+        let items = m.items();
+        m.refresh_hover_from_mouse(&items);
         assert_eq!(m.hover, Some(0), "hover uses the live frame pointer");
         assert_eq!(m.selected, 0);
         // A fresh menu that has never seen CursorMoved still resolves the row.
@@ -5708,7 +5756,8 @@ mod menu_header_focus_tests {
         fresh.page = Page::Credits;
         fresh.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
         fresh.set_frame_pointer(live);
-        fresh.refresh_hover_from_mouse();
+        let fresh_items = fresh.items();
+        fresh.refresh_hover_from_mouse(&fresh_items);
         assert_eq!(fresh.hover, Some(0));
         // The frame loop hands the live logical pointer to `Menu::draw`.
         let draw_src = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
@@ -5747,7 +5796,8 @@ mod menu_header_focus_tests {
         m.keyboard_selected = false;
         m.boxes = vec![[0.0, 0.0, 50.0, 50.0]];
         m.set_frame_pointer(Vec2::new(500.0, 500.0));
-        m.refresh_hover_from_mouse();
+        let items = m.items();
+        m.refresh_hover_from_mouse(&items);
         assert_eq!(m.hover, None, "the pointer no longer hits a row");
         assert!(!m.focus_keyboard, "stale mouse focus must not outlive the row");
         assert_eq!(m.selected, 1, "selected stays where the cursor can re-arm it");
@@ -5760,7 +5810,8 @@ mod menu_header_focus_tests {
         k.keyboard_selected = true;
         k.boxes = vec![[0.0, 0.0, 50.0, 50.0]];
         k.set_frame_pointer(Vec2::new(500.0, 500.0));
-        k.refresh_hover_from_mouse();
+        let k_items = k.items();
+        k.refresh_hover_from_mouse(&k_items);
         assert_eq!(k.hover, None);
         assert!(k.focus_keyboard, "arrow-key focus survives a resting pointer");
         assert!(k.keyboard_selected, "the keyboard selection is not cleared");
@@ -5778,18 +5829,20 @@ mod menu_header_focus_tests {
         m.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
         m.set_frame_pointer(Vec2::new(500.0, 220.0));
         // Previous frame had no focused row: the hit test picks row 0 -> tick.
-        m.refresh_hover_from_mouse();
+        let items = m.items();
+        m.refresh_hover_from_mouse(&items);
         assert_eq!(m.hover, Some(0));
         assert_eq!(m.take_pending_ticks(), vec![12]);
         // The same focus on the next frame does not tick again.
-        m.refresh_hover_from_mouse();
+        m.refresh_hover_from_mouse(&items);
         assert_eq!(m.hover, Some(0));
         assert!(m.take_pending_ticks().is_empty());
         // The hit test moving to another row ticks once more.
         m.page = Page::Main;
         m.boxes = vec![[0.0, 0.0, 50.0, 50.0], [0.0, 100.0, 50.0, 50.0]];
         m.set_frame_pointer(Vec2::new(10.0, 110.0));
-        m.refresh_hover_from_mouse();
+        let main_items = m.items();
+        m.refresh_hover_from_mouse(&main_items);
         assert_eq!(m.hover, Some(1));
         assert_eq!(m.take_pending_ticks(), vec![12]);
     }
@@ -5811,7 +5864,8 @@ mod menu_header_focus_tests {
         assert!(!m.focus_keyboard);
         m.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
         m.set_frame_pointer(Vec2::new(500.0, 220.0));
-        m.refresh_hover_from_mouse();
+        let items = m.items();
+        m.refresh_hover_from_mouse(&items);
         assert_eq!(m.hover, Some(0), "the Back row under the stationary pointer");
         assert_eq!(m.take_pending_ticks(), vec![12], "one DrawMenu tick 12");
     }
@@ -5844,5 +5898,135 @@ mod menu_header_focus_tests {
         let ru = m.credits.as_ref().unwrap()[0].text.clone();
         assert_ne!(ru, en, "the reloaded roll follows the new culture");
         crate::lang::set_language(before);
+    }
+
+    /// C0768 — the draw path passes its already-built `items` into the hover
+    /// refresh instead of rebuilding the localized rows, and `update_hover`
+    /// reads the cached header flags from the last draw between frames.
+    #[test]
+    fn a5_c0768_hover_uses_cached_row_headers() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = menu(Page::Main);
+        // Same page/connecting key as the cache: row 0 is marked a heading in
+        // the cache although `Main`'s real row 0 is selectable; reading the
+        // cache (not `items()`) must drop the hover on row 0.
+        m.row_headers = vec![true, false];
+        m.row_headers_key = Some((Page::Main, false));
+        m.boxes = vec![[0.0, 0.0, 100.0, 50.0], [0.0, 100.0, 100.0, 50.0]];
+        m.update_hover(Vec2::new(10.0, 10.0));
+        assert_eq!(m.hover, None, "cached heading row is not hovered");
+        m.update_hover(Vec2::new(10.0, 110.0));
+        assert_eq!(m.hover, Some(1), "cached selectable row hits");
+        assert_eq!(m.selected, 1);
+        // A stale cache (different page key) falls back to the current rows.
+        m.row_headers_key = Some((Page::Settings, false));
+        m.hover = None;
+        m.update_hover(Vec2::new(10.0, 10.0));
+        assert_eq!(m.hover, Some(0), "page Main row 0 is selectable");
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let call = concat!("self.refresh_hover_from_mouse(&", "items);");
+        assert!(src.contains(call), "draw must pass the built items");
+        let old_call = concat!("self.refresh_hover_from_mouse(", ");");
+        assert!(!src.contains(old_call), "no zero-arg rebuild call remains");
+    }
+
+    /// C0769 — the logo easing steps once per drawn frame with no dt scaling
+    /// (`Main.cs:49601-49706`), while `time` keeps its wall-clock dt.
+    #[test]
+    fn a5_c0769_logo_animation_is_per_frame() {
+        let mut slow = menu(Page::Main);
+        let mut fast = menu(Page::Main);
+        slow.step_animation(1.0 / 30.0);
+        fast.step_animation(1.0 / 60.0);
+        assert_eq!(slow.logo_scale, fast.logo_scale);
+        assert_eq!(slow.logo_speed, fast.logo_speed);
+        assert_eq!(slow.logo_rot, fast.logo_rot);
+        assert_eq!(slow.rot_speed, fast.rot_speed);
+        assert!((fast.logo_scale - (1.0 + 1.0 * 9.0e-6)).abs() < 1e-6);
+        assert_eq!(fast.logo_speed, 2.0, "logoScaleSpeed++ once per frame");
+        assert!((fast.time - 1.0 / 60.0).abs() < 1e-7, "time stays dt-based");
+        // Remix branch: `logoScale += logoScaleSpeed * 9E-05f` per frame.
+        // Mid-band scale (0.9..1.0) keeps the direction on +1 so the speed ramps.
+        let mut remix = menu(Page::Main);
+        remix.remix_world = true;
+        remix.logo_scale = 0.95;
+        remix.step_animation(1.0 / 30.0);
+        assert!((remix.logo_scale - (0.95 + 1.0 * 9.0e-5)).abs() < 1e-5);
+        assert_eq!(remix.logo_speed, 2.0);
+        // Drunk branch: `logoScale -= 0.05f` and `logoScaleSpeed += 1500f`.
+        let mut drunk = menu(Page::Main);
+        drunk.drunk_world = true;
+        drunk.step_animation(1.0 / 30.0);
+        assert!((drunk.logo_scale - 0.95).abs() < 1e-6);
+        assert_eq!(drunk.rot_speed, 1501.0);
+    }
+
+    /// C0770 — `DrawSocialMediaButtons` and the `num114 += 32f` version bump
+    /// are gated on `menuMode == 0` (`Main.cs:53258-53263`); the achievements
+    /// `MenuUI` overlay (menuMode 888, `legacy_rows == false`) suppresses both.
+    #[test]
+    fn a5_c0770_social_strip_and_version_bump_gated_by_legacy_rows() {
+        assert_eq!(version_up_bump(Page::Main, false, false), 0.0);
+        assert_eq!(version_up_bump(Page::Main, false, true), 32.0);
+        assert_eq!(version_up_bump(Page::Main, true, true), 0.0);
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let strip = concat!(
+            "if legacy_rows && self.page == Page::Main",
+            " && !self.drunk_world"
+        );
+        assert!(src.contains(strip), "social strip must be gated on legacy_rows");
+        let bump = concat!(
+            "version_up_bump(self.page, self.drunk_world, ",
+            "legacy_rows)"
+        );
+        assert!(src.contains(bump), "version bump must pass legacy_rows");
+    }
+
+    /// C0771 — the connecting overlay renders `statusText` as its row 0
+    /// (`Main.cs:49948-49985`); `Menu::draw` must not echo `self.status` a
+    /// second time at the bottom of the screen.
+    #[test]
+    fn a5_c0771_connecting_status_not_echoed_below_overlay() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = menu(Page::JoinPort);
+        m.status = Some("Connecting to 127.0.0.1".into());
+        m.connecting = true;
+        assert_eq!(m.items()[0].label, "Connecting to 127.0.0.1");
+        assert_eq!(m.items()[1].label, crate::lang::menu(6), "Cancel row");
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let echo = concat!("if let Some(status) = &self.", "status");
+        assert!(!src.contains(echo), "no HUD status echo block in draw");
+        let color = concat!("[0.7, 0.95, ", "0.7, 1.0]");
+        assert!(!src.contains(color), "the port-only green echo colour is gone");
+    }
+
+    /// C0772 — the credits timeline is computed once with the roll and reused
+    /// by `step_credits`/`draw_credits`; dropping `credits` (SetLanguage)
+    /// rebuilds lines and timeline together.
+    #[test]
+    fn a5_c0772_credits_timeline_cached_with_roll() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let lines = pages::credits_lines();
+        let (starts, end) = credits_timeline(&lines);
+        let mut m = menu(Page::Credits);
+        m.activate_credits();
+        m.step_credits(1.0 / 60.0);
+        assert!(m.credits.is_some());
+        assert_eq!(m.credits_starts, starts);
+        assert_eq!(m.credits_end_time, end);
+        // Sentinels survive subsequent frames: the cache is read, not rebuilt.
+        m.credits_starts.clear();
+        m.credits_end_time = 12345.0;
+        m.step_credits(1.0 / 60.0);
+        assert!(m.credits_starts.is_empty(), "step_credits reuses cached starts");
+        assert_eq!(m.credits_end_time, 12345.0, "step_credits reuses cached end");
+        // Invalidating `credits` recomputes both caches on the next step.
+        m.credits = None;
+        m.step_credits(1.0 / 60.0);
+        assert_eq!(m.credits_starts, starts);
+        assert_eq!(m.credits_end_time, end);
     }
 }

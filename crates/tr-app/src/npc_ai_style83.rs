@@ -191,7 +191,9 @@
 //!   row + its projectile arm are the projectile family's obligation
 //!   (`ProjectileID.CultistBossParticle`, `ID/ProjectileID.cs`).
 //! * `HitEffect` + `active = false` ride the `died` flag (the port's
-//!   `hp = 0` death convention); the caller owes the deactivation. The
+//!   `hp = 0` death convention) plus `Npc::moon_despawn_kill` (audit 5
+//!   c0323: the `active = false` bypass skips checkDead — no DeathSound/
+//!   loot/bestiary/noSpawnCycle); the caller owes the deactivation. The
 //!   tablet's 437/9999 burst (six 728-733 gores, `gore.new_gore`, same
 //!   4 draws per gore as C#) and the devotee-orphan burst (30 × dust-5 +
 //!   900/901/901) run inline; the failed-floor tablet burst (no matching
@@ -556,8 +558,11 @@ pub fn style83_step(
             npcs[me].local_ai[3] = 1.0;
             npcs[me].net_update = true;
             let Some(spots) = check_floor(world, (cx, cy)) else {
-                // `:37166-37169` — the failed floor kills the tablet.
+                // `:37166-37169` — the failed floor kills the tablet:
+                // `life = 0; HitEffect(); active = false; return;` — the
+                // `active = false` bypass skips checkDead (audit 5 c0323).
                 npcs[me].hp = 0;
+                npcs[me].moon_despawn_kill = true;
                 out.died = true;
                 return out;
             };
@@ -744,7 +749,11 @@ pub fn style83_step(
                 // `:37251-37253` — the death. (The C# reaches this test with
                 // `ai[3] == 301`: `:37248` increments BEFORE `:37249`, and
                 // the field is never reset — the NPC deactivates at `:37253`.)
+                // `active = false` bypasses checkDead (no DeathSound/loot/
+                // bestiary/noSpawnCycle) — audit 5 c0323 sets the port's
+                // `moon_despawn_kill` bypass flag.
                 npcs[me].hp = 0;
+                npcs[me].moon_despawn_kill = true;
                 out.died = true;
                 // `:37252` — `HitEffect(0, 9999.0)` runs BEFORE the volley.
                 // Its 437/9999 lane (`NPC.cs:83715-83718`) emits SIX 728-733
@@ -861,6 +870,8 @@ pub fn style83_step(
             gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85226
             npcs[me].hp = 0;
             npcs[me].hit_effect_inline_done = true;
+            // `active = false` (`:37300`) bypasses checkDead — audit 5 c0323.
+            npcs[me].moon_despawn_kill = true;
             out.died = true;
             return out;
         };
@@ -1603,5 +1614,51 @@ mod tests {
             mirror3.peek(),
             "the side Next(2) then the boss NewNPC Next(3) (:37239)"
         );
+    }
+
+    /// Audit 5 c0323 — the three `active = false` deaths of aiStyle 83
+    /// (`NPC.cs:37166-37169` failed floor, `:37251-37253` dissolve end,
+    /// `:37298-37301` orphan devotee) must set `moon_despawn_kill` so the
+    /// death pass skips the checkDead suite (DeathSound/loot/bestiary).
+    #[test]
+    fn a5_c0323_active_false_deaths_set_moon_despawn_kill() {
+        let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
+        // 1) Failed floor: a world with no floor under the tablet.
+        let air_world = World::new("air".into(), 200, 120);
+        let mut pool = [tablet(1600.0, 480.0)];
+        let mut rng = UnifiedRandom::new(83);
+        let out = style83_step(
+            &mut pool, 0, &air_world, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0,
+            &mut rng, &mut dust, &dust_ctx, &mut gore,
+        );
+        assert!(out.died, "failed floor kills the tablet");
+        assert_eq!(pool[0].hp, 0);
+        assert!(pool[0].moon_despawn_kill, ":37168 active=false skips checkDead");
+
+        // 2) Dissolve end (`ai[3]` 300 -> 301).
+        let mut pool = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
+        pool[0].local_ai[3] = 1.0;
+        pool[0].ai[0] = -1.0;
+        pool[0].ai[2] = 2.0;
+        pool[0].ai[3] = 300.0;
+        let out = style83_step(
+            &mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0,
+            &mut rng, &mut dust, &dust_ctx, &mut gore,
+        );
+        assert!(out.died);
+        assert_eq!(pool[0].hp, 0);
+        assert!(pool[0].moon_despawn_kill, ":37253 active=false skips checkDead");
+
+        // 3) Orphan devotee (`ai[3]` 0 -> owner -1).
+        let mut pool = [devotee(1500.0, 480.0)];
+        pool[0].ai[3] = 0.0;
+        let out = style83_step(
+            &mut pool, 0, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0,
+            &mut rng, &mut dust, &dust_ctx, &mut gore,
+        );
+        assert!(out.died);
+        assert_eq!(pool[0].hp, 0);
+        assert!(pool[0].moon_despawn_kill, ":37300 active=false skips checkDead");
     }
 }

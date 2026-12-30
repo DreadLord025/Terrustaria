@@ -616,9 +616,15 @@ impl ManageControlsState {
         tab_borders(self.on_gameplay, hover, &self.vs_borders, &self.vs_hover)
     }
 
-    /// `profileButtonClick` (`:923-934`) — the registry's cycle.
+    /// `profileButtonClick` (`:923-934`) — the registry's cycle. The C#
+    /// `SetSelectedProfile` (`PlayerInput.cs:717-724`) swaps `_currentProfile`
+    /// while `Processkey` reads `CurrentProfile.InputModes[Keyboard]` live
+    /// (`:1506`), so a switch must re-push both live tables from the new
+    /// profile on the next sync (`resync_actions`/`resync_maps`).
     pub fn click_profile(&mut self) {
         self.registry.cycle_profile();
+        self.resync_actions = true;
+        self.resync_maps = true;
     }
 
     /// `controllerGlyphButtonClick` (`:914-921`).
@@ -3993,5 +3999,42 @@ mod tests {
             ["Mouse2"],
             "the emptied row is restored from the original"
         );
+    }
+
+    /// C0532 — `profileButtonClick` → `SetSelectedProfile` (`PlayerInput.cs:
+    /// 717-724`) swaps the live profile; the 14-action and 6-map tables the
+    /// port mirrors in `settings`/`App` must re-copy from the new profile on
+    /// the click's `sync_controls_binds()`, not keep the old profile's keys.
+    #[test]
+    fn a5_c0532_profile_switch_resyncs_live_binds() {
+        let mut s = ManageControlsState::new();
+        // The boot selection is "Custom"; the first cycle lands on "Redigit's
+        // Pick". Give it distinct Keyboard rows so the switch has something
+        // observable to push into both live tables.
+        let next = s
+            .registry
+            .profiles
+            .iter_mut()
+            .find(|p| p.name == "Redigit's Pick")
+            .expect("profile exists");
+        next.input_modes[0].insert("Jump".into(), vec!["V".into()]);
+        next.input_modes[0].insert("MapStyle".into(), vec!["Y".into()]);
+        let mut actions = crate::input_map::default_binds();
+        let mut maps = crate::input_map::default_map_binds();
+        // Both tables currently match the old ("Custom") profile.
+        let old_jump = s.registry.current().keys(InputMode::Keyboard, "Jump")[0].clone();
+        actions[crate::input_map::Action::Jump.index()] = old_jump;
+        let old_style = s.registry.current().keys(InputMode::Keyboard, "MapStyle")[0].clone();
+        maps[crate::input_map::MapAction::Style.index()] = old_style;
+
+        s.click_profile();
+        assert_eq!(s.registry.selected, "Redigit's Pick");
+        assert!(s.sync_action_binds(&mut actions));
+        assert_eq!(actions[crate::input_map::Action::Jump.index()], "V");
+        assert!(s.sync_map_binds(&mut maps));
+        assert_eq!(maps[crate::input_map::MapAction::Style.index()], "Y");
+        // The one-shot resync flags are consumed.
+        assert!(!s.sync_action_binds(&mut actions));
+        assert!(!s.sync_map_binds(&mut maps));
     }
 }

@@ -563,7 +563,8 @@ pub fn toggle_highlight(s: &mut PassState) -> bool {
 /// (not a bubbling child) and not while space is held; Alt toggles the
 /// highlight (then re-applies the hover colours), a disabled pass enables via
 /// the range-click event, and an enabled pass runs to the end of the pass with
-/// `ignoreSnapshots = !PressingShift()`.
+/// `Controller.TryRunToEndOfPass(pass, !PressingShift())` where the second
+/// argument is `bool useSnapshots = true` (`WorldGenerator.cs:318`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PassLeftClick {
     /// `evt.Target != this` or `spaceWasPressed` (`:522`).
@@ -572,7 +573,10 @@ pub enum PassLeftClick {
     ToggleHighlight,
     /// Disabled: `RangePassClickEvent(x => x.Enable())` (`:529-536`).
     Enable,
-    /// Enabled: `Controller.TryRunToEndOfPass(pass, !shift)` (`:537-540`).
+    /// Enabled: `Controller.TryRunToEndOfPass(pass, useSnapshots = !shift)`
+    /// (`:535-540`; `WorldGenerator.cs:318`). NOTE: the bool holds C#'s
+    /// `useSnapshots` (true = USE snapshots, reset to the last snapshot at
+    /// `:329`), despite its legacy field name.
     RunToEnd { ignore_snapshots: bool },
 }
 

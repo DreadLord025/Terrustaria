@@ -434,6 +434,15 @@ impl ResearchTracker {
         self.unlocked_by_teammate.clear(); // fresh tracker ctor (`:30-37`)
         self.any_new_unlocks_from_teammates = false; // fresh tracker ctor (`:30-37`)
         self.last_edit_id = 0; // fresh tracker ctor (`ItemsSacrificedUnlocksTracker.cs:36`)
+        // A5-C0483: a fresh C# tracker also starts with an empty `_itemList`
+        // (`UICreativeInfiniteItemsDisplay.cs:537-547` resets
+        // `_lastCheckedVersionForEdits = -1` on the tracker identity swap and
+        // rebuilds in `UpdateContents`, `:564-577`). The port reuses one
+        // `ResearchTracker`, so the cached grid snapshot must be dropped here:
+        // otherwise a snapshot built for the previous character at
+        // `LastEditId == 0` would collide with the fresh tracker's key
+        // `(0, active filter, search)` and show the old character's items.
+        *self.grid_snapshot.borrow_mut() = None;
         for (name, count) in pairs {
             // The net-id reverse lookup: the NAMES row whose string matches.
             let Some(id) = crate::itemdata::NAMES
@@ -1088,6 +1097,33 @@ mod tests {
         assert_eq!(
             lines[0].0,
             format!("Research {} more to unlock duplication", i32::MAX),
+        );
+    }
+
+    /// A5-C0483 / `UICreativeInfiniteItemsDisplay.cs:537-547`, `:564-577`:
+    /// swapping in a new character's tracker (`load_pairs`) leaves
+    /// `LastEditId == 0` again exactly like a fresh C# tracker, so the cached
+    /// duplication-grid snapshot MUST be invalidated (the C# identity check
+    /// resets `_lastCheckedVersionForEdits` and rebuilds `_itemList`).
+    #[test]
+    fn a5_c0483_load_pairs_clears_grid_snapshot() {
+        let mut t = ResearchTracker::default();
+        let key = (0i32, None::<usize>, String::new());
+        // Character A: the grid snapshot is built while LastEditId is 0.
+        let a = t.grid_cache_get_or_build(key.clone(), || vec![8, 9]);
+        assert_eq!(a, vec![8, 9]);
+        // Same tracker, untouched: the cached snapshot still serves.
+        let hit = t.grid_cache_get_or_build(key.clone(), || panic!("cache hit expected"));
+        assert_eq!(hit, vec![8, 9]);
+        // Character B loads into the same long-lived tracker: fresh tracker,
+        // LastEditId back to 0, so the old snapshot must not be reused.
+        t.load_pairs(&[("Torch".to_string(), 100)]);
+        assert_eq!(t.last_edit_id(), 0);
+        let b = t.grid_cache_get_or_build(key, || vec![10]);
+        assert_eq!(
+            b,
+            vec![10],
+            "character B must not get character A's cached grid list"
         );
     }
 }

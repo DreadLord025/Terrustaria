@@ -39,6 +39,21 @@ pub(crate) fn capture_area_center_y(area: &CaptureRect) -> f32 {
     ((area.y + area.height / 2) * 16) as f32
 }
 
+/// `Main.DrawCapture`'s `liquidAlpha` override (`Main.cs:58286`,
+/// `:58306-58312`, `:58687`): start from the live array, then write slots
+/// 0..=10 (skipping 1 lava) to 1 for the capture biome's water style and 0
+/// for the rest. Slots 11..=14 keep their live values; only 12/13 can be
+/// non-zero live (water-style cross-fade / shimmer fade). C0169.
+fn capture_liquid_array(live: &[f32; 15], water_style: usize) -> [f32; 15] {
+    let mut liquid_alpha = *live;
+    for i in 0..=10 {
+        if i != 1 {
+            liquid_alpha[i] = if i == water_style { 1.0 } else { 0.0 };
+        }
+    }
+    liquid_alpha
+}
+
 /// The world-state inputs the capture passes read (the App fields the draw
 /// region destructures), borrowed for the chunk render.
 pub(crate) struct CaptureWorld<'a> {
@@ -362,22 +377,18 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // edge chunk is drawn 1:1 from the framebuffer origin like the C#.
         let screen = Vec2::new(FB as f32, FB as f32);
         let camera = screen_position + screen * 0.5;
-        // `Main.cs:58306-58312`: the C# loop writes only `i <= 10` and skips
-        // index 1 (lava). Slots 11..=14 are left alone (`liquidAlpha` is
-        // saved/restored at `:58286`/`:58687`): styles 12/13 keep the live
-        // cross-fade and are never forced to 1. The live array is not carried
-        // by `CaptureWorld`, so 11..=14 start at 0 here (11/14 are always 0
-        // live; 12/13 are 0 unless a live water-style cross-fade runs). E1-N1:
-        // this is DRAW-only; the chunk's tile LIGHT reads
-        // `cw.params.shimmer_alpha` (the live `liquid_alpha[13]` the frame
-        // feeds), never this local array.
-        let mut liquid_alpha = [0.0f32; 15];
+        // C0169 — `Main.DrawCapture` (`Main.cs:58286`, `:58306-58312`,
+        // `:58687`) saves the live `liquidAlpha` and only overrides slots
+        // 0..=10 (skipping lava 1); 11..=14 keep their live values. The only
+        // live non-zero slots are 12/13 (water-style cross-fade/shimmer);
+        // `cw.params.shimmer_alpha` carries the live `[13]` (the frame feeds
+        // `liquid_alpha[13]` into `LightParams`). The live `[12]` array is not
+        // carried by `CaptureWorld` yet (CROSS_FILE follow-up: pass
+        // `App.liquid_alpha` through `CaptureWorld` in `capture_driver.rs`).
         let ws = settings.biome.water_style.clamp(0, 14) as usize;
-        for i in 0..=10 {
-            if i != 1 {
-                liquid_alpha[i] = if i == ws { 1.0 } else { 0.0 };
-            }
-        }
+        let mut live_liquid_alpha = [0.0f32; 15];
+        live_liquid_alpha[13] = self.cw.params.shimmer_alpha;
+        let liquid_alpha = capture_liquid_array(&live_liquid_alpha, ws);
         // `Lighting.Initialize()` + four `LightTiles(area)` (`Main.cs:58332-58337`):
         // the four calls walk the modern engine's four-state cycle exactly
         // once — Rebuild sets MinimapUpdate(0), then MinimapUpdate (map
@@ -470,12 +481,18 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `Background_18/19` pair (and no other biome does). One value for
         // the whole capture — the surface chains (`:58447`) and the
         // underground backdrop (`:58537`) both read it.
-        let mut capture_metrics = self.cw.metrics.clone();
-        capture_metrics.holy_tile_count = if settings.biome.background_index == 6 {
-            tr_core::scene::thresholds::HALLOW_TILE_MAX
-        } else {
-            0
-        };
+        // C0682 — `Main.cs:58287-58288` saves/overrides one int; clone the
+        // live `SceneMetrics` at most once per chunk and only when the
+        // `captureBackground` head / `Background` layer actually draw with it.
+        let capture_metrics = settings.capture_background.then(|| {
+            let mut metrics = self.cw.metrics.clone();
+            metrics.holy_tile_count = if settings.biome.background_index == 6 {
+                tr_core::scene::thresholds::HALLOW_TILE_MAX
+            } else {
+                0
+            };
+            metrics
+        });
 
         let out_fb = self.frame_buffer();
         // `GraphicsDevice.Clear(Transparent)` (`:56756`).
@@ -973,7 +990,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 &*self.cw.light,
                 0.0,
                 &mut hell_bottom,
-                &capture_metrics,
+                capture_metrics
+                    .as_ref()
+                    .expect("capture_background head carries the override metrics"),
                 &mut *self.cw.ug_back,
                 0.0,
                 self.cw.lantern_sky,
@@ -1208,6 +1227,13 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 tr_render::RENDER_TARGET_MAX_REACH,
             )
         });
+        // C0681 — `Main.cs:58361`: `LiquidRenderer.Instance.PrepareDraw(drawArea)`
+        // runs ONCE per chunk before both `DrawLiquid` composites
+        // (`:58506` bg, `:58635` fg); build the liquid draw list once here and
+        // reuse it for the BackWater and Water layer callbacks.
+        let liquid_cam = screen_position + chunk_screen * 0.5;
+        let (lx0, ly0, lx1, ly1) = capture_liquid_rect(cw.world, liquid_cam, chunk_screen);
+        let liquid_draws = tr_core::liquid_draw::build(cw.world, lx0, ly0, lx1, ly1);
         // `Main.cs:58574`/`:58599`: the capture's `DrawTiles(solidLayer: false)`
         // runs BEFORE `DrawTiles(solidLayer: true)` on the one
         // `TileDrawing._rand` stream, so the capture family renders/consumes
@@ -1223,8 +1249,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             [screen.x, screen.y],
             |layer, view, cam| {
                 render_capture_layer(
-                    gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, settings, chunk_screen, screen_position,
+                    gpu, renderer, cw, layer, view, cam, &liquid_alpha, &liquid_draws, ws,
+                    capture_background, capture_metrics.as_ref(), chunk_screen, screen_position,
                 );
             },
         );
@@ -1377,24 +1403,84 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `DrawTiles(solidLayer: false)` (`:58574`) and before the waterfalls
         // (`:58582`): `PostDrawTiles(false)` (`TileDrawing.cs:414-434`) draws
         // the multi-tile vines, trees/foliage and hanging vines. The
-        // `TileFilter::ScreenExtras` tail replays the roots the Tile2
-        // callback parked in the scratch (waterfall quads and the behind-tiles
-        // NPCs are empty here — the capture draws those at their own seams).
-        // Pylons/trophies/void lenses need the tile RNG, `&mut` entity lights
-        // and the smart-interact state (`draw_pylons_trophies_void`), which
-        // `CaptureWorld` does not carry — cross-file follow-up.
+        // ScreenExtras tail replays the roots the Tile2
+        // callback parked in the scratch.
         let tile_cam = screen_position + chunk_screen * 0.5;
         let tile_screen = chunk_screen;
+        // C0011: `draw_capture_mid_entities` staged the behind-tiles NPC pass
+        // (`DrawNPCs(behindTiles: true)`, `Main.cs:58586-58592`) into the world
+        // range. `begin_world_batch` below clears `world`, so park those quads
+        // BEFORE the ScreenExtras batch and hand them to the waterfall seam
+        // (taking them after the batch collected the ScreenExtras quads
+        // instead, drawing them twice and dropping the behind-tiles NPCs).
+        let staged_npcs = renderer.take_world();
         renderer.begin_world_batch();
         let _ = draw_capture_tiles(
             renderer, &mut self.cw, TileFilter::ScreenExtras, tile_cam, tile_screen, &liquid_alpha, ws,
         );
+        // C0168: `DrawTileEntities(false)` -> `PostDrawTiles(false)` also draws
+        // the void lenses, teleportation pylons and Master trophies
+        // (`TileDrawing.cs:428-430`, bodies `:8781`/`:8825`/`:8895`). The
+        // helper pushes screen-space fx quads (`push_fx_sprite_rot`), so park
+        // the live fx range, push into a clean range, render the world batch
+        // (ScreenExtras) and then the fx quads, and restore the parked range.
+        // The draw's pylon/void-lens `AddLight` goes to a scratch list: the
+        // capture light pass already ran (`Lighting.LightTiles`), and the C#
+        // capture's draw-time `AddLight` likewise reaches only the NEXT light
+        // pass. `CaptureWorld` carries no smart-interact highlight, so the
+        // selection glow is off in captures (the sprites themselves draw).
+        let parked_fx = std::mem::take(&mut renderer.fx);
+        {
+            let special_env = crate::render::pylons::SpecialEnv {
+                global_time: anim_time % 3600.0,
+                pylon_counter: self.cw.tile_anim.tile_frame_counter[597].max(0) as u32,
+                lens_counter: self.cw.tile_anim.tile_frame_counter[491].max(0) as u32,
+                show_invisible: capture_show_invisible(&self.cw),
+            };
+            let no_highlight = crate::render::tile_outlines::HighlightArea {
+                coords: &[],
+                selected: &[],
+                hide_ui: false,
+                lx: 0,
+                ly: 0,
+                hx: 0,
+                hy: 0,
+            };
+            let mut scratch_lights = crate::entity_lights::EntityLights::default();
+            let _ = crate::render::pylons::draw_pylons_trophies_void(
+                renderer,
+                self.cw.world,
+                self.cw.light,
+                self.cw.style,
+                tile_cam,
+                1.0,
+                tile_screen,
+                anim_time,
+                &special_env,
+                self.cw.game_paused,
+                self.cw.allow_misc_dust,
+                &mut scratch_lights,
+                &mut *self.cw.tile_draw_rand,
+                &mut *self.cw.main_rand,
+                &mut *self.cw.dust,
+                self.cw.spawn_ctx,
+                &no_highlight,
+            );
+        }
         renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
+        renderer.render_fx_only(
+            gpu,
+            &fb,
+            [FB as f32 * 0.5, FB as f32 * 0.5],
+            1.0,
+            anim_time,
+        );
+        renderer.fx = parked_fx;
         if capture_entities {
             if let Some(ents) = self.entities.as_mut() {
                 crate::app::capture_entities::draw_capture_waterfalls(
                     gpu, renderer, &mut self.cw, ents, camera, screen, chunk_screen,
-                    &fb, &liquid_alpha,
+                    &fb, &liquid_alpha, staged_npcs,
                 );
             }
         }
@@ -1743,13 +1829,13 @@ fn render_capture_layer(
     view: &wgpu::TextureView,
     cam: LayerCamera,
     liquid_alpha: &[f32; 15],
+    liquid_draws: &[tr_core::liquid_draw::LiquidDraw],
     ws: usize,
     capture_background: bool,
-    settings: &CaptureSettings,
+    capture_metrics: Option<&tr_core::scene::SceneMetrics>,
     chunk_screen: Vec2,
     screen_position: Vec2,
 ) {
-    let biome = settings.biome;
     renderer.set_screen_override(Some(cam.screen_size));
     let layer_cam = Vec2::new(
         cam.screen_position[0] + cam.screen_size[0] * 0.5,
@@ -1794,7 +1880,10 @@ fn render_capture_layer(
         }
         SceneLayer::Wall => {
             renderer.begin_world_batch();
-            let _ = draw_capture_tiles(renderer, cw, TileFilter::Wall, tile_cam, tile_screen, liquid_alpha, ws);
+            // C0680 — `DrawWalls()` (`Main.cs:58540`) draws walls only: no
+            // tile-cell `DrawTiles` walk. The `TileFilter::Wall` pass in
+            // `draw_tiles` emits nothing (it `continue`s after per-cell light
+            // work), so only `draw_wall_layer_with_sight` walks the chunk.
             let (x0, y0, x1, y1) = capture_view_rect(cw.world, tile_cam, tile_screen);
             let mut stats = TileDrawStats::default();
             // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
@@ -1826,8 +1915,6 @@ fn render_capture_layer(
             } else {
                 crate::render::liquids::LiquidPass::Background
             };
-            let (x0, y0, x1, y1) = capture_liquid_rect(cw.world, tile_cam, tile_screen);
-            let draws = tr_core::liquid_draw::build(cw.world, x0, y0, x1, y1);
             // `Main.cs:56899` (background) vs `:57026` (foreground): the
             // capture's background liquid uses `Main.bloodMoon ? 9 :
             // biome.WaterStyle`, while the foreground keeps the plain biome
@@ -1860,7 +1947,7 @@ fn render_capture_layer(
             );
             crate::render::liquids::draw_waters(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light, cw.style,
-                cw.anim_time, cw.liquid_frames, &draws, pass, liquid_style, alpha,
+                cw.anim_time, cw.liquid_frames, liquid_draws, pass, liquid_style, alpha,
                 cw.lava_opacity, cw.time_for_visuals, &*cw.waterfall, Some(&area),
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
@@ -1880,12 +1967,10 @@ fn render_capture_layer(
                 // `SceneMetrics.HolyTileCount = (BackgroundIndex == 6) ?
                 // HallowTileMax : 0`, so the hallow capture shows the
                 // `Background_18/19` pair (and no other biome does).
-                let mut capture_metrics = cw.metrics.clone();
-                capture_metrics.holy_tile_count = if biome.background_index == 6 {
-                    tr_core::scene::thresholds::HALLOW_TILE_MAX
-                } else {
-                    0
-                };
+                // C0682 — reuse the per-chunk override metrics; no second
+                // `SceneMetrics` clone (the only difference is the one
+                // `holy_tile_count` int, `Main.cs:58287-58288`).
+                let capture_metrics = capture_metrics.unwrap_or(cw.metrics);
                 // `Main.hellBlackBoxBottom` (`Main.cs:2661`): the persistent
                 // floor line (`App::hell_black_box_bottom`) — the capture
                 // reads the live static's value and `draw_background` writes
@@ -2175,6 +2260,18 @@ struct CaptureSkyBack {
     mushroom_biome: f32,
 }
 
+/// C0170 — `UpdateAtmosphereTransparencyToSkyColor` (`Main.cs:64914-64917`):
+/// `if (gameMenu || netMode == 2) { atmo = 1f; }` after the distance clamp.
+/// The capture runs in-game (`gameMenu` false), so only the `net_mode == 2`
+/// server branch applies.
+fn capture_sky_atmo(net_mode: u8, computed: f32) -> f32 {
+    if net_mode == 2 {
+        1.0
+    } else {
+        computed
+    }
+}
+
 fn capture_sky_back(
     cw: &mut CaptureWorld<'_>,
     settings: &CaptureSettings,
@@ -2211,6 +2308,10 @@ fn capture_sky_back(
             cw.world.width,
         )
     };
+    // C0170 — `Main.cs:64914-64917`: `UpdateAtmosphereTransparencyToSkyColor`
+    // forces `atmo = 1f` on `gameMenu || netMode == 2` (the capture runs
+    // in-game, so only the server branch applies).
+    let atmo = capture_sky_atmo(cw.net_mode, atmo);
     // `Main.cs:56709-56722` / `:58313-58324`: the full `SetBackColor` chain
     // with the CAPTURE biome's tile-colour influences, the live graveyard /
     // eclipse light / cloud alpha / lightning, then
@@ -2259,7 +2360,12 @@ fn capture_sky_back(
                 cw.style.mode,
                 tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
             ),
-            in_game_menu_or_server: false,
+            // C0170 / `Main.cs:58316`: `isInGameMenuOrIsServer = (gameMenu ||
+            // netMode == 2)`. The capture runs in-game, so the flag is the
+            // `net_mode == 2` branch (previously hard-coded `false`, which
+            // mixed client SetBackColor/atmo with the netMode==2 star / lens
+            // flips on a Host).
+            in_game_menu_or_server: cw.net_mode == 2,
             game_menu: false,
         },
         main_blood_moon: cw.world.blood_moon,
@@ -3032,7 +3138,9 @@ mod tests {
         let pos = |needle: &str| chunk.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
         let flare = pos("draw_lens_flare(");
         let wires = pos("draw_wires(");
-        let fx_only = pos("render_fx_only(");
+        // C0168 added an earlier fx flush at the DrawTileEntities(false) seam;
+        // the flare's own fx render is the first one after `draw_lens_flare(`.
+        let fx_only = chunk[flare..].find("render_fx_only(").unwrap() + flare;
         let scaling = pos("if settings.use_scaling && scaled_framebuffer_size > 0");
         assert!(
             wires < flare,
@@ -3428,5 +3536,214 @@ mod tests {
         assert!(!foliage.contains("        192,\n        world.width,"), "pad is a parameter now");
         let live = include_str!("frame/draw.rs").replace("\r\n", "\n");
         assert!(live.contains("screen,\n                            192,\n                            water_style,"));
+    }
+
+    /// C0011 — `Main.cs:58576`, `:58586-58592`: the behind-tiles NPC pass
+    /// staged before Tile2 must survive the ScreenExtras batch (its
+    /// `begin_world_batch` clears `world`), and the ScreenExtras quads must
+    /// not be taken as the staged NPCs and painted twice.
+    #[test]
+    fn a5_c0011_screen_extras_batch_keeps_staged_behind_tile_npcs() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let mid = chunk.find("draw_capture_mid_entities(").unwrap();
+        let take = chunk.find("let staged_npcs = renderer.take_world();").unwrap();
+        let extras = chunk.find("TileFilter::ScreenExtras").unwrap();
+        let extras_render = chunk[extras..].find("render_world_only(").unwrap() + extras;
+        let falls = chunk.find("draw_capture_waterfalls(").unwrap();
+        assert!(
+            mid < take && take < extras && extras < extras_render && extras_render < falls,
+            "staged NPCs parked after the mid entities, before the ScreenExtras clear and the waterfall seam"
+        );
+        // `begin_world_batch` (the clear) follows the take.
+        let batch = chunk[..extras].rfind("renderer.begin_world_batch();").unwrap();
+        assert!(take < batch, "take_world before begin_world_batch clears the range");
+        // The waterfall call forwards the parked quad list.
+        let call = &chunk[falls..falls + chunk[falls..].find(");").unwrap()];
+        assert!(call.contains("&liquid_alpha, staged_npcs,"), "staged NPCs forwarded");
+        let ce = include_str!("capture_entities.rs").replace("\r\n", "\n");
+        let wf = &ce[ce.find("pub(crate) fn draw_capture_waterfalls").unwrap()
+            ..ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()];
+        assert!(
+            wf.contains("staged_npcs: Vec<tr_render::SpriteInstance>,")
+                && !wf.contains("take_world("),
+            "the waterfall seam no longer takes the ScreenExtras leftovers"
+        );
+        assert!(wf.contains("renderer.world.extend(staged_npcs);"));
+    }
+
+    /// C0168 — `Main.cs:58576` -> `PostDrawTiles(false)` (`TileDrawing.cs:428-430`):
+    /// capture's DrawTileEntities seam must draw Void Lenses, teleportation
+    /// pylons and Master trophies alongside the ScreenExtras tile pass.
+    #[test]
+    fn a5_c0168_capture_draw_tile_entities_draws_pylons_trophies_void_lenses() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let extras = chunk.find("TileFilter::ScreenExtras").unwrap();
+        let spawn = chunk.find("draw_pylons_trophies_void(").expect("pylon/trophy/void-lens seam");
+        let render = chunk[spawn..].find("render_world_only(").unwrap() + spawn;
+        let falls = chunk.find("draw_capture_waterfalls(").unwrap();
+        assert!(
+            extras < spawn && spawn < render && render < falls,
+            "pylon/trophy/void-lens pass inside the DrawTileEntities(false) batch, before waterfalls"
+        );
+        let call_start = chunk
+            .find("let special_env = crate::render::pylons::SpecialEnv {")
+            .unwrap();
+        let call = &chunk[call_start..render];
+        assert!(call.contains(
+            "pylon_counter: self.cw.tile_anim.tile_frame_counter[597].max(0) as u32,"
+        ));
+        assert!(call.contains(
+            "lens_counter: self.cw.tile_anim.tile_frame_counter[491].max(0) as u32,"
+        ));
+        assert!(call.contains("show_invisible: capture_show_invisible(&self.cw),"));
+        assert!(call.contains("&mut *self.cw.tile_draw_rand,"));
+        assert!(call.contains("&mut *self.cw.main_rand,"));
+        assert!(call.contains("&mut *self.cw.dust,"));
+        assert!(call.contains("self.cw.spawn_ctx,"));
+        assert!(call.contains("&no_highlight,"));
+        let pylons = include_str!("../render/pylons.rs");
+        assert!(pylons.contains("pub(crate) fn draw_pylons_trophies_void("));
+        // The live path keeps its own call unchanged.
+        let live = include_str!("frame/draw.rs");
+        assert!(live.matches("draw_pylons_trophies_void(").count() >= 1);
+    }
+
+    /// C0170 — `Main.cs:58316`, `:64747`, `:64914-64917`: on `netMode == 2`
+    /// the capture takes the full server branch: no stars,
+    /// `isInGameMenuOrIsServer`, and `atmo = 1f`.
+    #[test]
+    fn a5_c0170_capture_netmode_2_uses_consistent_server_branches() {
+        assert_eq!(capture_sky_atmo(2, 0.25), 1.0);
+        assert_eq!(capture_sky_atmo(1, 0.25), 0.25);
+        assert_eq!(capture_sky_atmo(0, 0.0), 0.0);
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let sky_back = &src[src.find("fn capture_sky_back(").unwrap()
+            ..src.find("fn capture_downscale_zoom(").unwrap()];
+        assert!(sky_back.contains("in_game_menu_or_server: cw.net_mode == 2,"));
+        assert!(!sky_back.contains("in_game_menu_or_server: false,"));
+        assert!(sky_back.contains("let atmo = capture_sky_atmo(cw.net_mode, atmo);"));
+        // Stars (natural + artificial) and the lens-flare celestial pin all
+        // test the same `net_mode == 2` server condition.
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(chunk.contains("if self.cw.net_mode != 2"));
+        assert!(chunk.contains("&& self.cw.net_mode != 2"));
+        assert!(chunk.contains("self.cw.net_mode == 2,"));
+    }
+
+    /// C0169 — `Main.DrawCapture` (`Main.cs:58286`, `:58306-58312`,
+    /// `:58687`): the capture's local `liquidAlpha` copy overrides only slots
+    /// 0..=10 (skipping lava 1); 11..=14 keep the live values (the live
+    /// water-style cross-fade/shimmer fades).
+    #[test]
+    fn a5_c0169_capture_liquid_alpha_preserves_live_high_slots() {
+        let mut live = [0.0f32; 15];
+        live[1] = 0.25; // lava slot: skipped by the C# loop, kept from live
+        live[12] = 0.6; // cross-fade slot
+        live[13] = 0.4; // shimmer/ocean fade slot
+        let got = capture_liquid_array(&live, 3);
+        assert_eq!(got[3], 1.0, "capture biome water style is forced to 1");
+        assert_eq!(got[0], 0.0, "other water styles are zeroed");
+        assert_eq!(got[10], 0.0, "slot 10 is in the 0..=10 override range");
+        assert_eq!(got[1], 0.25, "slot 1 (lava) is skipped");
+        assert_eq!(
+            got[11..=14],
+            [0.0f32, 0.6, 0.4, 0.0],
+            "slots 11..=14 keep the live values"
+        );
+        assert_eq!(live[3], 0.0, "the live array is not mutated");
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(chunk.contains("live_liquid_alpha[13] = self.cw.params.shimmer_alpha;"));
+        assert!(chunk.contains("let liquid_alpha = capture_liquid_array(&live_liquid_alpha, ws);"));
+        assert!(!chunk.contains("liquid_alpha[i] = if i == ws { 1.0 } else { 0.0 };"));
+    }
+
+    /// C0680 — `Main.cs:58540` `DrawWalls()` draws walls only: the capture's
+    /// Wall layer no longer runs the no-op `draw_tiles(TileFilter::Wall)` walk
+    /// before `draw_wall_layer_with_sight`.
+    #[test]
+    fn a5_c0680_capture_wall_layer_skips_noop_tile_walk() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let layer = &src[src.find("fn render_capture_layer(").unwrap()
+            ..src.find("fn draw_capture_tiles(").unwrap()];
+        let wall = layer.find("SceneLayer::Wall =>").expect("Wall arm");
+        let water = layer.find("SceneLayer::Water | SceneLayer::BackWater =>").expect("Water arm");
+        let arm = &layer[wall..water];
+        assert!(arm.contains("renderer.begin_world_batch();"));
+        assert!(arm.contains("draw_wall_layer_with_sight("));
+        assert!(arm.contains("renderer.render_world_only("));
+        assert!(
+            !arm.contains("draw_capture_tiles("),
+            "Wall layer must not run the no-op draw_tiles(TileFilter::Wall) walk"
+        );
+        assert!(!layer.contains("draw_capture_tiles(renderer, cw, TileFilter::Wall"));
+    }
+
+    /// C0681 — `Main.cs:58361`: `LiquidRenderer.Instance.PrepareDraw(drawArea)`
+    /// runs once per chunk before the background/foreground `DrawLiquid`
+    /// composites; the port builds the liquid draw list once and passes it to
+    /// both the BackWater and Water layers.
+    #[test]
+    fn a5_c0681_capture_builds_liquid_draws_once_per_chunk() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert_eq!(
+            chunk.matches("liquid_draw::build(").count(),
+            1,
+            "one liquid draw-list build per chunk"
+        );
+        let build = chunk.find("liquid_draw::build(").unwrap();
+        let tiles = chunk.find("render_to_targets_tile2_first(").unwrap();
+        assert!(
+            build < tiles,
+            "PrepareDraw-equivalent build precedes the layer callbacks"
+        );
+        assert!(chunk.contains("let liquid_draws = tr_core::liquid_draw::build(cw.world, lx0, ly0, lx1, ly1);"));
+        assert!(chunk.contains("&liquid_alpha, &liquid_draws, ws,"));
+        let layer = &src[src.find("fn render_capture_layer(").unwrap()
+            ..src.find("fn draw_capture_tiles(").unwrap()];
+        assert!(
+            !layer.contains("liquid_draw::build("),
+            "layer callbacks reuse the per-chunk liquid draw list"
+        );
+        assert!(layer.contains("liquid_draws: &[tr_core::liquid_draw::LiquidDraw]"));
+        assert!(layer.contains("liquid_draws, pass, liquid_style, alpha,"));
+        let water = &layer[layer.find("SceneLayer::Water | SceneLayer::BackWater =>").unwrap()
+            ..layer.find("SceneLayer::Background | SceneLayer::BackgroundSwap =>").unwrap()];
+        // Both composites are driven per chunk from the same built list.
+        assert!(
+            chunk.matches("composite_capture(").count() >= 2,
+            "BackWater and Water composites both run per chunk"
+        );
+        assert!(water.contains("LiquidPass::Foreground") && water.contains("LiquidPass::Background"));
+    }
+
+    /// C0682 — `Main.cs:58287-58288`: save/override one int, not a whole
+    /// `SceneMetrics` copy per layer. One per-chunk clone (only when
+    /// `captureBackground` draws with it) is shared with the Background layer.
+    #[test]
+    fn a5_c0682_capture_metrics_cloned_once_per_chunk() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        assert_eq!(
+            prod.matches("cw.metrics.clone()").count(),
+            1,
+            "exactly one SceneMetrics clone per captured chunk"
+        );
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(chunk.contains("settings.capture_background.then(|| {"));
+        assert!(chunk.contains("metrics.holy_tile_count = if settings.biome.background_index == 6 {"));
+        assert!(chunk.contains("capture_background, capture_metrics.as_ref(), chunk_screen, screen_position,"));
+        let layer = &src[src.find("fn render_capture_layer(").unwrap()
+            ..src.find("fn draw_capture_tiles(").unwrap()];
+        assert!(
+            !layer.contains("metrics.clone()"),
+            "Background layer must not re-clone SceneMetrics"
+        );
+        assert!(layer.contains("capture_metrics: Option<&tr_core::scene::SceneMetrics>,"));
+        assert!(layer.contains("let capture_metrics = capture_metrics.unwrap_or(cw.metrics);"));
+        assert!(layer.contains("show_invisible, &capture_metrics, cw.ug_back,"));
     }
 }

@@ -263,7 +263,7 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
                                 && (!world.frame_important[inner as usize]
                                     || crate::tiledata::SET_BREAKABLE_WHEN_PLACING.has(inner)
                                     || crate::tileobject::tile_cut(inner))
-                                && !crate::tiledata::TILE_SOLID.has(inner)));
+                                && !world.tile_solid_live(inner)));
                     if !can_kill {
                         continue;
                     }
@@ -967,7 +967,7 @@ fn solid_tile_qc(world: &World, x: i32, y: i32) -> bool {
         return false;
     }
     t.active()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -1500,6 +1500,43 @@ mod tests {
         assert!(
             !solid_tile3_world(&w, 0, 10),
             "InWorld(0, 10, 1) is false, so SolidTile3(i, j) is false"
+        );
+    }
+
+    /// A5 C1125 (`WorldGen.cs:2676-2690`): in the `count >= 4` treasure-ring
+    /// sweep `!Main.tileSolid[tile2.type]` reads the LIVE table, where 484
+    /// (FinalCleanup `:22337`) is false while the boot `TILE_SOLID` keeps it
+    /// solid. An active 484 in the ring around a treasure tile is converted
+    /// to spikes instead of skipped as solid.
+    #[test]
+    fn a5_c1125_actually_no_traps_ring_reads_live_tile_solid() {
+        use crate::tile::FLAG_ACTIVE;
+        let mut w = World::new("traps".into(), 300, 300);
+        // Default spawn (150, 75); (50, 150) is outside the 100-tile skip.
+        assert_eq!((w.spawn_x, w.spawn_y), (150, 75));
+        let treasure = w.index(50, 150);
+        w.tiles[treasure].kind = 21; // a Container, `is_treasure`
+        w.tiles[treasure].flags |= FLAG_ACTIVE;
+        let ring = w.index(51, 150);
+        w.tiles[ring].kind = 484;
+        w.tiles[ring].flags |= FLAG_ACTIVE;
+        // FinalCleanup (`WorldGen.cs:22337`) clears the live tileSolid[484] slot.
+        w.tile_solid_484 = false;
+        assert!(crate::tiledata::TILE_SOLID.has(484));
+        assert!(!w.tile_solid_live(484));
+        let mut rng = crate::worldgen::noise::Rng(0x5EED);
+        actually_no_traps(
+            &mut w,
+            &mut rng,
+            MicroSeedFlags::from(MicroSeedFlags::ACTUALLY_NO_TRAPS),
+            4,
+        );
+        let t = w.tile(51, 150).unwrap();
+        assert!(
+            t.active() && matches!(t.kind, 48 | 232),
+            "live-non-solid 484 in the ring becomes spike, got kind {} active {}",
+            t.kind,
+            t.active()
         );
     }
 

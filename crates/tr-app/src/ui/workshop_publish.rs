@@ -365,8 +365,11 @@ pub(crate) fn publish_row(
         None
     };
     let icon_border = if icon_w == 72.0 {
-        // The 72x72 frame centred in the clamped area (`:69-70`).
-        Some(icon)
+        // The 72x72 frame: `ScaleToFit` is false on the border `UIImage`
+        // (`UIWorkshopPublishResourcePackListItem.cs:67-72`, `UIImage.cs:102`),
+        // so it paints its natural 72x72 texture at the icon area origin and
+        // overflows the clamped 72x70 area by 2 px instead of squashing (C0998).
+        Some([icon[0], icon[1], icon_w, icon_h])
     } else {
         None
     };
@@ -751,10 +754,31 @@ pub(crate) struct PublishWorldsState {
     pub icon_state: crate::ui::world_select::WorldIconState,
 }
 
+/// The world row's icon dimensions from `GetIconElement`'s texture
+/// (`AWorldListItem.cs:171-185`): Zenith 62x60, Hallow hardmode 59x58, else
+/// 60x58 (`world_select::world_icon_size`).
+pub(crate) fn world_row_icon_size(entry: &save_list::WorldEntry) -> [f32; 2] {
+    crate::ui::world_select::world_icon_size(
+        &crate::ui::world_select::WorldIconFlags::from_entry(entry),
+    )
+}
+
 /// The world row's Publish button rect for the click table / hit ids.
 pub(crate) fn world_action_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
+    world_action_rect_for_entry(lookups, row_rect, i, None)
+}
+
+/// Entry-aware [`world_action_rect`] (C0999): uses the world's real icon
+/// width (`world_select::world_icon_size`), which feeds the name/plate anchors.
+pub(crate) fn world_action_rect_for_entry(
+    lookups: &assets::Lookups,
+    row_rect: [f32; 4],
+    i: usize,
+    entry: Option<&save_list::WorldEntry>,
+) -> [f32; 4] {
+    let [w, h] = entry.map_or([60.0, 58.0], world_row_icon_size);
     publish_row(
-        row_rect, i, 60.0, 58.0,
+        row_rect, i, w, h,
         publish_button_size_headless(lookups),
         size_plate_extra(),
     )
@@ -764,8 +788,20 @@ pub(crate) fn world_action_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i
 /// The world row's `_worldIcon` rect for the click table (60x58,
 /// `UIWorkshopPublishWorldListItem.cs:33-37`; c1205).
 pub(crate) fn world_icon_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
+    world_icon_rect_for_entry(lookups, row_rect, i, None)
+}
+
+/// Entry-aware [`world_icon_rect`] (C0999): the icon's natural 62x60 / 59x58
+/// / 60x58 rect.
+pub(crate) fn world_icon_rect_for_entry(
+    lookups: &assets::Lookups,
+    row_rect: [f32; 4],
+    i: usize,
+    entry: Option<&save_list::WorldEntry>,
+) -> [f32; 4] {
+    let [w, h] = entry.map_or([60.0, 58.0], world_row_icon_size);
     publish_row(
-        row_rect, i, 60.0, 58.0,
+        row_rect, i, w, h,
         publish_button_size_headless(lookups),
         size_plate_extra(),
     )
@@ -855,7 +891,8 @@ pub(crate) fn draw_publish_worlds(
     // The `UIList` scissor (`UIList.cs:54-60`, `UIElement.cs:222-237`). K9-3.
     r.push_clip(l.list);
     for (i, entry) in state.worlds.iter().enumerate() {
-        let row = publish_row(row_rect, i, 60.0, 58.0, btn, extra);
+        let [icon_w, icon_h] = world_row_icon_size(entry);
+        let row = publish_row(row_rect, i, icon_w, icon_h, btn, extra);
         if row.card[1] + row.card[3] <= l.list[1] || row.card[1] >= l.list[1] + l.list[3] {
             continue;
         }
@@ -978,10 +1015,12 @@ pub(crate) fn import_row(
     divider_h: f32,
     plate_h: f32,
     size_plate_extra: f32,
+    icon_w: f32,
+    icon_h: f32,
 ) -> ImportRow {
     let card = super::workshop_rows::row_card(row_rect, index, 96.0, 101.0);
     let inner = uistate::inner(card, [6.0; 4]);
-    let icon = [inner[0] + 4.0, inner[1], 60.0, 58.0];
+    let icon = [inner[0] + 4.0, inner[1], icon_w, icon_h];
     let play = [inner[0] + 4.0, inner[1] + inner[3] - btn[1], btn[0], btn[1]];
     // The label element: VAlign 1 of its 16 px MinHeight, Top -3 (`:52-54`);
     // the small UIText draws 2 px above (`UIText.cs:138`).
@@ -1026,15 +1065,37 @@ pub(crate) fn import_row(
 /// The import row's play-button rect for the click table / hit ids — the
 /// headless ButtonPlay size (the sheet, or the 22x22 ctor fallback).
 pub(crate) fn import_action_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
+    import_action_rect_for_entry(lookups, row_rect, i, None)
+}
+
+/// Entry-aware [`import_action_rect`] (C0999).
+pub(crate) fn import_action_rect_for_entry(
+    lookups: &assets::Lookups,
+    row_rect: [f32; 4],
+    i: usize,
+    entry: Option<&save_list::WorldEntry>,
+) -> [f32; 4] {
     let btn = lookups.card_buttons[0]
         .map_or([22.0, 22.0], |s| [s.width as f32, s.height as f32]);
-    import_row(row_rect, i, btn, [0.0, 0.0], 4.0, 27.0, size_plate_extra()).play
+    let [w, h] = entry.map_or([60.0, 58.0], world_row_icon_size);
+    import_row(row_rect, i, btn, [0.0, 0.0], 4.0, 27.0, size_plate_extra(), w, h).play
 }
 
 /// The import row's `_worldIcon` rect for the click table (60x58 at the
 /// inner top, `UIWorkshopImportWorldListItem.cs:38-41`; c1205).
 pub(crate) fn import_icon_rect(_lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
-    import_row(row_rect, i, [22.0, 22.0], [0.0, 0.0], 4.0, 27.0, size_plate_extra()).icon
+    import_icon_rect_for_entry(_lookups, row_rect, i, None)
+}
+
+/// Entry-aware [`import_icon_rect`] (C0999): the world icon's natural size.
+pub(crate) fn import_icon_rect_for_entry(
+    _lookups: &assets::Lookups,
+    row_rect: [f32; 4],
+    i: usize,
+    entry: Option<&save_list::WorldEntry>,
+) -> [f32; 4] {
+    let [w, h] = entry.map_or([60.0, 58.0], world_row_icon_size);
+    import_row(row_rect, i, [22.0, 22.0], [0.0, 0.0], 4.0, 27.0, size_plate_extra(), w, h).icon
 }
 
 /// `UIWorkshopImportWorldListItem.DrawPanel` (`:144-149`): the
@@ -1133,7 +1194,8 @@ pub(crate) fn draw_import_worlds(
     // The `UIList` scissor (`UIList.cs:54-60`, `UIElement.cs:222-237`). K9-3.
     r.push_clip(l.list);
     for (i, entry) in state.worlds.iter().enumerate() {
-        let row = import_row(row_rect, i, btn, badge, divider_h, plate_h, extra);
+        let [icon_w, icon_h] = world_row_icon_size(entry);
+        let row = import_row(row_rect, i, btn, badge, divider_h, plate_h, extra, icon_w, icon_h);
         if row.card[1] + row.card[3] <= l.list[1] || row.card[1] >= l.list[1] + l.list[3] {
             continue;
         }
@@ -1173,7 +1235,7 @@ pub(crate) fn draw_import_worlds(
         text::border_string(
             r,
             lookups,
-            row.icon[0] + 60.0 + 6.0,
+            row.icon[0] + row.icon[2] + 6.0,
             row.icon[1] - 2.0,
             tint,
             &name,
@@ -1328,7 +1390,8 @@ mod tests {
         // 293 + (70-70)/2 = 293; the inner icon is 66x64 at +3 (`:59-62`).
         assert_eq!(row.icon, [110.0, 293.0, 72.0, 70.0]);
         assert_eq!(row.pack_icon.unwrap(), [113.0, 296.0, 66.0, 64.0]);
-        assert_eq!(row.icon_border.unwrap(), [110.0, 293.0, 72.0, 70.0]);
+        // C0998: the border keeps its natural 72x72 and overflows 2 px.
+        assert_eq!(row.icon_border.unwrap(), [110.0, 293.0, 72.0, 72.0]);
         assert_eq!(row.publish, [620.0, 323.0, 100.0, 40.0]);
         assert_eq!(row.name_pos, [190.0, 296.0]);
         // num2 = (614 - 22 - 72 - 100)/2 = 210.
@@ -1355,7 +1418,8 @@ mod tests {
         // inner = (106, 206, 614, 70): VAlign 0.5 of the clamped 70 px area.
         assert_eq!(row.icon, [110.0, 206.0, 72.0, 70.0]);
         assert_eq!(row.pack_icon.unwrap(), [113.0, 209.0, 66.0, 64.0]);
-        assert_eq!(row.icon_border.unwrap(), [110.0, 206.0, 72.0, 70.0]);
+        // C0998: natural 72x72 border at the clamped area's origin.
+        assert_eq!(row.icon_border.unwrap(), [110.0, 206.0, 72.0, 72.0]);
     }
 
     /// The grey pair (`:109-110`, `:120-121`) — unreachable live (no
@@ -1485,7 +1549,7 @@ mod tests {
     #[test]
     fn the_import_row_geometry_follows_the_ctor() {
         let list = [100.0, 200.0, 626.0, 546.0];
-        let row = import_row(list, 1, [22.0, 22.0], [22.0, 22.0], 4.0, 27.0, 40.0);
+        let row = import_row(list, 1, [22.0, 22.0], [22.0, 22.0], 4.0, 27.0, 40.0, 60.0, 58.0);
         assert_eq!(row.card, [100.0, 301.0, 626.0, 96.0]); // 101 pitch
         // inner = (106, 307, 614, 84); the icon rides the inner TOP.
         assert_eq!(row.icon, [110.0, 307.0, 60.0, 58.0]);
@@ -1528,6 +1592,75 @@ mod tests {
         // The second row rides at +101.
         let body2 = Vec2::new(l.list[0] + 300.0, l.list[1] + 111.0);
         assert_eq!(click(body2, true), Click::Import(1));
+    }
+
+    /// C0998 — the pack row's `Achievement_Borders` frame keeps its natural
+    /// 72x72 texture at the icon area origin even though the area clamps to
+    /// 72x70 (`UIWorkshopPublishResourcePackListItem.cs:67-72`,
+    /// `UIImage.cs:102`: `ScaleToFit` is false).
+    #[test]
+    fn a5_c0998_pack_border_keeps_natural_72x72() {
+        let row = publish_row([100.0, 200.0, 626.0, 546.0], 0, 72.0, 72.0, [100.0, 40.0], 0.0);
+        assert_eq!(row.icon, [110.0, 206.0, 72.0, 70.0], "area still clamps to 70");
+        assert_eq!(row.icon_border.unwrap(), [110.0, 206.0, 72.0, 72.0]);
+    }
+
+    /// C0999 — world rows in the publish/import lists take their icon size
+    /// from `GetIconElement`'s texture (`world_select::world_icon_size`):
+    /// Zenith 62x60, Hallow 59x58, else 60x58; the name/divider/plate anchors
+    /// follow the real icon width (`UIWorkshopPublishWorldListItem.cs:112-119`,
+    /// `UIWorkshopImportWorldListItem.cs:156-172`, `AWorldListItem.cs:171-185`).
+    #[test]
+    fn a5_c0999_world_rows_use_natural_world_icon_size() {
+        let list = [100.0, 200.0, 626.0, 546.0];
+        let lookups = assets::Lookups::default();
+        let zenith = save_list::WorldEntry { seeds: 128, ..Default::default() };
+        let hallow = save_list::WorldEntry {
+            hard_mode: true,
+            crimson: false,
+            seeds: 0,
+            ..Default::default()
+        };
+        let plain = save_list::WorldEntry::default();
+        assert_eq!(world_row_icon_size(&zenith), [62.0, 60.0]);
+        assert_eq!(world_row_icon_size(&hallow), [59.0, 58.0]);
+        assert_eq!(world_row_icon_size(&plain), [60.0, 58.0]);
+
+        // Publish rows: VAlign 0.5 of the 70 px inner height.
+        assert_eq!(
+            world_icon_rect_for_entry(&lookups, list, 0, Some(&zenith)),
+            [110.0, 211.0, 62.0, 60.0]
+        );
+        assert_eq!(
+            world_icon_rect_for_entry(&lookups, list, 0, Some(&hallow)),
+            [110.0, 212.0, 59.0, 58.0]
+        );
+        let zrow = publish_row(list, 0, 62.0, 60.0, [100.0, 40.0], 0.0);
+        assert_eq!(zrow.name_pos, [178.0, 209.0], "62 + 6 name gap");
+        let hrow = publish_row(list, 0, 59.0, 58.0, [100.0, 40.0], 0.0);
+        assert_eq!(hrow.name_pos, [175.0, 209.0], "59 + 6 name gap");
+
+        // Import rows: icon at inner top, name/divider at icon right + 6/0.
+        let irow = import_row(list, 0, [22.0, 22.0], [22.0, 22.0], 4.0, 27.0, 0.0, 62.0, 60.0);
+        assert_eq!(irow.icon, [110.0, 206.0, 62.0, 60.0]);
+        assert_eq!(irow.divider[0], 172.0, "divider starts at the 62 px icon's right edge");
+        assert_eq!(
+            import_icon_rect_for_entry(&lookups, list, 0, Some(&zenith)),
+            [110.0, 206.0, 62.0, 60.0]
+        );
+        let src = include_str!("workshop_publish.rs");
+        let prod = src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production section");
+        assert!(
+            prod.contains("row.icon[0] + row.icon[2] + 6.0"),
+            "import name anchor uses the real icon width"
+        );
+        assert!(
+            !prod.contains("publish_row(row_rect, i, 60.0, 58.0"),
+            "draw path no longer hard-codes 60x58"
+        );
     }
 
     /// `UIImageButton.cs:51` + `:13-15` + `:23`: the import row's `ButtonPlay`

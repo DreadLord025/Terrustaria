@@ -408,13 +408,47 @@ impl LightParams {
         }
     }
 
-    /// A cheap identity of every parameter that can change a light sample, for the
-    /// app's world-instance cache. The light map keeps its own exact key; this only
-    /// has to change whenever the map's contents would.
+    /// A cheap identity of the stable ambient parameters that belong in the
+    /// app's world-instance (G6) cache key. The light map keeps its own exact
+    /// key (`key()`); this only has to change when a *non-clock* ambient
+    /// input changes.
+    ///
+    /// C0005: the per-tick oscillators/clocks (`mouse_text_color`,
+    /// `demon_torch`, `disco`, `global_time`, `time_for_visuals`, `time`,
+    /// `rng_seed`) and `hell_glow` (a sine of `anim_time`) step on every
+    /// rendered frame, so hashing them here made `WorldFrameKey.light_params`
+    /// differ every frame and the G6 world range never reused. They stay in
+    /// `key()` (the exact light-map cache key), while the frame key
+    /// tracks light-map changes through `LightMap::generation()`. Only the
+    /// stable state flags below can invalidate cached tile pixels without a
+    /// clock step. `master_color` is deliberately absent from both keys (the
+    /// 698 jar lid reads it; the G6 `anim` slot carries its pulse).
     pub fn identity(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.key(0).hash(&mut h);
+        [
+            self.sky[0].to_bits(),
+            self.sky[1].to_bits(),
+            self.sky[2].to_bits(),
+        ]
+        .hash(&mut h);
+        self.day_time.hash(&mut h);
+        self.raining.hash(&mut h);
+        self.shimmer_darken.to_bits().hash(&mut h);
+        self.shimmer_alpha.to_bits().hash(&mut h);
+        self.sundial_cooldown.hash(&mut h);
+        self.moondial_cooldown.hash(&mut h);
+        self.cage_mode.hash(&mut h);
+        self.draw_invisible_walls.hash(&mut h);
+        self.water_style.hash(&mut h);
+        self.air_light_decay.to_bits().hash(&mut h);
+        self.solid_light_decay.to_bits().hash(&mut h);
+        self.night_vision.hash(&mut h);
+        self.blind.hash(&mut h);
+        self.blackout.hash(&mut h);
+        self.headcovered.hash(&mut h);
+        self.net_mode.hash(&mut h);
+        self.my_player.hash(&mut h);
         h.finish()
     }
 }
@@ -611,5 +645,71 @@ mod tests {
         p.air_light_decay = 0.5;
         assert_ne!(key, p.key(7), "air_light_decay must invalidate the cache");
         assert_ne!(key, base.key(8), "world_revision must invalidate the cache");
+    }
+
+    /// C0005 (AUDIT-5): `LightParams::identity()` feeds the app's G6
+    /// `WorldFrameKey.light_params`; hashing the per-tick oscillators/clocks
+    /// made the world range miss on every drawn frame. The exact light-map
+    /// key (`key()`) must keep seeing them, the G6 identity must not.
+    #[test]
+    fn a5_c0005_identity_ignores_per_frame_clocks() {
+        let base = LightParams::default();
+        let id = base.identity();
+        assert_eq!(id, base.identity(), "identity must be deterministic");
+
+        // Per-tick clocks/oscillators: the exact light-map key still flips
+        // (same-frame map cache stays correct) but the G6 identity is stable.
+        let mut p = base;
+        p.mouse_text_color = p.mouse_text_color.wrapping_add(1);
+        assert_ne!(base.key(0), p.key(0));
+        assert_eq!(id, p.identity(), "mouse_text_color is a per-tick oscillator");
+        let mut p = base;
+        p.demon_torch = (p.demon_torch - 0.01).max(0.0);
+        assert_ne!(base.key(0), p.key(0));
+        assert_eq!(id, p.identity(), "demon_torch is a per-tick oscillator");
+        let mut p = base;
+        p.disco = [1, 2, 3];
+        assert_eq!(id, p.identity(), "disco is a per-frame oscillator");
+        let mut p = base;
+        p.global_time = 12.5;
+        assert_eq!(id, p.identity(), "global_time is a clock");
+        let mut p = base;
+        p.time_for_visuals += 1.0;
+        assert_eq!(id, p.identity(), "time_for_visuals is a clock");
+        let mut p = base;
+        p.time = 1234.0;
+        assert_eq!(id, p.identity(), "time is a clock");
+        let mut p = base;
+        p.rng_seed = p.rng_seed.wrapping_add(1);
+        assert_eq!(id, p.identity(), "rng_seed is a per-frame seed");
+        let mut p = base;
+        p.hell_glow = (p.hell_glow + 0.01).min(1.0);
+        assert_eq!(id, p.identity(), "hell_glow is a sine of the global clock");
+
+        // Stable state flags still invalidate the cached world range.
+        let mut p = base;
+        p.water_style = p.water_style.wrapping_add(1);
+        assert_ne!(id, p.identity(), "water_style must invalidate");
+        let mut p = base;
+        p.day_time = !p.day_time;
+        assert_ne!(id, p.identity(), "day_time must invalidate");
+        let mut p = base;
+        p.raining = !p.raining;
+        assert_ne!(id, p.identity(), "raining must invalidate");
+        let mut p = base;
+        p.draw_invisible_walls = !p.draw_invisible_walls;
+        assert_ne!(id, p.identity(), "draw_invisible_walls must invalidate");
+        let mut p = base;
+        p.blind = !p.blind;
+        assert_ne!(id, p.identity(), "blind must invalidate");
+        let mut p = base;
+        p.sky = [0.5, 0.5, 0.5];
+        assert_ne!(id, p.identity(), "sky must invalidate");
+        let mut p = base;
+        p.shimmer_darken = 0.5;
+        assert_ne!(id, p.identity(), "shimmer_darken must invalidate");
+        let mut p = base;
+        p.cage_mode[0][0] = 2;
+        assert_ne!(id, p.identity(), "cage_mode must invalidate");
     }
 }

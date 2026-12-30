@@ -1607,8 +1607,14 @@ pub(crate) fn place_thing_lock_chest(app: &mut App, tx: i32, ty: i32) -> bool {
     let ox = tx - col as i32;
     let oy = ty - (tile.frame_y / 18) as i32;
     let downed_plant = app.world.downed_plant_boss;
+    let progression = lock_progression(tile.kind, style);
     if !lock_chest(&mut app.world, ox, oy, downed_plant) {
         return false;
+    }
+    // `Chest.cs:473` — `Chest.Lock` fires the progression event itself, so
+    // the local Lock item path credits BIG_BOOTY just like the net 52 arm.
+    if let Some(id) = progression {
+        let _ = app.notify_progression_net(id);
     }
     // `:42052-42056` — spend one lock; an emptied slot becomes `new Item()`.
     let slot = &mut app.inventory[app.selected];
@@ -2016,12 +2022,14 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // after the key walk: the walk holds a mutable borrow of `app`'s
         // inventory, so the `98` broadcast waits for the loop to end.
         let mut unlocked_progression: Option<u32> = None;
-        // `:33457-33493` — the key scan over `inventory[0..=58]`: the port's
-        // inventory grid (0-49), the coins (50-53), the ammo (54-57) and the
-        // trash slot (58) — `EquipSlots` mirrors the C# array layout
-        // (`inv.rs:26-34`); the equipment rows are outside the scan. The
-        // loop keeps scanning after a success, but `Chest.Unlock` answers
-        // false once the chest is unlocked — exactly one key is consumed.
+        // `:33457-33493` / `:33494` — the key scan over the C# array
+        // `inventory[0..=58]`: the port's inventory grid (0-49), the coins
+        // (50-53), the ammo (54-57) and the cursor slot 58 (`Main.mouseItem`,
+        // mirrored as `app.mouse_item`; `inv.rs:89-100`). The trash slot
+        // (`app.equip.trash` = `Player.trashItem`) is NOT part of the scan.
+        // The equipment rows are outside it too. The loop keeps scanning
+        // after a success, but `Chest.Unlock` answers false once the chest
+        // is unlocked — exactly one key is consumed.
         // `flag15` (`:33174`/`:33182`): whether the inventory scan unlocked
         // the chest — the void-bag fallback's gate (`:33200`).
         let mut unlocked_by_inventory = false;
@@ -2031,13 +2039,13 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // `Chest.Unlock` answers false on the second key, so exactly one
         // unlock (and one send) ever happens.
         let mut unlocked_any = false;
-        for (slot, is_trash) in app
+        for (slot, is_cursor) in app
             .inventory
             .iter_mut()
             .map(|s| (s, false))
             .chain(app.equip.coins.iter_mut().map(|s| (s, false)))
             .chain(app.equip.ammo.iter_mut().map(|s| (s, false)))
-            .chain(std::iter::once((&mut app.equip.trash, true)))
+            .chain(std::iter::once((&mut app.mouse_item, true)))
         {
             if slot.kind != key || slot.count == 0 {
                 continue;
@@ -2079,11 +2087,13 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
                 slot.count -= 1;
                 if slot.count == 0 {
                     *slot = EMPTY_SLOT;
-                }
-                if is_trash {
-                    // `:33190-33193` — the trash slot mirrors into the
-                    // cursor stack (`Main.mouseItem`).
-                    app.mouse_item = *slot;
+                    if is_cursor {
+                        // C# `:33508-33510` clones the aired `inventory[58]`
+                        // (`new Item()`, `favorited = false`) back into
+                        // `Main.mouseItem`; the port's cursor slot was
+                        // decremented in place, so its favorite bit clears.
+                        app.mouse_favorited = false;
+                    }
                 }
             }
         }
@@ -2095,10 +2105,10 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // `:33200-33221` — the void-bag fallback: no inventory key unlocked
         // the chest (`!flag15`) and the player carries the Void Bag 4131
         // (`useVoidBag`, `Player.cs:23341-23351` — the C# scans
-        // `inventory[0..58]`, the port's grid + coin/ammo rows; the trash
+        // `inventory[0..58]`, the port's grid + coin/ammo rows; the cursor
         // slot 58 is outside the scan). The bank4 walk mirrors the
         // inventory one: the key decrements unless it is the shadow key
-        // (`:33208`), the emptied slot turns to air, no trash mirror.
+        // (`:33208`), the emptied slot turns to air.
         if !unlocked_by_inventory && use_void_bag(app) {
             let downed_plant = app.world.downed_plant_boss;
             let mut void_unlock_dust = false;
@@ -2556,12 +2566,17 @@ fn gas_trap_check(app: &mut App, x: i32, y: i32) -> bool {
         // `:41975` — `NewProjectile(position: (x*16 + num2, y*16 + num3),
         // velocity: Zero, Type: 1007, Damage: 10, KnockBack: 0f, Owner:
         // Main.myPlayer)`. The port's owner 0 is the local player (the C#
-        // `Main.myPlayer`).
+        // `Main.myPlayer`). `NewProjectile` stores the top-left corner
+        // (`Projectile.cs:10943-10944` subtracts half the box), while the
+        // port pool takes the position as-is, so subtract half the post-scale
+        // 55x55 box (the bow_launch.rs convention).
+        let (half_w, half_h) = crate::projectile::proj_data(crate::projectile::GAS_TRAP)
+            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
         let _ = app.projectiles.spawn_with_data_owned(
             crate::projectile::GAS_TRAP,
             0,
-            (x * 16 + num2) as f32,
-            (y * 16 + num3) as f32,
+            (x * 16 + num2) as f32 - half_w,
+            (y * 16 + num3) as f32 - half_h,
             0.0,
             0.0,
             10,
@@ -3277,7 +3292,10 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
         .and_then(|p| crate::bank::bank_for_chest(p.chest))
     {
         let mut item = from.read(app);
-        if item.kind == 0 || item.count == 0 {
+        // `ChestUI.TryPlacingInChest` (`ChestUI.cs:1201-1281`) has no stack
+        // gate on the source: a zero-count phantom (`kind > 0, count == 0`)
+        // still rides the merge pass (`maxStack > 1`, `stack < maxStack`).
+        if item.kind == 0 {
             return false;
         }
         let favorited = app.is_favorite(from.favorite_index());
@@ -3287,6 +3305,7 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
         let max_items = crate::bank::BANK_SLOTS;
         let max = registry::max_stack(item.kind);
         let mut placeable = false;
+        let mut filled_bank_slot: Option<usize> = None;
         {
             let Some(player) = app.player.as_mut() else {
                 return false;
@@ -3296,7 +3315,9 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
             if max > 1 {
                 for i in 0..max_items {
                     let s = bank[i];
-                    if s.count == 0 || s.count >= registry::max_stack(s.kind) || !can_stack(&item, &s) {
+                    // `ChestUI.cs:1217`: `stack >= maxStack || !CanStack` — an
+                    // occupied slot is `type > 0`; a zero-count phantom merges.
+                    if s.kind == 0 || s.count >= registry::max_stack(s.kind) || !can_stack(&item, &s) {
                         continue;
                     }
                     let slot_max = registry::max_stack(s.kind);
@@ -3334,12 +3355,23 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
                     app.audio
                         .play_grab_sound(-1.0, -1.0, app.rngs.global());
                     bank[j] = item;
+                    filled_bank_slot = Some(j);
                     item = EMPTY_SLOT;
                     break;
                 }
             }
         }
         if !just_check {
+            // `item2[j] = item.Clone()` (`ChestUI.cs:1269`) keeps
+            // `Item.favorited`; the vault's star lives in the parallel
+            // `vault_favorites` row, so mirror the source bit there.
+            if bi == 3 {
+                if let Some(j) = filled_bank_slot {
+                    if let Some(p) = app.player.as_mut() {
+                        p.vault_favorites[j] = favorited;
+                    }
+                }
+            }
             from.write(app, item);
             if item.count == 0 {
                 // `SetDefaults(0)` on a fully moved stack clears the source's
@@ -3360,7 +3392,9 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
     // kind, name AND prefix on the drained remainder (the M3-CHEST-INT
     // deposit-prefix fix).
     let mut item = from.read(app);
-    if item.kind == 0 || item.count == 0 {
+    // As in the bank arm: C# has no stack gate on the source; a zero-count
+    // phantom still merges (`ChestUI.cs:1217`) and is cleared (`SetDefaults(0)`).
+    if item.kind == 0 {
         return false; // an air item never merges and never fills (`item.maxStack` 0)
     }
     let favorited = app.is_favorite(from.favorite_index());
@@ -3386,8 +3420,9 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
             };
             // `:1217` — a full slot (an air slot's maxStack 0 fails
             // `stack >= maxStack`) or one `Item.CanStack` refuses (alien
-            // kind OR different prefix, `Item.cs:49865-49871`) skips.
-            if s.count == 0 || s.count >= registry::max_stack(s.kind) || !can_stack(&item, &s) {
+            // kind OR different prefix, `Item.cs:49865-49871`) skips. The
+            // occupied gate is `type > 0`: a zero-count phantom merges.
+            if s.kind == 0 || s.count >= registry::max_stack(s.kind) || !can_stack(&item, &s) {
                 continue;
             }
             let slot_max = registry::max_stack(s.kind);
@@ -3403,15 +3438,21 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
             // `:1231-1233` — the merge, sound 7. (The `:1243-1247`
             // `item2[i].type == 0` re-clone arm is dead behind the `:1217`
             // skip: a non-skipped slot already stacks with the item.)
-            set_chest_slot(
-                &mut app.world_chests,
-                chest,
-                i,
-                ItemSlot {
-                    count: s.count + num,
-                    ..s
-                },
-            );
+            // `num == 0` only for a zero-count phantom source; the C#
+            // `item2[i].stack += 0` leaves the destination slot untouched, so
+            // skip the normalized `set_chest_slot` write (it would turn the
+            // phantom destination into air).
+            if num > 0 {
+                set_chest_slot(
+                    &mut app.world_chests,
+                    chest,
+                    i,
+                    ItemSlot {
+                        count: s.count + num,
+                        ..s
+                    },
+                );
+            }
             // W4-d79 — `SoundEngine.PlaySound(7)` (`ChestUI.cs:1233`): the
             // UNPOSITIONED int overload, one case-7 `Next(-10, 11) * 0.01`
             // pitch draw (`LegacySoundPlayer.cs:725`) + the Grab single-voice
@@ -3493,7 +3534,10 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
     let Some(src) = chest_slot(&app.world_chests, chest_idx, chest_slot_idx) else {
         return;
     };
-    if src.kind == 0 || src.count == 0 {
+    // `ItemSlot.cs:800-812`: `inv[slot] = player.GetItem(inv[slot], ...)` runs
+    // for any non-air `Item`, including a zero-count phantom (`kind > 0,
+    // count == 0`); only air (`type == 0`) is a no-op.
+    if src.kind == 0 {
         return;
     }
     // The chest stack's `Item.favorited` (a shift deposit clones it into the
@@ -3502,7 +3546,20 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
     // `:39951`).
     let favorited = chest_favorite(&app.world_chests, chest_idx, chest_slot_idx);
     let remainder = quick_transfer_into_player(app, src, favorited);
-    set_chest_slot(&mut app.world_chests, chest_idx, chest_slot_idx, remainder);
+    if remainder.kind > 0 && remainder.count == 0 {
+        // An unplaced phantom returns verbatim; `set_chest_slot` normalizes
+        // half-air writes to air, so write it in place without normalization.
+        if let Some(c) = app.world_chests.get_mut(chest_idx) {
+            if !is_removed(c) && chest_slot_idx < c.max_items {
+                if chest_slot_idx >= c.slots.len() {
+                    c.slots.resize(chest_slot_idx + 1, EMPTY_SLOT);
+                }
+                c.slots[chest_slot_idx] = remainder;
+            }
+        }
+    } else {
+        set_chest_slot(&mut app.world_chests, chest_idx, chest_slot_idx, remainder);
+    }
 }
 
 /// The cursor-8 shift-take of a bank cell (contexts 4/32, `ItemSlot.cs:772-784`):
@@ -3520,7 +3577,9 @@ pub(crate) fn quick_transfer_from_bank(app: &mut App, bi: usize, bank_slot_idx: 
     else {
         return;
     };
-    if src.kind == 0 || src.count == 0 {
+    // As in the world-chest arm: a zero-count phantom cell is still an item
+    // for `Player.GetItem` (`ItemSlot.cs:772-784`).
+    if src.kind == 0 {
         return;
     }
     // `ItemSlot.cs:772-784` passes the bank cell's `Item` (favorited included)
@@ -3533,7 +3592,9 @@ pub(crate) fn quick_transfer_from_bank(app: &mut App, bi: usize, bank_slot_idx: 
             .as_ref()
             .is_some_and(|p| p.vault_favorites[bank_slot_idx]);
     let remainder = quick_transfer_into_player(app, src, favorited);
-    let remainder = if remainder.count == 0 {
+    // A consumed item comes back as `EMPTY_SLOT` (`kind == 0`); an unplaced
+    // zero-count phantom (`kind > 0, count == 0`) stays in the cell.
+    let remainder = if remainder.kind == 0 {
         EMPTY_SLOT
     } else {
         remainder
@@ -3563,26 +3624,30 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
         item: &ItemSlot,
         favorited: bool,
         remainder: &mut u32,
-    ) -> u32 {
+    ) -> bool {
         if favorited && crate::item::only_need_one_in_inventory(s.kind) {
-            return 0; // `:39615-39618` — a favorited single-copy slot refuses
+            return false; // `:39615-39618` — a favorited single-copy slot refuses
         }
         let max = registry::max_stack(item.kind);
-        if s.count > 0 && can_stack(s, item) && s.count < max && *remainder > 0 {
+        // `:39877` gates on the DESTINATION's `type > 0`, not its stack: a
+        // zero-count phantom destination (`kind > 0, count == 0`) is a merge
+        // target when `stack < maxStack` and `CanStack` accepts.
+        if s.kind > 0 && can_stack(s, item) && s.count < max {
             let moved = (max - s.count).min(*remainder);
             s.count += moved;
             *remainder -= moved;
-            moved
+            true
         } else {
-            0
+            false
         }
     }
 
     /// `GetItem_FillEmptyInventorySlot` (`Player.cs:39941-39968`): one empty
     /// slot takes the whole remainder — `inventory[i] = returnItem` clones
-    /// the whole item, prefix included.
+    /// the whole item, prefix included. The gate is the destination's `type !=
+    /// 0` (`:39943`), not its stack: a zero-count phantom is not an empty slot.
     fn fill_empty(s: &mut ItemSlot, item: &ItemSlot, remainder: &mut u32) -> bool {
-        if s.count == 0 && *remainder > 0 {
+        if s.kind == 0 {
             *s = ItemSlot {
                 count: *remainder,
                 ..*item
@@ -3596,6 +3661,11 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
 
     let is_coin = registry::is_coin(src.kind); // `Item.IsACoin` (`Item.cs:373-383`)
     let mut remainder = src.count;
+    // `live` mirrors the C# `Item` still being an item: `false` once GetItem
+    // returned a fresh air `new Item()` (fully merged/filled), `true` while a
+    // remainder or an unplaced zero-count phantom (`kind > 0, count == 0`)
+    // still rides the passes.
+    let mut live = src.kind > 0;
     // S1-E-21f — the fill chimes are `PlaySound(IsACoin ? 38 : 7)`
     // (`Player.cs:39881`/`:39949`) through the case-7/case-38 maths. The
     // chest transfer runs from the CLICK handler, outside every SwapRandom
@@ -3617,6 +3687,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
     // `:39710`); a fully consumed stack leaves the chest slot air.
     if crate::item::fits_ammo_slot(src.kind) {
         let max = registry::max_stack(src.kind);
+        let mut consumed_in_ammo = false;
         for slot in equip.ammo.iter_mut() {
             if slot.kind == 0 || slot.count >= max || !can_stack(slot, &src) {
                 continue; // `:39657` — `type <= 0 || stack >= maxStack`
@@ -3626,12 +3697,16 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
             if remainder <= room {
                 slot.count += remainder;
                 remainder = 0;
+                consumed_in_ammo = true;
                 break; // `:39678` — `new Item`
             }
             slot.count = max;
             remainder -= room;
         }
-        if remainder > 0 && crate::item::can_fill_empty_ammo_slot(src.kind) {
+        if !consumed_in_ammo
+            && (remainder > 0 || src.count == 0)
+            && crate::item::can_fill_empty_ammo_slot(src.kind)
+        {
             if let Some(j) = equip.ammo.iter().position(|s| s.kind == 0) {
                 equip.ammo[j] = ItemSlot {
                     count: remainder,
@@ -3643,7 +3718,13 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
                     favorite_slots.push(crate::inv::ammo_slot_index(j));
                 }
                 audio.play_pickup_sound(false, &mut pickup_rng); // `:39710`
+                consumed_in_ammo = true;
             }
+        }
+        // `:39737-39740`: after FillAmmo, `type == 0 || stack == 0` returns a
+        // fresh `new Item()` — a placed stack or a zero-count phantom is spent.
+        if consumed_in_ammo || remainder == 0 {
+            live = false;
         }
     }
     // The occupied-slot pass (`Player.cs:39742-39753`): coins start at the C#
@@ -3657,54 +3738,60 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
         let mut slots = crate::item::carry_slots_mut(inventory, &mut equip.coins, None);
         let n = slots.len(); // INV + COINS = 54
         // Occupied pass, C# `i = -4..50`: coin rows 50-53, then grid 0-49.
-        for i in (crate::item::INV..n).chain(0..crate::item::INV) {
-            if remainder == 0 {
-                break;
-            }
-            if merge_into(
-                &mut slots[i],
-                &src,
-                favorite_slots.contains(&i),
-                &mut remainder,
-            ) > 0 {
-                audio.play_pickup_sound(true, &mut pickup_rng); // `:39881`
-                // `AchievementsHelper.NotifyItemPickup` (`Player.cs:39895`/`:39900`)
-                let _ = achievements
-                    .notify(crate::achievements::CondKind::ItemPickup(src.kind));
-                crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39893`/`:39909`
+        if live {
+            for i in (crate::item::INV..n).chain(0..crate::item::INV) {
+                if merge_into(
+                    &mut slots[i],
+                    &src,
+                    favorite_slots.contains(&i),
+                    &mut remainder,
+                ) {
+                    audio.play_pickup_sound(true, &mut pickup_rng); // `:39881`
+                    // `AchievementsHelper.NotifyItemPickup` (`Player.cs:39895`/`:39900`)
+                    let _ = achievements
+                        .notify(crate::achievements::CondKind::ItemPickup(src.kind));
+                    crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39893`/`:39909`
+                    if remainder == 0 {
+                        live = false;
+                        break;
+                    }
+                }
             }
         }
         // Empty pass: favorited coins scan FORWARD 0..54 (`Player.cs:39764-39772`),
         // otherwise DESCENDING 53..0 (`:39774-39783`); the `!isACoin` gate
         // (`:39754`) skips the hotbar-first empty pass for coins.
-        for step in 0..n {
-            let i = if favorited { step } else { n - 1 - step };
-            if remainder == 0 {
-                break;
-            }
-            if fill_empty(&mut slots[i], &src, &mut remainder) {
-                audio.play_pickup_sound(true, &mut pickup_rng); // `:39949`
-                // `NotifyItemPickup` (`Player.cs:39961`)
-                let _ = achievements
-                    .notify(crate::achievements::CondKind::ItemPickup(src.kind));
-                if favorited && !favorite_slots.contains(&i) {
-                    // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
-                    favorite_slots.push(i);
+        if live {
+            for step in 0..n {
+                let i = if favorited { step } else { n - 1 - step };
+                if fill_empty(&mut slots[i], &src, &mut remainder) {
+                    audio.play_pickup_sound(true, &mut pickup_rng); // `:39949`
+                    // `NotifyItemPickup` (`Player.cs:39961`)
+                    let _ = achievements
+                        .notify(crate::achievements::CondKind::ItemPickup(src.kind));
+                    if favorited && !favorite_slots.contains(&i) {
+                        // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
+                        favorite_slots.push(i);
+                    }
+                    crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39959`
+                    live = false;
+                    break;
                 }
-                crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39959`
-                break;
             }
         }
     } else {
-        for (i, s) in inventory[..INV].iter_mut().enumerate() {
-            if merge_into(s, &src, favorite_slots.contains(&i), &mut remainder) > 0 {
-                audio.play_pickup_sound(false, &mut pickup_rng); // `:39881`
-                // `NotifyItemPickup` (`Player.cs:39895`/`:39900`)
-                let _ = achievements
-                    .notify(crate::achievements::CondKind::ItemPickup(src.kind));
-            }
-            if remainder == 0 {
-                break;
+        if live {
+            for (i, s) in inventory[..INV].iter_mut().enumerate() {
+                if merge_into(s, &src, favorite_slots.contains(&i), &mut remainder) {
+                    audio.play_pickup_sound(false, &mut pickup_rng); // `:39881`
+                    // `NotifyItemPickup` (`Player.cs:39895`/`:39900`)
+                    let _ = achievements
+                        .notify(crate::achievements::CondKind::ItemPickup(src.kind));
+                    if remainder == 0 {
+                        live = false;
+                        break;
+                    }
+                }
             }
         }
         // The empty-slot passes (`Player.cs:39754-39783`): the hotbar-first
@@ -3714,7 +3801,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
         // (`ChestUI.cs:1269`'s `item.Clone()` keeps `Item.favorited`, and a
         // chest slot is not ctx 3's canFavoriteAt — the flag arrives with the
         // deposited item, not a chest-slot toggle).
-        if remainder > 0 && crate::item::use_style(src.kind) != 0 {
+        if live && crate::item::use_style(src.kind) != 0 {
             for i in 0..HOTBAR {
                 if fill_empty(&mut inventory[i], &src, &mut remainder) {
                     audio.play_pickup_sound(false, &mut pickup_rng); // `:39949`
@@ -3725,11 +3812,12 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
                         // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
                         favorite_slots.push(i);
                     }
+                    live = false;
                     break;
                 }
             }
         }
-        if remainder > 0 {
+        if live {
             for step in 0..INV {
                 let i = if favorited { step } else { INV - 1 - step };
                 if fill_empty(&mut inventory[i], &src, &mut remainder) {
@@ -3741,6 +3829,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
                         // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
                         favorite_slots.push(i);
                     }
+                    live = false;
                     break;
                 }
             }
@@ -3750,10 +3839,16 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
     // after the field borrows end.
     *app.rngs.global() = pickup_rng;
     // The unplaced remainder stays in the source slot (its prefix rides along;
-    // an empty remainder normalises to air in the caller).
-    ItemSlot {
-        count: remainder,
-        ..src
+    // an empty remainder normalises to air in the caller). A consumed item
+    // (including a zero-count phantom merged/filled) is air; an unplaced
+    // phantom still rides back as `src`.
+    if live {
+        ItemSlot {
+            count: remainder,
+            ..src
+        }
+    } else {
+        EMPTY_SLOT
     }
 }
 
@@ -5109,6 +5204,31 @@ mod tests {
         assert!(!progression(&app, 19) && !progression(&app, 20));
     }
 
+    /// C0231 — `Chest.cs:473`: the local Chest Lock item path
+    /// (`place_thing_lock_chest`) runs `Chest.Lock` itself, so the
+    /// Lihzahrd 467/style-12 lock must fire progression event 20 locally and
+    /// a refused Plantera gate must fire nothing.
+    #[test]
+    fn a5_c0231_local_lock_chest_fires_progression_20() {
+        let mut w = world();
+        w.downed_plant_boss = true;
+        place_chest(&mut w, 20, 10, 467, 432); // style 12
+        let mut app = interact_app(w);
+        app.inventory[0] = slot(5328, 1);
+        assert!(place_thing_lock_chest(&mut app, 20, 10));
+        assert_eq!(app.world.tile(20, 10).unwrap().frame_x, 468, "432 + 36");
+        assert!(progression(&app, 20), "BIG_BOOTY's Lihzahrd lock arm");
+        assert!(!progression(&app, 19), "Chest.Lock never credits DUNGEON_HEIST");
+
+        let mut w = world();
+        place_chest(&mut w, 20, 10, 467, 432);
+        let mut app = interact_app(w);
+        app.inventory[0] = slot(5328, 1);
+        assert!(!place_thing_lock_chest(&mut app, 20, 10));
+        assert_eq!(app.world.tile(20, 10).unwrap().frame_x, 432, "gate refuses");
+        assert!(!progression(&app, 19) && !progression(&app, 20));
+    }
+
     /// Whether the `PROGRESSION_EVENT_<id>` condition (the C# condition's
     /// `Name`, `AchievementCondition.Name`) is completed on any row. The
     /// Golden Chest's event closes DUNGEON_HEIST's second condition
@@ -5165,31 +5285,49 @@ mod tests {
         assert_eq!(app.inventory[1].count, 1, "the second is not");
     }
 
-    /// DW-2.3 — the trash slot's mirror (`Player.cs:33508-33511`): a key
-    /// consumed from slot 58 clones the post-decrement slot into
-    /// `Main.mouseItem`.
+    /// C0021 — `Player.cs:33494-33512`: the key scan covers `inventory[0..=58]`
+    /// (slot 58 is the `Main.mouseItem` mirror, `Player.cs:5125`), never
+    /// `Player.trashItem` (`app.equip.trash`). A key on the cursor unlocks
+    /// the chest and decrements in place; a key in the trash slot does not
+    /// unlock, is not consumed, and never overwrites the cursor stack.
     #[test]
-    fn dw_2_3_trash_slot_key_mirrors_into_the_cursor_stack() {
+    fn a5_c0021_cursor_key_unlocks_and_trash_key_does_not() {
+        // A key on the cursor (`Main.mouseItem`) opens the locked chest.
+        let mut w = world();
+        place_chest(&mut w, 60, 40, 21, 72);
+        let mut app = interact_app(w);
+        app.mouse_item = slot(327, 2);
+        app.mouse_favorited = true;
+        assert!(open_chest_at(&mut app, 60, 40));
+        assert!(!is_locked(&app.world, 60, 40), "the cursor key unlocked it");
+        assert_eq!(app.mouse_item.kind, 327);
+        assert_eq!(app.mouse_item.count, 1, "one cursor key consumed");
+        assert!(app.mouse_favorited, "a surviving stack keeps its favorite");
+
+        // Consuming the LAST cursor key: `inventory[58] = new Item()` cloned
+        // back into `Main.mouseItem` (`Player.cs:33503-33510`) leaves the
+        // cursor air with `favorited = false`.
+        let mut w = world();
+        place_chest(&mut w, 60, 40, 21, 72);
+        let mut app = interact_app(w);
+        app.mouse_item = slot(327, 1);
+        app.mouse_favorited = true;
+        assert!(open_chest_at(&mut app, 60, 40));
+        assert!(!is_locked(&app.world, 60, 40));
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "the emptied cursor is air");
+        assert!(!app.mouse_favorited, "the aired cursor carries no favorite");
+
+        // A key in the trash slot (`Player.trashItem`) is outside the scan:
+        // it does not unlock, is not consumed, and does not touch the cursor.
         let mut w = world();
         place_chest(&mut w, 60, 40, 21, 72);
         let mut app = interact_app(w);
         app.equip.trash = slot(327, 2);
+        app.mouse_item = slot(1, 5);
         assert!(open_chest_at(&mut app, 60, 40));
-        assert_eq!(app.equip.trash.count, 1);
-        assert_eq!(app.mouse_item.kind, 327, "`Main.mouseItem` mirrors");
-        assert_eq!(app.mouse_item.count, 1);
-
-        // c4724 — consuming the LAST key: the C# replaces the slot with
-        // `new Item()` (air) and still mirrors it unconditionally
-        // (`Player.cs:33508-33511`), leaving `Main.mouseItem` air.
-        let mut w = world();
-        place_chest(&mut w, 60, 40, 21, 72);
-        let mut app = interact_app(w);
-        app.equip.trash = slot(327, 1);
-        assert!(open_chest_at(&mut app, 60, 40));
-        assert_eq!(app.equip.trash.count, 0, "the last key is consumed");
-        assert_eq!(app.equip.trash.kind, 0, "the emptied slot is air");
-        assert_eq!(app.mouse_item, EMPTY_SLOT, "`Main.mouseItem` mirrors air");
+        assert!(is_locked(&app.world, 60, 40), "trash key does not unlock");
+        assert_eq!(app.equip.trash, slot(327, 2), "the trash key is untouched");
+        assert_eq!(app.mouse_item, slot(1, 5), "the cursor stack is untouched");
     }
 
     /// DW-2.4 — the key-id derivation at the frame boundaries
@@ -5625,6 +5763,158 @@ mod tests {
             !app.favorite_slots.contains(&49),
             "no star on an unstarred take"
         );
+    }
+
+    /// C0737/C0738 — `Player.cs:39877` (`GetItem_FillIntoOccupiedSlot` gates
+    /// on the destination's `type > 0 && stack < maxStack`) and `:39943`
+    /// (`GetItem_FillEmptyInventorySlot` returns false for `type != 0`): a
+    /// zero-count phantom destination (`kind > 0, count == 0`) is a merge
+    /// target and never an empty fill; a phantom source still rides
+    /// `Player.GetItem` (`ItemSlot.cs:800-812`).
+    #[test]
+    fn a5_c0737_get_item_treats_zero_count_phantom_as_occupied() {
+        // Different-kind source cannot overwrite a phantom destination as an
+        // "empty" slot; with every other inventory slot occupied it stays put.
+        let mut app = transfer_app(vec![slot(12, 5)]);
+        for s in app.inventory.iter_mut() {
+            *s = slot(23, 10);
+        }
+        app.inventory[0] = slot(9, 0);
+        quick_transfer_from_slot(&mut app, 0);
+        assert_eq!(
+            app.inventory[0],
+            slot(9, 0),
+            "a zero-count phantom is occupied for GetItem_FillEmptyInventorySlot"
+        );
+        assert_eq!(
+            chest_slot(&app.world_chests, 0, 0).unwrap(),
+            slot(12, 5),
+            "the unmatched source stays in the chest"
+        );
+
+        // Phantom source: dropped `src.count == 0` early-out — it merges 0
+        // into a matching occupied slot and is consumed (air), not ignored.
+        let mut app = transfer_app(vec![slot(9, 0)]);
+        for s in app.inventory.iter_mut() {
+            *s = EMPTY_SLOT;
+        }
+        app.inventory[3] = slot(9, 10);
+        quick_transfer_from_slot(&mut app, 0);
+        assert_eq!(
+            app.inventory[3],
+            slot(9, 10),
+            "the phantom merged 0 into the matching occupied slot"
+        );
+        assert!(
+            chest_slot(&app.world_chests, 0, 0).unwrap().is_air(),
+            "GetItem consumed the phantom source"
+        );
+
+        // The bank cursor-8 arm shares the helpers: a phantom bank cell also
+        // merges 0 and clears instead of being skipped.
+        let mut app = transfer_app(vec![]);
+        for s in app.inventory.iter_mut() {
+            *s = slot(23, 10);
+        }
+        app.inventory[2] = slot(9, 10);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.banks[3][0] = slot(9, 0);
+            p.vault_favorites[0] = true;
+        }
+        quick_transfer_from_bank(&mut app, 3, 0);
+        assert_eq!(
+            app.inventory[2],
+            slot(9, 10),
+            "the bank phantom merged 0 into the matching slot"
+        );
+        assert!(
+            app.player.as_ref().unwrap().banks[3][0].is_air(),
+            "the bank phantom cell was consumed"
+        );
+        assert!(
+            !app.player.as_ref().unwrap().vault_favorites[0],
+            "the consumed cell clears its star"
+        );
+    }
+
+    /// C0738 — `ChestUI.cs:1217`: the merge pass gates on `stack >= maxStack
+    /// || !Item.CanStack` (occupied is `type > 0`), so a zero-count phantom
+    /// chest slot is a merge target, and `ChestUI.cs:1201-1281` has no
+    /// `stack > 0` source gate: a phantom source merges 0 and `SetDefaults(0)`
+    /// clears it.
+    #[test]
+    fn a5_c0738_try_placing_chest_treats_phantom_as_occupied() {
+        // Phantom source merges 0 into the matching chest slot and drains to
+        // air (old `item.count == 0` early-out left it in the inventory).
+        let mut app = transfer_app(vec![slot(9, 5)]);
+        for s in app.inventory.iter_mut() {
+            *s = slot(23, 10);
+        }
+        app.inventory[3] = slot(9, 0);
+        assert!(!try_placing_in_chest(&mut app, 3, false));
+        assert_eq!(
+            chest_slot(&app.world_chests, 0, 0).unwrap(),
+            slot(9, 5),
+            "the destination stack gained 0"
+        );
+        assert_eq!(
+            app.inventory[3], EMPTY_SLOT,
+            "the phantom source drained to air like SetDefaults(0)"
+        );
+
+        // Phantom chest destination merges a matching stack into the occupied
+        // slot (not the empty-slot path), preserving the slot's occupied state.
+        let mut app = transfer_app(vec![slot(9, 0)]);
+        app.inventory[3] = slot(9, 5);
+        assert!(!try_placing_in_chest(&mut app, 3, false));
+        assert_eq!(
+            chest_slot(&app.world_chests, 0, 0).unwrap(),
+            slot(9, 5),
+            "the phantom destination merged 5"
+        );
+        assert_eq!(app.inventory[3], EMPTY_SLOT, "the source drained");
+
+        // An incompatible source skips the merge, then `:1259` still lets the
+        // stack==0 empty pass overwrite the phantom (C# gates that pass on
+        // `stack != 0`, not on type).
+        let mut app = transfer_app(vec![slot(9, 0)]);
+        app.inventory[3] = slot(12, 5);
+        assert!(!try_placing_in_chest(&mut app, 3, false));
+        assert_eq!(
+            chest_slot(&app.world_chests, 0, 0).unwrap(),
+            slot(12, 5),
+            "the stack!=0 empty pass takes the first phantom slot"
+        );
+        assert_eq!(app.inventory[3], EMPTY_SLOT, "the source drained");
+    }
+
+    /// C0233 — `ChestUI.cs:1269`: `item2[j] = item.Clone()` keeps
+    /// `Item.favorited`, so a starred inventory stack shift-deposited into
+    /// the open Void Vault (bank4) must carry its star into
+    /// `vault_favorites[j]` (the port's parallel star row).
+    #[test]
+    fn a5_c0233_vault_deposit_keeps_the_favorite_bit() {
+        let mut app = transfer_app(vec![]);
+        app.player.as_mut().unwrap().chest = -5; // bank4 = Void Vault
+        app.inventory[3] = slot(23, 5);
+        app.favorite_slots.push(3);
+        assert!(!try_placing_from(&mut app, Source::Inv(3), false));
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.banks[3][0], slot(23, 5), "the stack landed in bank4[0]");
+        assert!(p.vault_favorites[0], "the star followed the Clone into the vault");
+        assert_eq!(app.inventory[3], EMPTY_SLOT, "the source drained");
+        assert!(
+            !app.favorite_slots.contains(&3),
+            "SetDefaults(0) cleared the emptied source's star"
+        );
+
+        // An unstarred deposit leaves the vault cell unstarred.
+        let mut app = transfer_app(vec![]);
+        app.player.as_mut().unwrap().chest = -5;
+        app.inventory[3] = slot(23, 5);
+        assert!(!try_placing_from(&mut app, Source::Inv(3), false));
+        assert!(!app.player.as_ref().unwrap().vault_favorites[0]);
     }
 
     /// DW-2.3 — the plan contract: `bank::loot_all` takes a `WorldChest`
@@ -7549,10 +7839,48 @@ mod tests {
         assert_eq!(proj.damage, 10, "Damage: 10 (`Projectile.cs:41975`)");
         assert_eq!(
             (proj.pos.x, proj.pos.y),
-            ((10 * 16 + 24) as f32, (18 * 16 + 16) as f32),
-            "the position (x*16+num2, y*16+num3-8)"
+            (
+                (10 * 16 + 24) as f32 - 27.5,
+                (18 * 16 + 16) as f32 - 27.5
+            ),
+            "NewProjectile subtracts half the 55x55 box from (x*16+num2, y*16+num3-8)"
         );
         assert!(app.slot_glow.force_clear_chest, "the glow clear still arms");
+    }
+
+    /// C0232 — `Projectile.cs:10943-10944`: `NewProjectile(position:)` stores
+    /// the TOP-LEFT corner `(X - width*0.5, Y - height*0.5)`. The Gas Trap
+    /// projectile 1007's 55x55 box must therefore be centred on the vanilla
+    /// spawn point `(x*16 + num2, y*16 + num3 - 8)` rather than starting there.
+    #[test]
+    fn a5_c0232_gas_trap_spawns_centred_on_the_chest_pivot() {
+        let mut w = world();
+        place_chest(&mut w, 10, 18, 21, 0);
+        let mut app = interact_app(w);
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            slots: vec![slot(5346, 1)],
+            max_items: DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        });
+        {
+            let p = app.player.as_mut().unwrap();
+            p.chest = 0;
+            p.last_chest = -1;
+        }
+        chest_change_events(&mut app);
+        let proj = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == crate::projectile::GAS_TRAP)
+            .expect("the gas-trap projectile 1007 spawned");
+        let (pw, ph) = crate::projectile::proj_data(crate::projectile::GAS_TRAP)
+            .map_or((0.0, 0.0), |d| (d.w, d.h));
+        assert_eq!((pw, ph), (55.0, 55.0), "1007's post-scale 55x55 box");
+        let centre = (proj.pos.x + pw * 0.5, proj.pos.y + ph * 0.5);
+        // 2x2 chest: num2 = num3 = 24 (odd half +8), num3 -= 8 -> 16.
+        assert_eq!(centre, ((10 * 16 + 24) as f32, (18 * 16 + 16) as f32));
     }
 
     /// c4684 — `UseGasTrapInChest`'s top-up arm (`Projectile.cs:41777-41786`):

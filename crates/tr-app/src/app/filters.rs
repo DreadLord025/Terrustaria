@@ -420,6 +420,14 @@ pub(crate) struct FilterDriver {
     /// (`FilterManager.cs:44-81`): the priority + insert-after-first-equal
     /// order `EndCapture` applies the filters in (c0090/c0087).
     active_order: Vec<ActiveEntry>,
+    /// Scratch buffer for [`FilterDriver::update_window`]: taken out, cleared,
+    /// refilled and put back by `update_filters_head` (no per-frame `Vec<bool>`
+    /// allocation; `FilterManager.Update` walks `_activeFilters` in place,
+    /// `FilterManager.cs:90-127`).
+    window_buf: Vec<bool>,
+    /// Scratch buffer for [`FilterDriver::apply_visuals_tail`]'s visible tint
+    /// ids (reused across frames instead of a fresh `collect`).
+    tint_ids_buf: Vec<FilterId>,
     /// The four celestial-pillar rows' own `Active`/opacity/anchor state
     /// (`Filter.cs:8,44-47`, `FilterManager.cs:109-116`).
     tower_rows: [RowState; 4],
@@ -548,6 +556,8 @@ impl FilterDriver {
             heat_intensity: 4.0,
             output: None,
             active_order: Vec::new(),
+            window_buf: Vec::new(),
+            tint_ids_buf: Vec::new(),
             tower_rows: [RowState::default(); 4],
             minitower_rows: [RowState::default(); 4],
             moon_lord_rows: [RowState::default(); 2],
@@ -745,10 +755,14 @@ impl FilterDriver {
     /// window for the nodes after it in the same frame (A07-0145). `dt`
     /// estimates each removal from the pre-update `Active`/`Opacity` state:
     /// `!Active && max(Opacity - dt, 0) == 0`.
-    fn update_window(&self, dt: f32) -> Vec<bool> {
+    fn update_window(&mut self, dt: f32) -> Vec<bool> {
         let mut active_count = self.filter_active_count() as isize;
         let mut num = 0isize;
-        let mut flags = Vec::with_capacity(self.active_order.len());
+        let mut flags = std::mem::take(&mut self.window_buf);
+        flags.clear();
+        if flags.capacity() < self.active_order.len() {
+            flags.reserve(self.active_order.len());
+        }
         for &entry in &self.active_order {
             let counted = entry.priority() >= PRIORITY_THRESHOLD;
             let mut flag = false;
@@ -896,7 +910,19 @@ impl FilterDriver {
     /// the identity by construction, so its pass (and the mask target) is
     /// skipped.
     pub(crate) fn chain(&self, water_in_view: bool) -> Vec<FilterPass> {
-        let mut passes: Vec<FilterPass> = Vec::with_capacity(8);
+        let mut passes = Vec::new();
+        self.chain_into(water_in_view, &mut passes);
+        passes
+    }
+
+    /// [`FilterDriver::chain`] into a caller-owned buffer: clears `passes` and
+    /// rebuilds this frame's chain with no per-call allocation (the pass walk
+    /// mirrors `FilterManager.EndCapture`, `FilterManager.cs:154-195`, which
+    /// iterates `_activeFilters` directly). Callers that keep a scratch `Vec`
+    /// across frames get an allocation-free chain; `chain` keeps the returning
+    /// wrapper for the existing call sites.
+    pub(crate) fn chain_into(&self, water_in_view: bool, passes: &mut Vec<FilterPass>) {
+        passes.clear();
         // The `Overlays.Scene` storm twins: vanilla draws them inside the
         // scene (`SceneState.cs:181,227`), before `EndCapture` stacks the
         // `Filters.Scene` entries — in `OverlayManager.Draw` order
@@ -1037,77 +1063,88 @@ impl FilterDriver {
         }
         // A caller/test that drove the board or the single-slot fields
         // directly (no `active_order` entry, e.g. `npcs.rs`'s shake test)
-        // still gets its pass, in the old priority order.
-        let mut leftovers: Vec<(EffectPriority, FilterPass)> = Vec::new();
+        // still gets its pass, in the old priority order. Fixed-size stack
+        // buffer: the six leftover families, no per-call `Vec`.
+        let mut leftovers: [Option<(EffectPriority, FilterPass)>; 6] = [None; 6];
+        let mut leftover_n = 0usize;
         if !emitted_heat {
             if let Some(p) = self.heat {
-                leftovers.push((
+                leftovers[leftover_n] = Some((
                     FilterId::HeatDistortion.priority(),
                     FilterPass {
                         params: p,
                         pass: PassId::HEAT_DISTORTION,
                     },
                 ));
+                leftover_n += 1;
             }
         }
         if !emitted_water && water_in_view {
             if let Some(p) = self.water {
-                leftovers.push((
+                leftovers[leftover_n] = Some((
                     FilterId::WaterDistortion.priority(),
                     FilterPass {
                         params: p,
                         pass: PassId::WATER_DISTORTION,
                     },
                 ));
+                leftover_n += 1;
             }
         }
         if !emitted_moon_lord {
             if let Some(p) = self.moon_lord {
-                leftovers.push((
+                leftovers[leftover_n] = Some((
                     FilterId::MoonLord.priority(),
                     FilterPass {
                         params: p,
                         pass: PassId(p.pass_index),
                     },
                 ));
+                leftover_n += 1;
             }
         }
         if !emitted_shake {
             if let Some(p) = self.moon_lord_shake {
-                leftovers.push((
+                leftovers[leftover_n] = Some((
                     FilterId::MoonLordShake.priority(),
                     FilterPass {
                         params: p,
                         pass: PassId::MOON_LORD_SHAKE,
                     },
                 ));
+                leftover_n += 1;
             }
         }
         if !emitted_tower {
             if let Some(p) = self.tower {
-                leftovers.push((
+                leftovers[leftover_n] = Some((
                     FilterId::Tower.priority(),
                     FilterPass {
                         params: p,
                         pass: PassId::TOWER,
                     },
                 ));
+                leftover_n += 1;
             }
         }
         if !emitted_minitower {
             if let Some(p) = self.minitower {
-                leftovers.push((
+                leftovers[leftover_n] = Some((
                     FilterId::MiniTower.priority(),
                     FilterPass {
                         params: p,
                         pass: PassId::MINI_TOWER,
                     },
                 ));
+                leftover_n += 1;
             }
         }
-        leftovers.sort_by_key(|(priority, _)| *priority);
-        passes.extend(leftovers.into_iter().map(|(_, pass)| pass));
-        passes
+        leftovers[..leftover_n].sort_by_key(|o| o.as_ref().map(|(priority, _)| *priority));
+        for slot in &leftovers[..leftover_n] {
+            if let Some((_, pass)) = *slot {
+                passes.push(pass);
+            }
+        }
     }
 
     /// Whether the WaterDistortion filter is visible this frame (active or
@@ -1151,6 +1188,8 @@ impl FilterDriver {
         // The per-row pillar/monolith fades step in the same walk, and the
         // list drops inactive rows at opacity 0 (`FilterManager.cs:117-124`).
         self.step_rows_and_prune(dt, &window);
+        // Return the reused window buffer to the driver for the next update.
+        self.window_buf = window;
         // `WaterShaderData.Update` (`WaterShaderData.cs:112-129`) rides the
         // same list walk; its clock uses the previous frame's UseIntensity and
         // only advances while `!FocusHelper.PauseLiquidRenderer`
@@ -1576,26 +1615,24 @@ impl FilterDriver {
         // compete for one winner. Build one uniform per visible tint in
         // `active_order` (the C# list order); `output` stays the last applied
         // one (`Filter.IsVisible` folds the shader opacity in, `Filter.cs:63-70`).
-        let tint_ids: Vec<FilterId> = self
-            .active_order
-            .iter()
-            .enumerate()
-            .filter_map(|(pos, entry)| match *entry {
-                ActiveEntry::Filter(id)
-                    if FilterId::FILTERS.contains(&id) && self.in_window(pos) =>
-                {
-                    Some(id)
+        let mut tint_ids = std::mem::take(&mut self.tint_ids_buf);
+        tint_ids.clear();
+        for (pos, entry) in self.active_order.iter().enumerate() {
+            if let ActiveEntry::Filter(id) = *entry {
+                if FilterId::FILTERS.contains(&id) && self.in_window(pos) {
+                    tint_ids.push(id);
                 }
-                _ => None,
-            })
-            .collect();
+            }
+        }
         self.tint.clear();
-        for id in tint_ids {
+        for &id in &tint_ids {
             if self.combined_opacity(id, weather, inputs) > 0.0 {
                 let params = self.build_params(id, metrics, state, inputs);
                 self.tint.push((id, params));
             }
         }
+        tint_ids.clear();
+        self.tint_ids_buf = tint_ids;
         self.output = self.tint.last().map(|&(_, p)| p);
         // Per-row uniforms: `Filter.IsVisible` (`Filter.cs:63-70`) is
         // `CombinedOpacity > 0 && !IsHidden`; a row's `UseOpacity` is the
@@ -1655,19 +1692,20 @@ impl FilterDriver {
         // `_activeFilters` order: `Apply` publishes `LatestFilterStrength`, so
         // the last visible `FilterMoonLord` row in the list wins
         // (`FilterManager.cs:157-195`).
-        let moon_lord_rows: Vec<usize> = self
-            .active_order
-            .iter()
-            .enumerate()
-            .filter_map(|(pos, entry)| match *entry {
-                ActiveEntry::MoonLordRow(i) if self.in_window(pos) => Some(i),
-                _ => None,
-            })
-            .collect();
+        let mut moon_lord_rows = [0usize; 2];
+        let mut moon_lord_row_count = 0usize;
+        for (pos, entry) in self.active_order.iter().enumerate() {
+            if let ActiveEntry::MoonLordRow(i) = *entry {
+                if self.in_window(pos) && moon_lord_row_count < moon_lord_rows.len() {
+                    moon_lord_rows[moon_lord_row_count] = i;
+                    moon_lord_row_count += 1;
+                }
+            }
+        }
         self.moon_lord_row_params = [None; 2];
         self.moon_lord = None;
         let mut moon_lord_row_strength: [Option<f32>; 2] = [None; 2];
-        for i in moon_lord_rows {
+        for &i in &moon_lord_rows[..moon_lord_row_count] {
             if self.moon_lord_rows[i].global_opacity > 0.0 {
                 let (params, strength) = self.moon_lord_row_params_at(i, metrics, inputs);
                 moon_lord_row_strength[i] = Some(strength);
@@ -4364,5 +4402,52 @@ mod tests {
         let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
         assert!(draw.contains("filter_driver.manage_menu_sepia("));
         assert!(draw.contains("j.seed_flags\n                                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE)"));
+    }
+
+    /// C0685/C0686: the filter update/tail/chain scratch buffers are reused
+    /// across frames (no fresh `Vec` per frame) instead of allocating like the
+    /// C# in-place `_activeFilters` walks (`FilterManager.cs:90-127,154-195`).
+    #[test]
+    fn a5_c0685_filter_scratch_buffers_are_reused() {
+        let mut metrics = SceneMetrics::new();
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        state.graveyard_visual_intensity = 1.0;
+        let mut driver = FilterDriver::new();
+        driver.board.manage(FilterId::Graveyard, true, true);
+        driver.active_order.push(ActiveEntry::Filter(FilterId::Graveyard));
+
+        // update_window: caller-owned buffer reused via window_buf.
+        let w1 = driver.update_window(0.25);
+        assert_eq!(w1.len(), 1);
+        assert!(w1[0]);
+        let wptr = w1.as_ptr();
+        let wcap = w1.capacity();
+        driver.window_buf = w1;
+        let w2 = driver.update_window(0.25);
+        assert_eq!(w2.as_ptr(), wptr);
+        assert_eq!(w2.capacity(), wcap);
+        driver.window_buf = w2;
+
+        // apply_visuals_tail: tint_ids_buf reused across frames.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let tptr = driver.tint_ids_buf.as_ptr();
+        let tcap = driver.tint_ids_buf.capacity();
+        assert!(tcap >= 1, "one visible tint id collected");
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert_eq!(driver.tint_ids_buf.as_ptr(), tptr);
+        assert_eq!(driver.tint_ids_buf.capacity(), tcap);
+
+        // chain_into rebuilds into a caller-owned pass buffer.
+        let mut buf = Vec::new();
+        driver.chain_into(false, &mut buf);
+        assert_eq!(buf.len(), driver.chain(false).len());
+        let bptr = buf.as_ptr();
+        let bcap = buf.capacity();
+        driver.chain_into(false, &mut buf);
+        assert_eq!(buf.as_ptr(), bptr);
+        assert_eq!(buf.capacity(), bcap);
     }
 }

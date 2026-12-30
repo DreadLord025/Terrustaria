@@ -91,7 +91,11 @@ pub(crate) fn draw(
     // `Main.DrawPlayerChatBubbles` (`Main.cs:64967-64970`): every other
     // active slot with a running `chatOverhead` timer draws the same bubble
     // over its peer snapshot (`GetChatDrawPosition` + `netOffset`).
-    for rp in remote_players.values() {
+    // C0975: walk the peers in player-slot order (the C# walk is
+    // `for (int i = 0; i < 255; i++)` over `Main.player[]`), not the
+    // randomized `HashMap` order, so overlapping bubbles keep a deterministic
+    // z-order across runs.
+    for rp in sorted_remote_players(remote_players) {
         if remote_overhead_visible(rp) {
             draw_bubble(
                 r,
@@ -104,6 +108,19 @@ pub(crate) fn draw(
             );
         }
     }
+}
+
+/// C0975 — the remote overhead-chat peers in slot order: the C# walk is
+/// `for (int i = 0; i < 255; i++)` over `Main.player[]` (`Main.cs:64967`),
+/// whereas `remote_players` is a `HashMap` with per-process randomized
+/// iteration order. Sorting the peer snapshots by `PlayerNet.id` restores the
+/// deterministic slot walk (the same sort the other draw sites use).
+fn sorted_remote_players(
+    remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+) -> Vec<&crate::net::PlayerNet> {
+    let mut peers: Vec<&crate::net::PlayerNet> = remote_players.values().collect();
+    peers.sort_unstable_by_key(|rp| rp.id);
+    peers
 }
 
 /// One bubble: `ChatManager.DrawColorCodedStringWithShadow` (`:64978`) over
@@ -548,27 +565,52 @@ pub(crate) fn draw_close_players_overlay(
         let mut vec = [pos.x - 22.0 - num2, pos.y - 20.0];
         vec[1] += 8.0;
         let vec = [vec[0].floor(), vec[1].floor()];
-        let peer = overlay_peer_player(world, rp);
         let border = crate::map_player_icons::player_head_borders_color(
             rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
         );
-        crate::render::entities::draw_player_map_icon(
-            r,
-            player_assets,
-            &peer,
-            vec,
-            0.8,
-            border,
-            1.0,
-        );
+        // C0524: `PlayerOffScreenCache.player` is the live `thePlayer`
+        // reference (`NewMultiplayerClosePlayersOverlay.cs:31-33`) — reuse the
+        // per-thread scratch snapshot instead of spawning a Player per frame.
+        with_overlay_peer(world, rp, |peer| {
+            crate::render::entities::draw_player_map_icon(
+                r,
+                player_assets,
+                peer,
+                vec,
+                0.8,
+                border,
+                1.0,
+            );
+        });
     }
 }
 
-/// The peer's appearance/armor snapshot for the overlay's map head — the same
-/// `4 PlayerInfo` + `5 PlayerInventory` fields the world draw applies
-/// (`PlayerItemSlotID`: Armor0 = 59, Dye0 = 79).
-fn overlay_peer_player(world: &tr_core::World, rp: &crate::net::PlayerNet) -> Player {
-    let mut p = Player::spawn(world);
+std::thread_local! {
+    /// One reusable scratch `Player` per thread for the overlay's map head
+    /// (C0524) — filled from the peer snapshot on every use, never re-spawned
+    /// per frame.
+    static OVERLAY_PEER_SCRATCH: std::cell::RefCell<Option<Player>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Runs `f` over the peer's appearance/armor snapshot for the overlay's map
+/// head — the same `4 PlayerInfo` + `5 PlayerInventory` fields the world draw
+/// applies (`PlayerItemSlotID`: Armor0 = 59, Dye0 = 79). The scratch `Player`
+/// is spawned once per thread and refreshed in place (C0524).
+fn with_overlay_peer<R>(
+    world: &tr_core::World,
+    rp: &crate::net::PlayerNet,
+    f: impl FnOnce(&Player) -> R,
+) -> R {
+    OVERLAY_PEER_SCRATCH.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let p = guard.get_or_insert_with(|| Player::spawn(world));
+        fill_overlay_peer(p, rp);
+        f(p)
+    })
+}
+
+fn fill_overlay_peer(p: &mut Player, rp: &crate::net::PlayerNet) {
     p.facing = rp.facing;
     p.team = rp.team;
     p.dead = rp.dead;
@@ -603,7 +645,6 @@ fn overlay_peer_player(world: &tr_core::World, rp: &crate::net::PlayerNet) -> Pl
         p.dye_slots[i] = slot_kind(79 + i as i16);
     }
     p.hide_misc = std::array::from_fn(|i| (rp.hide_misc >> i) & 1 != 0);
-    p
 }
 
 #[cfg(test)]
@@ -908,5 +949,71 @@ mod tests {
             color[..close].contains("\n                a,"),
             "alpha carries the 0.95 multiply, not 1.0"
         );
+    }
+
+    /// C0524 (`NewMultiplayerClosePlayersOverlay.cs:31-33,54-70`): the C#
+    /// `PlayerOffScreenCache` keeps the live `thePlayer` reference, so the
+    /// overlay's map head must not call `Player::spawn(world)` per peer per
+    /// frame. The scratch `Player` is reused across calls and refreshed from
+    /// each peer snapshot.
+    #[test]
+    fn a5_c0524_overlay_peer_reuses_scratch_snapshot() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut rp = crate::net::PlayerNet::default();
+        rp.facing = -1;
+        rp.team = 2;
+        rp.hair = 7;
+        rp.hide_visible_accessory = 0b101;
+        rp.hide_misc = 0b10;
+        let first_ptr = with_overlay_peer(&w, &rp, |p| {
+            assert_eq!(p.facing, -1);
+            assert_eq!(p.team, 2);
+            assert_eq!(p.hair, 7);
+            assert!(p.hide_visible_accessory[0]);
+            assert!(!p.hide_visible_accessory[1]);
+            assert!(p.hide_visible_accessory[2]);
+            assert!(!p.hide_misc[0]);
+            assert!(p.hide_misc[1]);
+            p as *const Player
+        });
+        rp.facing = 1;
+        rp.hair = 9;
+        let (second_ptr, facing, hair) =
+            with_overlay_peer(&w, &rp, |p| (p as *const Player, p.facing, p.hair));
+        assert_eq!(first_ptr, second_ptr, "the scratch Player is reused");
+        assert_eq!((facing, hair), (1, 9), "fields refresh from the snapshot");
+    }
+
+    /// C0975 — `Main.DrawPlayerChatBubbles` (`Main.cs:64967`) walks
+    /// `Main.player[0..255]`; the port's `remote_players` is a `HashMap`, so
+    /// the bubble draw must iterate its peers sorted by slot id for a
+    /// deterministic slot order (and deterministic overlap z-order).
+    #[test]
+    fn a5_c0975_remote_overhead_peers_are_sorted_by_slot() {
+        let mut map = std::collections::HashMap::new();
+        for id in [9u32, 2, 7, 5, 11] {
+            map.insert(id, crate::net::PlayerNet { id, ..Default::default() });
+        }
+        // Repeat to defeat any incidental hash order.
+        for _ in 0..8 {
+            let ids: Vec<u32> = sorted_remote_players(&map).iter().map(|rp| rp.id).collect();
+            assert_eq!(ids, vec![2, 5, 7, 9, 11]);
+        }
+        assert!(sorted_remote_players(&std::collections::HashMap::new()).is_empty());
+        let prod = include_str!("chat_overhead.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        let draw_at = prod.find("pub(crate) fn draw(").expect("overhead draw");
+        let draw_end = prod[draw_at..]
+            .find("fn sorted_remote_players(")
+            .expect("sorted_remote_players follows")
+            + draw_at;
+        let draw_body = &prod[draw_at..draw_end];
+        assert!(
+            draw_body.contains("sorted_remote_players(remote_players)"),
+            "the bubble draw walks peers in slot order, not HashMap order"
+        );
+        assert!(!draw_body.contains("remote_players.values()"));
     }
 }

@@ -639,10 +639,22 @@ impl HitDustSnapshot {
     pub fn capture(n: &Npc, dmg: i32, hit_dir: i32) -> Self {
         let (w, h) = n.size();
         let (cx, cy) = n.center();
+        // `NPC.cs:82358-82363` — a carrier-linked segment's strike lands on
+        // the carrier's pool and reads `Main.npc[realLife].life` BEFORE
+        // `HitEffect` (`:82480`). The list-less paths (`Npc::hurt_inner` /
+        // `Npc::hurt_from_projectile`) park the damage on `pending_pool_damage`
+        // and only the later sim pool pass pays it + mirrors `life`/`lifeMax`,
+        // so at capture time the segment's `hp` is still pre-hit: subtract the
+        // parked damage to reconstruct the C# post-strike pool life.
+        let (life, life_max) = if n.has_carrier() {
+            (n.hp - n.pending_pool_damage, n.max_hp)
+        } else {
+            (n.hp, n.max_hp)
+        };
         Self {
             npc_type: n.kind.cs_id() as i32,
-            life: n.hp,
-            life_max: n.max_hp,
+            life,
+            life_max,
             dmg: dmg as f64,
             hit_dir,
             x: n.x,
@@ -997,6 +1009,56 @@ pub fn replay_hit_dust(
                 d.no_gravity = true; // `:83006`
                 d.scale *= 1.2; // `:83008`
             }
+        }
+        return;
+    }
+    // `NPC.cs:82849-82874` — the Prismatic Lacewing (661)'s DEATH half
+    // (the live `661 =>` arm below sits under the `life > 0` gate): 100
+    // iterations, the Next(5)==0 gate, the same hsl tint / circular
+    // re-anchor / CloneDust sibling, but velocity ×0.6 (`:82859`) and the
+    // wider fade-in 0.7 + NextFloat·1.1 (`:82861`).
+    if s.npc_type == 661 && s.life <= 0 {
+        for i in 0..100u32 {
+            if rng.next_max(5) == 0 {
+                let hsl = tr_core::tile_light::hsl_to_rgb(i as f32 / 100.0 % 1.0, 1.0, 0.5);
+                let tint = Color::new(
+                    (hsl[0] * 255.0 * 0.5) as u8,
+                    (hsl[1] * 255.0 * 0.5) as u8,
+                    (hsl[2] * 255.0 * 0.5) as u8,
+                    (255.0 * 0.5) as u8,
+                );
+                let idx = live_dust(s, 267, 0.0, 0.0, 0, tint, 1.0, rng, dust, ctx, world);
+                let angle = (std::f32::consts::TAU * rng.next_float()) as f64;
+                let unit = Vec2::new(angle.cos() as f32, angle.sin() as f32);
+                let circ = unit * Vec2::new(s.w as f32, s.h as f32) * rng.next_float();
+                let d = dust.slot_mut(idx);
+                d.position = Vec2::new(s.cx + circ.x, s.cy + circ.y);
+                d.velocity = (d.position - Vec2::new(s.cx, s.cy)) * 0.6; // `:82859`
+                d.no_gravity = true; // `:82860`
+                d.fade_in = 0.7 + rng.next_float() * 1.1; // `:82861`
+                d.scale = 0.35; // `:82862`
+                if idx != 6000 {
+                    let sib = dust.clone_dust(rng, ctx, world, idx);
+                    let sd = dust.slot_mut(sib);
+                    sd.scale /= 2.0;
+                    sd.fade_in *= 0.85;
+                    sd.color = Color::new(127, 127, 127, 127); // white ×0.5
+                }
+            }
+        }
+        return;
+    }
+    // `NPC.cs:82888-82897` — 521's DEATH half: FLAT 200× dust-228
+    // NewDustDirect at (6·dir, vy), Transparent, scale 3, noGravity ×5.
+    if s.npc_type == 521 && s.life <= 0 {
+        for _ in 0..200 {
+            let idx = dust.new_dust_direct(
+                rng, ctx, world, Vec2::new(s.x, s.y), s.w, s.h, 228,
+                6.0 * dir, s.vy, 0, Color::TRANSPARENT, 3.0,
+            );
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:82893`
+            d.velocity *= 5.0; // `:82895`
         }
         return;
     }
@@ -5022,5 +5084,140 @@ mod tests {
         slime.capture_hit_dust(50, 1);
         assert_eq!(slime.local_ai[0], 0.0);
         assert_eq!(slime.local_ai[1], 0.0);
+    }
+
+    /// C0333 — `NPC.cs:82849-82874`: a DEAD Prismatic Lacewing (661) runs the
+    /// 100-iteration death ring (Next(5)==0 gate, hsl tint ×0.5, dust 267 at
+    /// Centre + NextVector2Circular(w,h), velocity ×0.6, fadeIn 0.7+NextFloat·1.1,
+    /// scale 0.35, CloneDust sibling) instead of emitting nothing at the
+    /// `life <= 0` early-return.
+    #[test]
+    fn a5_c0333_dead_661_lacewing_emits_the_death_burst() {
+        let world = air();
+        let ctx = ctx();
+        let mut gore = GorePool::new();
+        let s = snap(661, 0, 100, 10.0);
+        let mut rng = UnifiedRandom::new(661);
+        let mut dust = DustPool::new();
+        replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
+
+        let mut tr = UnifiedRandom::new(661);
+        let mut td = DustPool::new();
+        for i in 0..100u32 {
+            if tr.next_max(5) == 0 {
+                let hsl = tr_core::tile_light::hsl_to_rgb(i as f32 / 100.0 % 1.0, 1.0, 0.5);
+                let tint = Color::new(
+                    (hsl[0] * 255.0 * 0.5) as u8,
+                    (hsl[1] * 255.0 * 0.5) as u8,
+                    (hsl[2] * 255.0 * 0.5) as u8,
+                    (255.0 * 0.5) as u8,
+                );
+                let idx = td.new_dust(
+                    &mut tr, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 267,
+                    0.0, 0.0, 0, tint, 1.0,
+                );
+                let angle = (std::f32::consts::TAU * tr.next_float()) as f64;
+                let unit = Vec2::new(angle.cos() as f32, angle.sin() as f32);
+                let circ = unit * Vec2::new(24.0, 18.0) * tr.next_float();
+                let d = td.slot_mut(idx);
+                d.position = Vec2::new(112.0 + circ.x, 109.0 + circ.y);
+                d.velocity = (d.position - Vec2::new(112.0, 109.0)) * 0.6;
+                d.no_gravity = true;
+                d.fade_in = 0.7 + tr.next_float() * 1.1;
+                d.scale = 0.35;
+                let sib = td.clone_dust(&mut tr, &ctx, &world, idx);
+                let sd = td.slot_mut(sib);
+                sd.scale /= 2.0;
+                sd.fade_in *= 0.85;
+                sd.color = Color::new(127, 127, 127, 127);
+            }
+        }
+        assert_eq!(rng, tr);
+        assert_eq!(dust.slots(), td.slots());
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert!(!live.is_empty(), "the death ring emitted dusts");
+        assert!(live.iter().all(|d| d.dust_type == 267));
+    }
+
+    /// C0334 — `NPC.cs:82888-82897`: a DEAD Ancient Cultist Squidhead (521)
+    /// runs the fixed 200× dust-228 NewDustDirect burst at (6·dir, vy),
+    /// Transparent, scale 3, noGravity + velocity ×5.
+    #[test]
+    fn a5_c0334_dead_521_squidhead_emits_200_dust_228() {
+        let world = air();
+        let ctx = ctx();
+        let mut gore = GorePool::new();
+        let mut s = snap(521, 0, 100, 0.5);
+        s.vy = 1.5;
+        let mut rng = UnifiedRandom::new(239);
+        let mut dust = DustPool::new();
+        replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
+
+        let mut tr = UnifiedRandom::new(239);
+        let mut td = DustPool::new();
+        for _ in 0..200 {
+            let idx = td.new_dust_direct(
+                &mut tr, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 228,
+                6.0, 1.5, 0, Color::TRANSPARENT, 3.0,
+            );
+            let d = td.slot_mut(idx);
+            d.no_gravity = true;
+            d.velocity *= 5.0;
+        }
+        assert_eq!(rng, tr);
+        assert_eq!(dust.slots(), td.slots());
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 200);
+        assert!(live.iter().all(|d| d.dust_type == 228 && d.no_gravity));
+    }
+
+    /// C0335 — `NPC.cs:82358-82363` + `:82480`: on the list-less strike paths
+    /// (`hurt_inner`/`hurt_from_projectile`) the carrier's post-strike life is
+    /// parked in `pending_pool_damage`, so the snapshot must read
+    /// `hp - pending_pool_damage` as `life`; a lethal parked hit therefore
+    /// suppresses the LIVE arm (empty replay) while a non-carrier keeps `hp`.
+    #[test]
+    fn a5_c0335_carrier_segment_snapshot_uses_pool_life() {
+        let mut seg = Npc::new(NpcKind::DevourerBody, 100.0, 100.0, 1, 0.0);
+        seg.worm_id = 77;
+        seg.seg_index = 1;
+        seg.hp = 50;
+        seg.max_hp = 100;
+        assert!(seg.has_carrier(), "the body segment resolves its pool");
+        // Non-lethal parked strike: 50 - 30 = 20 (C# carrier life after the hit).
+        seg.pending_pool_damage = 30;
+        let live_snap = HitDustSnapshot::capture(&seg, 30, 1);
+        assert_eq!(live_snap.life, 20, "post-strike pool life is hp - pending");
+        assert_eq!(live_snap.life_max, 100);
+        // Lethal parked strike: 50 - 50 = 0 -> the live arm is suppressed.
+        seg.pending_pool_damage = 50;
+        let dead_snap = HitDustSnapshot::capture(&seg, 50, 1);
+        assert_eq!(dead_snap.life, 0, "lethal strike leaves no positive life");
+
+        let world = air();
+        let ctx = ctx();
+        let mut gore = GorePool::new();
+        let mut rng = UnifiedRandom::new(71);
+        let peek = rng.clone();
+        let mut dust = DustPool::new();
+        replay_hit_dust(&dead_snap, &mut rng, &mut dust, &mut gore, &ctx, &world);
+        assert_eq!(rng, peek, "dead carrier segment draws nothing live");
+        assert!(dust.slots().iter().all(|d| !d.active));
+
+        let mut r2 = UnifiedRandom::new(71);
+        let mut d2 = DustPool::new();
+        replay_hit_dust(&live_snap, &mut r2, &mut d2, &mut gore, &ctx, &world);
+        assert!(d2.slots().iter().any(|d| d.active), "live carrier segment still bursts");
+
+        // A plain (non-carrier) NPC keeps its own hp even if a stale pending
+        // value sits on the struct.
+        let mut slime = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
+        slime.hp = 40;
+        slime.max_hp = 100;
+        slime.pending_pool_damage = 15;
+        assert!(!slime.has_carrier());
+        let snap_plain = HitDustSnapshot::capture(&slime, 5, 1);
+        assert_eq!(snap_plain.life, 40);
+        assert_eq!(snap_plain.life_max, 100);
     }
 }

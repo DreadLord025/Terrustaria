@@ -40,13 +40,16 @@
 //! * state -1: the `do { Next(3) } while (== ai[1])` re-pick loop
 //!   (`NPC.cs:30504-30519`) — 1+ draws per re-pick tick.
 //! * state 1: `Next(20)` for the spawn-point X offset EVERY tick
-//!   (`:30813`), then `Next(210, 212)` for the bee type only on a
-//!   spawn tick (`:30860`), then `NPC.NewNPC`'s `Next(3)` on a
-//!   get-good world (`:81731`; drawn after the type arg, and 210/211
-//!   hit neither remap branch, so only the draw is consumed).
-//! * state 3: `Next(20)` EVERY tick (`:30936`), then the two jitter
-//!   draws `Next(-num653, num653+1)` / `Next(-num654, num654+1)` only
-//!   on a fire tick, X before Y (`:30985-30986`).
+//!   (`:30813`), then on a spawn tick the `PlaySound(3, ...)` case-3
+//!   pitch `Next(-10, 11)` (`:30857`, `LegacySoundPlayer.cs:670`) BEFORE
+//!   the bee type `Next(210, 212)` (`:30860`), then `NPC.NewNPC`'s
+//!   `Next(3)` on a get-good world (`:81731`; drawn after the type arg,
+//!   and 210/211 hit neither remap branch, so only the draw is consumed).
+//! * state 3: `Next(20)` EVERY tick (`:30936`), then on a fire tick the
+//!   `PlaySound(SoundID.Item17)` case-2 pitch `Next(-6, 7)` (`:30962`,
+//!   `LegacySoundPlayer.cs:632`) BEFORE the two jitter draws
+//!   `Next(-num653, num653+1)` / `Next(-num654, num654+1)` (`:30985-30986`),
+//!   X before Y.
 //! * states 0/2/4/5 and the head draw NOTHING — the witness test pins
 //!   an untouched stream across those states.
 //! `TargetClosest` (`NPC.cs:78605`) is a deterministic scan.
@@ -67,12 +70,16 @@
 //!   host path; the `netMode != 1` spawn gates (`:30858`, `:30963`)
 //!   always fire on the host.
 //! * The sounds (`SoundEngine.PlaySound(29, ..., 125)` `:30593`,
-//!   `(3, ...)` `:30857`, `SoundID.Item17` `:30962`) are queued on
-//!   `npc.wants_sound` (`NpcSoundCue::FighterMoan(125)`, `NpcHit(1)`,
-//!   `Item17`) at the C# sites; the sim's drain (`play_npc_sound_request`,
-//!   after the machine's draws, the style41 precedent) plays them and
-//!   spends the LegacySoundPlayer pitch draws (`Next(-10, 11)` case 29/3,
-//!   `Next(-6, 7)` case 2) on the UpdateNPCs stream.
+//!   `(3, ...)` `:30857`, `SoundID.Item17` `:30962`): the level-charge
+//!   moan is queued on `npc.wants_sound` (`NpcSoundCue::FighterMoan(125)`)
+//!   at the C# site and its case-29 pitch `Next(-10, 11)` drains
+//!   post-tick (`play_npc_sound_request`); the bee-spawn hit and stinger
+//!   cues run the attenuation gate FIRST and consume their
+//!   LegacySoundPlayer pitch draws (`Next(-10, 11)` case 3 at `:30857`,
+//!   `Next(-6, 7)` case 2 at `:30962`) IN-STEP at the C# call sites on the
+//!   UpdateNPCs stream, queueing `NpcSoundCue::NpcHitPitched` /
+//!   `Item17Pitched`; the drain replays the pre-rolled pitch and draws
+//!   nothing more (audit-5 C0041/C0042).
 //! * The bee's `CanBeReplacedByOtherNPCs = true` (`:30866`) has no port
 //!   field — dropped; `localAI[0] = 60` (`:30867`) rides the spawn
 //!   payload into the sim drain (S1-D-3 W-3).
@@ -679,8 +686,8 @@ pub fn queen_bee_ai_with_ticker(
             flag51 = true;
         }
         // `:30855-30870` — the spawn: CanHit from vector77 AND the
-        // volley tick. Sound 3 (`NpcSoundCue::NpcHit(1)`) queued; the host
-        // gate folds open.
+        // volley tick. Sound 3 (`NpcHitPitched`) pre-rolls its pitch here;
+        // the host gate folds open.
         if crate::projectile::can_hit(
             world,
             v77x,
@@ -694,16 +701,25 @@ pub fn queen_bee_ai_with_ticker(
         ) && flag51
         {
             // `:30857` — `SoundEngine.PlaySound(3, (int)position.X,
-            // (int)position.Y)`: the bee-spawn hit cue (default Style 1),
-            // queued before the type draw for the sim drain (`NpcHit(1)` →
-            // case 3, one `Next(-10, 11)` pitch on the UpdateNPCs stream).
-            npc.wants_sound.push(NpcSoundRequest {
-                cue: NpcSoundCue::NpcHit(1),
-                x: npc.x,
-                y: npc.y,
-            });
-            // `:30860-30868` — the type draw (the SECOND rand draw of
-            // a spawn tick), the (int) truncation, the normalized ×5
+            // (int)position.Y)`: the bee-spawn hit cue (default Style 1).
+            // The attenuation gate (`LegacySoundPlayer.cs:369-436`) runs
+            // FIRST; when it passes, case 3's pitch roll
+            // `Main.rand.Next(-10, 11)` (`:670`) is consumed HERE, BEFORE
+            // the type draw `Next(210, 212)` (`NPC.cs:30860`) — audit-5
+            // C0041 — and the cue carries it (`NpcHitPitched`): the sim
+            // drain replays the roll and draws nothing more. `None` is the
+            // headless listener convention (`sound_pitch_gate`).
+            if crate::sound::sound_pitch_gate(3, npc.x, npc.y, None) {
+                let pitch = rng.next_range(-10, 11);
+                npc.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::NpcHitPitched(pitch),
+                    x: npc.x,
+                    y: npc.y,
+                });
+            }
+            // `:30860-30868` — the type draw (the THIRD rand draw of a
+            // spawn tick: Next(20), the PlaySound(3) pitch, then this),
+            // the (int) truncation, the normalized ×5
             // velocity from the NPC centre to the player centre.
             let kind = rng.next_range(BEE, BEE_SMALL + 1);
             // `NPC.NewNPC`'s getGoodWorld gate (`NPC.cs:81731`): one
@@ -820,7 +836,8 @@ pub fn queen_bee_ai_with_ticker(
         num651 -= (5.0 * num619) as i32;
         // `:30960-30996` — the fire tick: `ai[1] % num693 == num693-1`,
         // the NPC's BOTTOM above the player's TOP (`position.Y`, not
-        // the centre), and CanHit from vector79. Sound Item17 queued.
+        // the centre), and CanHit from vector79. Sound Item17 pre-rolls
+        // its pitch before the speed/jitter draws.
         if npc.ai[1] % num651 as f32 == ((num651 - 1) as f32)
             && npc.y + h < player.y
             && crate::projectile::can_hit(
@@ -836,14 +853,22 @@ pub fn queen_bee_ai_with_ticker(
             )
         {
             // `:30962` — `SoundEngine.PlaySound(SoundID.Item17, position)`:
-            // the stinger cue at the NPC position (not vector79), queued for
-            // the sim drain (`Item17` → case 2, one `Next(-6, 7)` pitch on
-            // the UpdateNPCs stream).
-            npc.wants_sound.push(NpcSoundRequest {
-                cue: NpcSoundCue::Item17,
-                x: npc.x,
-                y: npc.y,
-            });
+            // the stinger cue at the NPC position (not vector79). The
+            // attenuation gate (sound_id 2, `LegacySoundPlayer.cs:369-436`)
+            // runs FIRST; when it passes, case 2's pitch roll
+            // `Main.rand.Next(-6, 7)` (`:632`) is consumed HERE, BEFORE the
+            // speed/jitter draws `NPC.cs:30965-30986` — audit-5 C0042 — and
+            // the cue carries it (`Item17Pitched`): the sim drain replays
+            // the roll and draws nothing more. `None` = the headless
+            // listener convention.
+            if crate::sound::sound_pitch_gate(2, npc.x, npc.y, None) {
+                let pitch = rng.next_range(-6, 7);
+                npc.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::Item17Pitched(pitch),
+                    x: npc.x,
+                    y: npc.y,
+                });
+            }
             // `:30965-30974` — the shot speed: 8, expert +2, expert
             // below 10% HP +3, +7·enrage.
             let mut num652 = 8.0f32;
@@ -1837,11 +1862,13 @@ mod tests {
         assert_eq!(run3(11), run3(11), "the state-3 jitter replays per seed");
         assert_ne!(run3(11), run3(12), "the jitter draws are live");
         // The reference stream in C# order: 39 `Next(20)` (the pre-fire
-        // ticks plus the fire tick's own draw), then X window, then Y.
+        // ticks plus the fire tick's own draw), then the Item17 pitch, then
+        // the X window, then Y.
         let mut ref3 = UnifiedRandom::new(11);
         for _ in 0..39 {
             let _ = ref3.next_max(20);
         }
+        let want_pitch3 = ref3.next_range(-6, 7);
         let jx = ref3.next_range(-80, 81);
         let jy = ref3.next_range(-40, 41);
         let mut rng3 = UnifiedRandom::new(11);
@@ -1865,12 +1892,21 @@ mod tests {
         let num657 = 8.0f32 / (num655 * num655 + num656 * num656).sqrt();
         assert_eq!(s.vx, num655 * num657, "jitter X drawn before Y (:30985-30986)");
         assert_eq!(s.vy, num656 * num657, "jitter Y drawn after X (:30985-30986)");
-        assert_eq!(rng3.next(), ref3.next(), "Next(20), then X, then Y");
+        assert_eq!(
+            n3.wants_sound.last().map(|r| r.cue),
+            Some(NpcSoundCue::Item17Pitched(want_pitch3)),
+            "the Item17 pitch precedes the jitter (:30962)"
+        );
+        assert_eq!(
+            rng3.next(),
+            ref3.next(),
+            "Next(20), then the Item17 pitch, then X, then Y"
+        );
         // a04-s103-5 — the get-good `Next(3)` (`NPC.cs:81731`) is drawn
         // AFTER the type `Next(210, 212)` (`NPC.cs:30860`): seed 21 gives
         // kind 211 in the C# order and 210 if `Next(3)` were moved before
-        // the type draw. The plain (2 draws) and FOR_THE_WORTHY (3 draws)
-        // streams also end at different offsets.
+        // the type draw. The plain (3 draws: Next(20), pitch, type) and
+        // FOR_THE_WORTHY (4 draws) streams also end at different offsets.
         let mut wg = air();
         wg.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         let spawn_tick = |world: &World| -> (i32, i32) {
@@ -1884,6 +1920,7 @@ mod tests {
         };
         let mut ref1 = UnifiedRandom::new(21);
         let _ = ref1.next_max(20);
+        let _ = ref1.next_range(-10, 11); // the PlaySound(3) pitch (:30857).
         let want_kind = ref1.next_range(BEE, BEE_SMALL + 1);
         let _ = ref1.next_max(3);
         let (kind_g, next_g) = spawn_tick(&wg);
@@ -1894,7 +1931,7 @@ mod tests {
         assert_eq!(
             next_g,
             ref1.next(),
-            "Next(20), Next(210,212), Next(3) in that order"
+            "Next(20), pitch, Next(210,212), Next(3) in that order"
         );
         assert_ne!(
             spawn_tick(&w).1,
@@ -1933,10 +1970,11 @@ mod tests {
     /// Audit 4 c11036/c11037/c11045 — the three C# `PlaySound` sites of the
     /// aiStyle-43 arm queue their cues at the exact gates: the level charge
     /// (`:30593`, `PlaySound(29, ..., 125)`), the bee-spawn volley gate
-    /// (`:30857`, `PlaySound(3, pos)` = `NpcHit(1)`) and the stinger fire tick
-    /// (`:30962`, `SoundID.Item17`). The LegacySoundPlayer pitch draws land in
-    /// the sim's `play_npc_sound_request` drain (case 29/3: `Next(-10, 11)`;
-    /// case 2: `Next(-6, 7)`), not inside the machine.
+    /// (`:30857`, `PlaySound(3, pos)` → pre-rolled `NpcHitPitched`) and the
+    /// stinger fire tick (`:30962`, `SoundID.Item17` → pre-rolled
+    /// `Item17Pitched`). The level-charge case-29 pitch draw lands in the
+    /// sim's `play_npc_sound_request` drain (`Next(-10, 11)`); the two
+    /// pre-rolled cues replay their pitch there and draw nothing more.
     #[test]
     fn c11036_s43_the_sound_cues_queue_at_the_csharp_sites() {
         let w = air();
@@ -1962,8 +2000,8 @@ mod tests {
         assert!(
             n1.wants_sound
                 .iter()
-                .any(|r| matches!(r.cue, NpcSoundCue::NpcHit(1))),
-            "the spawn gate queues PlaySound(3, x, y) (`:30857`)"
+                .any(|r| matches!(r.cue, NpcSoundCue::NpcHitPitched(_))),
+            "the spawn gate queues the pre-rolled PlaySound(3, x, y) (`:30857`)"
         );
         // State 3 fire tick (ai[1] 38 → 39 == 40 - 1): the stinger cue.
         let mut n2 = bee(2000.0, 2000.0);
@@ -1974,8 +2012,8 @@ mod tests {
         assert!(
             n2.wants_sound
                 .iter()
-                .any(|r| matches!(r.cue, NpcSoundCue::Item17)),
-            "the fire tick queues SoundID.Item17 (`:30962`)"
+                .any(|r| matches!(r.cue, NpcSoundCue::Item17Pitched(_))),
+            "the fire tick queues the pre-rolled SoundID.Item17 (`:30962`)"
         );
         // The side-effect-free branches queue nothing.
         let mut n3 = bee(2000.0, 2000.0);
@@ -1987,6 +2025,112 @@ mod tests {
         n4.ai[1] = 37.0; // ++ = 38: not the fire tick.
         queen_bee_ai(&mut n4, &w, &p, true, false, &mut rng);
         assert!(n4.wants_sound.is_empty(), "a non-fire stinger tick queues nothing");
+    }
+
+    /// Audit-5 C0041 — `NPC.cs:30857-30869`: the bee-spawn
+    /// `SoundEngine.PlaySound(3, (int)position.X, (int)position.Y)` runs
+    /// its case-3 pitch `Main.rand.Next(-10, 11)`
+    /// (`LegacySoundPlayer.cs:670`) INLINE, BEFORE the bee type
+    /// `Next(210, 212)` (`:30860`) and the get-good `Next(3)` (`:81731`).
+    /// The machine consumes that roll at the call site and queues
+    /// `NpcHitPitched`, so the drain draws nothing more.
+    #[test]
+    fn a5_c0041_s43_bee_spawn_pitch_precedes_kind_and_good_draw() {
+        let w = air();
+        let p = player_at(&w, 2200.0, 2400.0);
+        let spawn = |world: &World| -> (i32, i32, i32) {
+            let mut rng = UnifiedRandom::new(21);
+            let mut n = bee(2000.0, 2000.0);
+            n.ai[0] = 1.0;
+            n.ai[1] = 40.0; // ++ = 41 > 40 → the volley tick spawns.
+            let out = queen_bee_ai(&mut n, world, &p, true, false, &mut rng);
+            let b = out.bee.expect("the volley tick spawns");
+            let pitch = match n.wants_sound.as_slice() {
+                [NpcSoundRequest {
+                    cue: NpcSoundCue::NpcHitPitched(pitch),
+                    ..
+                }] => *pitch,
+                other => panic!("expected one NpcHitPitched cue, got {other:?}"),
+            };
+            (pitch, b.kind, rng.next())
+        };
+        // Classic world: Next(20), pitch, Next(210,212), then the next value.
+        let mut ref_plain = UnifiedRandom::new(21);
+        let _ = ref_plain.next_max(20);
+        let want_pitch = ref_plain.next_range(-10, 11);
+        let want_kind = ref_plain.next_range(BEE, BEE_SMALL + 1);
+        let (pitch, kind, next) = spawn(&w);
+        assert_eq!(
+            pitch, want_pitch,
+            "PlaySound(3) pitch drawn before Next(210,212) (`NPC.cs:30857-30860`)"
+        );
+        assert_eq!(kind, want_kind, "the type draw follows the pitch");
+        assert_eq!(
+            next,
+            ref_plain.next(),
+            "Next(20), pitch, Next(210,212) in that order"
+        );
+        // FOR_THE_WORTHY: the NewNPC Next(3) lands AFTER the type draw.
+        let mut wg = air();
+        wg.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut ref_good = UnifiedRandom::new(21);
+        let _ = ref_good.next_max(20);
+        let want_pitch_g = ref_good.next_range(-10, 11);
+        let want_kind_g = ref_good.next_range(BEE, BEE_SMALL + 1);
+        let _ = ref_good.next_max(3);
+        let (pitch_g, kind_g, next_g) = spawn(&wg);
+        assert_eq!(pitch_g, want_pitch_g);
+        assert_eq!(kind_g, want_kind_g);
+        assert_eq!(
+            next_g,
+            ref_good.next(),
+            "Next(20), pitch, Next(210,212), Next(3) in that order"
+        );
+    }
+
+    /// Audit-5 C0042 — `NPC.cs:30962-30986`: the stinger volley's
+    /// `SoundEngine.PlaySound(SoundID.Item17, position)` runs its case-2
+    /// pitch `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) INLINE,
+    /// BEFORE the aim jitter `Next(-num653, num653+1)` /
+    /// `Next(-num654, num654+1)` (`:30985-30986`). The machine consumes
+    /// the roll at the call site and queues `Item17Pitched`, so the drain
+    /// draws nothing more.
+    #[test]
+    fn a5_c0042_s43_stinger_pitch_precedes_jitter_draws() {
+        let w = air();
+        let p = player_at(&w, 2200.0, 2400.0);
+        let mut rng = UnifiedRandom::new(5);
+        let mut n = bee(2000.0, 2000.0);
+        n.ai[0] = 3.0;
+        n.ai[1] = 38.0; // ++ = 39 == 40 - 1 → the fire tick.
+        let out = queen_bee_ai(&mut n, &w, &p, true, false, &mut rng);
+        let s = out.stinger.expect("the fire tick fires");
+        let pitch = match n.wants_sound.as_slice() {
+            [NpcSoundRequest {
+                cue: NpcSoundCue::Item17Pitched(pitch),
+                ..
+            }] => *pitch,
+            other => panic!("expected one Item17Pitched cue, got {other:?}"),
+        };
+        let mut ref_rng = UnifiedRandom::new(5);
+        let _ = ref_rng.next_max(20);
+        let want_pitch = ref_rng.next_range(-6, 7);
+        let jx = ref_rng.next_range(-80, 81);
+        let jy = ref_rng.next_range(-40, 41);
+        assert_eq!(
+            pitch, want_pitch,
+            "Item17 pitch drawn before the jitter (`NPC.cs:30962-30986`)"
+        );
+        let num655 = p.x + p.width * 0.5 - s.x + jx as f32;
+        let num656 = p.y + p.height * 0.5 - s.y + jy as f32;
+        let num657 = 8.0f32 / (num655 * num655 + num656 * num656).sqrt();
+        assert_eq!(s.vx, num655 * num657, "jitter X follows the pitch");
+        assert_eq!(s.vy, num656 * num657, "jitter Y follows X");
+        assert_eq!(
+            rng.next(),
+            ref_rng.next(),
+            "Next(20), pitch, X, Y in that order"
+        );
     }
 
     /// Audit 4 c11038 — `TargetClosest` rides the shared candidate

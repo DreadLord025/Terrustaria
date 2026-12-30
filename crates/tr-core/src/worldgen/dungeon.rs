@@ -1823,7 +1823,9 @@ fn kind_at(world: &World, x: i32, y: i32) -> u16 {
 /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70895`). A06-0048:
 /// `SetCrackedBrickSolidity(false)` (`DungeonCrawler.cs:369`) is the crawl
 /// window, so in-crawl callers pass `CrackedSolidity(false)` (481-483
-/// non-solid); `dungeon_start_row` (before `MakeDungeon`) keeps the boot state.
+/// non-solid); `dungeon_start_row` reads the live `world.tile_solid_481`
+/// state (boot-true on the first dungeon, already false on a dual world's
+/// second dungeon after the first `MakeDungeon`).
 fn solid_tile(world: &World, x: i32, y: i32, cracked: CrackedSolidity) -> bool {
     if !in_world(world, x, y, 0) {
         return false;
@@ -1831,7 +1833,7 @@ fn solid_tile(world: &World, x: i32, y: i32, cracked: CrackedSolidity) -> bool {
     let t = &world.tiles[world.index(x, y)];
     t.active()
         && !t.inactive()
-        && cracked.solid_kind(t.kind)
+        && cracked.solid_kind_in(world, t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -1847,21 +1849,22 @@ fn dungeon_start_row(world: &World, dungeon_location: i32, r: &mut HallSeed) -> 
     let mid = (world.world_surface + world.rock_layer) / 2.0;
     let mut j = mid as i32 + r.range_i(-200, 200);
     let limit = mid as i32 + 200;
+    let cracked = CrackedSolidity(world.tile_solid_481);
     let mut found = false;
     for k in 0..10 {
-        if solid_tile(world, dungeon_location, j + k, CrackedSolidity(true)) {
+        if solid_tile(world, dungeon_location, j + k, cracked) {
             found = true;
             break;
         }
     }
     if !found {
-        while j < limit && !solid_tile(world, dungeon_location, j + 10, CrackedSolidity(true)) {
+        while j < limit && !solid_tile(world, dungeon_location, j + 10, cracked) {
             j += 1;
         }
     }
     if found {
         let mut above = 0;
-        while solid_tile(world, dungeon_location, j - above, CrackedSolidity(true)) {
+        while solid_tile(world, dungeon_location, j - above, cracked) {
             above += 1;
             if above == 60 {
                 break;
@@ -2076,7 +2079,7 @@ fn place_door_at(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed
     // (`SetCrackedBrickSolidity(false)`, `DungeonCrawler.cs:369`).
     let cracked = CrackedSolidity(false);
     let top_ok = nactive(world, i, j - 2)
-        && cracked.solid_kind(kind_at(world, i, j - 2))
+        && cracked.solid_kind_in(world, kind_at(world, i, j - 2))
         && solid_tile(world, i, j + 2, cracked);
     if !top_ok {
         return false;
@@ -2104,13 +2107,30 @@ fn place_door_at(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed
 /// `SquareTileFrame(i, j)` after it in both arms — the C# ignores
 /// `PlaceDoor`'s bool and frames unconditionally (`:60469`/`:60478`).
 pub(crate) fn place_door(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed) -> bool {
+    // `WorldGen.PlaceTile` pre-switch head (`WorldGen.cs:60070-60073`): an
+    // inactive anchor is cleared with `Clear(Tile | TilePaint | Slope)` before
+    // the type-10 switch, even when the doorway gate below refuses.
+    if in_world(world, i, j, 0) && !active(world, i, j) {
+        let idx = world.index(i, j);
+        {
+            let t = &mut world.tiles[idx];
+            t.kind = 0;
+            t.flags &= !FLAG_ACTIVE;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+            clear_slope(t);
+        }
+        world.set_invisible_block(i, j, false);
+    }
     if !in_world(world, i, j - 3, 0) || !in_world(world, i, j + 3, 0) {
         return false;
     }
     // A06-0048: `Main.tileSolid[..]` inside the MakeDungeon window
     // (`SetCrackedBrickSolidity(false)`, `DungeonCrawler.cs:369`).
     let cracked = CrackedSolidity(false);
-    let solid_kind = |y: i32| cracked.solid_kind(kind_at(world, i, y));
+    let solid_kind = |y: i32| cracked.solid_kind_in(world, kind_at(world, i, y));
     if !active(world, i, j - 1)
         && !active(world, i, j - 2)
         && active(world, i, j - 3)
@@ -2721,7 +2741,7 @@ fn generate_regular_chest(
     let (item, style) = loot.take(y, world.world_surface, remix);
     let flags = chest_flags(world);
     let placed = with_pass_rng(r, |pr| {
-        super::buried_chest::add_buried_chest(
+        super::buried_chest::add_buried_chest_with_generating_dungeon(
             world,
             x,
             y,
@@ -2738,6 +2758,7 @@ fn generate_regular_chest(
             hell,
             &super::HELL_CHEST_ITEMS_CLASSIC,
             pr,
+            true,
         )
     });
     if placed.is_some() {
@@ -2905,7 +2926,7 @@ fn place_biome_chests(
                 }
             }
             let placed = with_pass_rng(r, |pr| {
-                super::buried_chest::add_buried_chest(
+                super::buried_chest::add_buried_chest_with_generating_dungeon(
                     world,
                     x,
                     y,
@@ -2922,6 +2943,7 @@ fn place_biome_chests(
                     &mut hell,
                     &super::HELL_CHEST_ITEMS_CLASSIC,
                     pr,
+                    true,
                 )
             });
             done = placed.is_some();
@@ -3094,7 +3116,7 @@ fn try_generate_biome_chest_in_room(
         return false;
     };
     let placed = with_pass_rng(r, |pr| {
-        super::buried_chest::add_buried_chest(
+        super::buried_chest::add_buried_chest_with_generating_dungeon(
             world,
             x,
             y,
@@ -3111,6 +3133,7 @@ fn try_generate_biome_chest_in_room(
             hell,
             &super::HELL_CHEST_ITEMS_CLASSIC,
             pr,
+            true,
         )
     });
     if let Some(p) = placed {
@@ -3244,6 +3267,22 @@ pub(crate) fn update_bounds_rect(
     if rect.3 > bounds.bottom() {
         bounds.set_bottom(rect.3);
     }
+}
+
+/// Seed point + room/hall hull for `data.dungeonBounds`:
+/// `DungeonCrawler.cs:373` runs `SetBounds(x, y, x, y)` at the `MakeDungeon`
+/// origin before the crawl, so `CalculateHitbox` bumps a degenerate
+/// Right/Bottom by +1; the room/hall hull then unions through `UpdateBounds`.
+fn seeded_dungeon_bounds(
+    world: &World,
+    fp: super::dungeon_features::DungeonFootprint,
+    dungeon_location: i32,
+    start_row: i32,
+) -> super::dungeon_bounds::DungeonBounds {
+    let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
+    bounds.set_bounds(dungeon_location, start_row, dungeon_location, start_row);
+    update_bounds_rect(&mut bounds, (fp.left, fp.top, fp.right, fp.bottom));
+    bounds
 }
 
 /// `data.dungeonBounds.Inflate(25)` (`DungeonCrawler.cs:513-514`), clamped to the
@@ -3890,12 +3929,7 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
         // `MakeDungeon` origin. The layout provider may move the crawl origin
         // (a precalculated Dome/Tower entrance), so the seed point can sit
         // outside the room/hall hull union; the clamp is `DungeonBounds`'.
-        let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
-        bounds.set_bounds(fp.left, fp.top, fp.right, fp.bottom);
-        update_bounds_rect(
-            &mut bounds,
-            (dungeon_location, start_row, dungeon_location, start_row),
-        );
+        let mut bounds = seeded_dungeon_bounds(world, fp, dungeon_location, start_row);
         // `LegacyEntranceDungeonHall.cs:146` — the entrance-hall step rects
         // union into the same `data.dungeonBounds` (through the clamped
         // `UpdateBounds`, `DungeonBounds.cs:53-99,290-308`).
@@ -5692,8 +5726,28 @@ fn legacy_entrance(
     // `old_man_y` is also the row the EarlyDual tail reads.
     let old_man_x = zero_x as i32;
     let old_man_y = num6;
-    // `:582-591` — `GenerateDungeonTree` and `GenerateDungeonStairs` remain
-    // unported (see the header; tracked by c30351/c30352).
+    // `:582-585` — `if (generating && DungeonEntranceHasATree)
+    // GenerateDungeonTree(data, generatingDungeonPositionX, (int)worldSurface,
+    // generatingDungeonPositionY)` with the default `generateRoots = true`.
+    let only_shimmer_ocean = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && !world.seeds.contains(crate::seeds::SeedFlags::ZENITH)
+        && !world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    if drunk && !only_shimmer_ocean {
+        let tree_surface = world.world_surface as i32;
+        super::dungeon_entrances::generate_dungeon_tree(
+            world,
+            brick,
+            i,
+            tree_surface,
+            j,
+            true,
+            r,
+        );
+    }
+    // `:586-591` — `GenerateDungeonStairs` remains a documented deviation
+    // (the port's entrance stairs are tracked separately).
     // `:592-634` — the wall columns (PlaceWall writes only into wall-0 cells).
     num16 = 1 + er.range(0, 2) as i32;
     num15 = 2 + er.range(0, 4) as i32;
@@ -8138,5 +8192,114 @@ mod tests {
         place_platforms(&mut w3, &[potion_rec], 6, &sets, &mut r3);
         let potions = w3.tiles.iter().filter(|t| t.active() && t.kind == 13).count();
         assert_eq!(potions, 99, "potion bottle on every platform cell");
+    }
+
+    #[test]
+    fn a5_c1114_dungeon_start_row_reads_live_cracked_solidity() {
+        let mut w = flat_world(600, 1200, 1200);
+        w.world_surface = 200.0;
+        w.rock_layer = 400.0;
+        let seed = 0xC1114;
+        let mut oracle = HallSeed::new(seed);
+        let base = ((w.world_surface + w.rock_layer) / 2.0) as i32 + oracle.range_i(-200, 200);
+        let row = base + 3;
+        let idx = w.index(300, row);
+        w.tiles[idx].kind = 481;
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        // Boot state (first dungeon): 481 is solid, found -> the back-off
+        // scans from `j` itself (air) and lifts the full 60.
+        w.tile_solid_481 = true;
+        let mut r1 = HallSeed::new(seed);
+        assert_eq!(dungeon_start_row(&w, 300, &mut r1), base + 60);
+        // Second dungeon on a dual world: MakeDungeon already turned 481 off;
+        // the scan sees air and runs to the limit.
+        w.tile_solid_481 = false;
+        let mut r2 = HallSeed::new(seed);
+        assert_eq!(dungeon_start_row(&w, 300, &mut r2), 500);
+    }
+
+    #[test]
+    fn a5_c1115_place_door_clears_inactive_anchor_like_place_tile() {
+        let set = |w: &mut World, x: i32, y: i32, kind: u16| {
+            let idx = w.index(x, y);
+            let t = &mut w.tiles[idx];
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+        };
+        let stale = |w: &mut World, x: i32, y: i32| {
+            let idx = w.index(x, y);
+            let t = &mut w.tiles[idx];
+            t.kind = 38;
+            t.flags |= FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+            t.set_paint(13);
+            t.set_slope(2);
+            t.wall = 7;
+            t.frame_x = 77;
+            t.frame_y = 88;
+            w.set_invisible_block(x, y, true);
+        };
+        let (i, j) = (10, 12);
+
+        // Success: upper doorway (j-3 solid, j-1/j-2 air, j+1 solid).
+        let mut w = flat_world(30, 30, 30);
+        set(&mut w, i, j - 3, 1);
+        set(&mut w, i, j + 1, 1);
+        stale(&mut w, i, j);
+        let mut r = HallSeed::new(3);
+        assert!(place_door(&mut w, i, j, 13, &mut r), "upper door placed");
+        let t = *w.tile(i, j).unwrap();
+        assert_eq!(t.kind, 10, "anchor becomes the door");
+        assert_eq!(t.paint(), 0, "TilePaint cleared");
+        assert_eq!(t.slope(), 0, "slope cleared");
+        assert!(!t.half_brick(), "half-brick cleared");
+        assert!(!w.invisible_block(i, j), "coating cleared");
+        assert_eq!(t.wall, 7, "wall preserved by Clear");
+
+        // Refused gate: PlaceTile clears the inactive anchor before the
+        // type-10 switch even when PlaceDoor refuses (no floor at j+1).
+        let mut w2 = flat_world(30, 30, 30);
+        set(&mut w2, i, j - 3, 1);
+        stale(&mut w2, i, j);
+        let mut r2 = HallSeed::new(3);
+        assert!(
+            !place_door(&mut w2, i, j, 13, &mut r2),
+            "no floor: the doorway gate refuses"
+        );
+        let t2 = *w2.tile(i, j).unwrap();
+        assert_eq!(t2.kind, 0, "Clear(Tile) zeroes the stale kind");
+        assert_eq!((t2.frame_x, t2.frame_y), (0, 0), "Clear(Tile) zeroes frames");
+        assert_eq!(t2.paint(), 0);
+        assert_eq!(t2.slope(), 0);
+        assert!(!t2.half_brick());
+        assert!(!w2.invisible_block(i, j));
+        assert_eq!(t2.wall, 7, "wall preserved by Clear");
+    }
+
+    #[test]
+    fn a5_c1116_seeded_dungeon_bounds_bumps_degenerate_origin() {
+        let w = flat_world(200, 200, 200);
+        let hull = super::super::dungeon_features::DungeonFootprint {
+            left: 20,
+            top: 30,
+            right: 40,
+            bottom: 50,
+            wall: 7,
+            cracked: 481,
+        };
+        // Origin right/below the hull: SetBounds(x, y, x, y) bumps Right/Bottom.
+        let b = seeded_dungeon_bounds(&w, hull, 80, 90);
+        assert_eq!(
+            (b.left(), b.top(), b.right(), b.bottom()),
+            (20, 30, 81, 91)
+        );
+        // Origin inside the hull: the hull bounds are unchanged.
+        let b2 = seeded_dungeon_bounds(&w, hull, 30, 40);
+        assert_eq!(
+            (b2.left(), b2.top(), b2.right(), b2.bottom()),
+            (20, 30, 40, 50)
+        );
+        // Margin clamp: the bump goes through the [10, max-10] setter.
+        let b3 = seeded_dungeon_bounds(&w, hull, 195, 195);
+        assert_eq!((b3.right(), b3.bottom()), (190, 190));
     }
 }

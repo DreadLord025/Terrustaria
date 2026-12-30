@@ -165,6 +165,57 @@ use crate::npc::{Npc, NpcKind};
 /// triple).
 pub(crate) type Light = (i32, i32, [f32; 3]);
 
+/// C0837 — inline, heap-free light sink for [`npc_lights_b`]. C#
+/// `UpdateNPC_CastLights` / `BuffApplyVFX` / `AI` call `Lighting.AddLight`
+/// directly with no per-NPC lists; the draw feed used to allocate 2-5
+/// short-lived `Vec`s per light-emitting NPC per frame. The maximum
+/// emitted per NPC is 7 buff lights + 9 trail lights = 16 (all other
+/// arms are mutually exclusive by type), so 24 slots is a safe fixed bound.
+pub(crate) struct Lights {
+    buf: [Light; 24],
+    len: usize,
+}
+
+impl Lights {
+    fn new() -> Self {
+        Self { buf: [(0, 0, [0.0; 3]); 24], len: 0 }
+    }
+
+    fn push(&mut self, l: Light) {
+        if self.len < self.buf.len() {
+            self.buf[self.len] = l;
+            self.len += 1;
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Light> {
+        self.buf[..self.len].iter()
+    }
+}
+
+impl std::ops::Index<usize> for Lights {
+    type Output = Light;
+    fn index(&self, i: usize) -> &Light {
+        &self.buf[i]
+    }
+}
+
+impl IntoIterator for Lights {
+    type Item = Light;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Light, 24>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.buf.into_iter().take(self.len)
+    }
+}
+
 /// The C# `this.type` for the light arms: the hand table (`cs_id`) plus
 /// the folded-se bestiary ids the light sites read — the Probe 139
 /// (`NPCID.cs:11349`; the bestiary folds it onto the Destroyer head,
@@ -293,7 +344,19 @@ pub(crate) fn probe_light(n: &Npc, world: &World) -> Option<Light> {
         return None;
     }
     let (w, h) = n.size();
-    let pos = n_pos(n);
+    // C0836 — a MOUNTED Probe (`ai[3] != 0`, live 134 head; the AI clears
+    // `ai[3]` on every non-mount path) had its `Center` written by `AI_005`
+    // (`NPC.cs:51116`) BEFORE the `:51232` `AddLight` reads `position`.
+    // The draw feed runs after the `noTileCollide` raw `position +=
+    // velocity` (`:91737` / `integrate_no_tile_collide`), so undo that one
+    // integration step: `x - vx` is the pre-integration mount position
+    // (the helper zeroes |v| < 0.005 before adding, so the subtraction is
+    // exact either way). Unmounted Probes keep the pre-AI snapshot.
+    let pos = if n.ai[3] != 0.0 {
+        glam::Vec2::new(n.x - n.vx, n.y - n.vy)
+    } else {
+        n_pos(n)
+    };
     let mut num12 = pos.x as i32 + w as i32 / 2;
     let mut num13 = pos.y as i32 + h as i32 / 2;
     num12 /= 16;
@@ -550,7 +613,12 @@ pub(crate) fn fighter_tail_light(n: &Npc) -> Option<Light> {
 /// only ever hits the type-1 balloon slimes (`:48488`) whose sole light
 /// arm sits BEFORE it — the 244/667 arms below are unaffected.
 pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
-    let mut out = Vec::new();
+    let mut tmp = Lights::new();
+    push_slime_lights(n, p, &mut tmp);
+    tmp.iter().copied().collect()
+}
+
+fn push_slime_lights(n: &Npc, p: &LightParams, out: &mut Lights) {
     let t = cs_type(n);
     let (w, h) = n.size();
     let raw = n_pos(n);
@@ -581,7 +649,6 @@ pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
     // the dedicated `npc_lights::shimmer_slime_light` (same CenterTruncated
     // + torch 23), and feeding it here too fed the light TWICE per frame
     // (audit bundle-463 B463-1).
-    out
 }
 
 /// Site 67 — the HeadlessHorseman's gallop light (`NPC.cs:63168`) is
@@ -611,12 +678,20 @@ fn trailing_mode(t: i32) -> i32 {
 /// `UpdateCollision`/`position += velocity` (`:91731`/`:91737`), so the
 /// post-integration position is the C# `position` (A02-0077).
 pub(crate) fn trail_light(n: &Npc) -> Vec<Light> {
+    let mut tmp = Lights::new();
+    push_trail_lights(n, &mut tmp);
+    tmp.iter().copied().collect()
+}
+
+fn push_trail_lights(n: &Npc, out: &mut Lights) {
     if trailing_mode(cs_type(n)) != 4 {
-        return Vec::new();
+        return;
     }
     let x = n.x as i32 / 16;
     let y = n.y as i32 / 16;
-    vec![(x, y, [0.3, 0.0, 0.2]); 9]
+    for _ in 0..9 {
+        out.push((x, y, [0.3, 0.0, 0.2]));
+    }
 }
 
 /// `NPC.canDisplayBuffs` (`NPC.cs:6213`, default true; reset true at
@@ -636,14 +711,20 @@ fn can_display_buffs(n: &Npc) -> bool {
 /// (`NPC.cs:92405` — returns before every light/dust arm for the FTW Golem
 /// 245-248 parts, audit 4 c12652).
 pub(crate) fn buff_vfx_lights_world(n: &Npc, world: &World) -> Vec<Light> {
+    let mut tmp = Lights::new();
+    push_buff_vfx_lights_world(n, world, &mut tmp);
+    tmp.iter().copied().collect()
+}
+
+fn push_buff_vfx_lights_world(n: &Npc, world: &World, out: &mut Lights) {
     if !n.can_display_buffs(
         world
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
     ) {
-        return Vec::new();
+        return;
     }
-    buff_vfx_lights(n)
+    push_buff_vfx_lights(n, out);
 }
 
 /// Sites 69-75 — `UpdateNPC_BuffApplyVFX`'s seven fire lights
@@ -663,9 +744,14 @@ pub(crate) fn buff_vfx_lights_world(n: &Npc, world: &World) -> Vec<Light> {
 /// tick still adds the light (audit 4 c12658). Live `has_buff` is NOT the
 /// gate (it dropped that expiry tick). Every dust arm is the wholesale skip.
 pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
-    let mut out = Vec::new();
+    let mut tmp = Lights::new();
+    push_buff_vfx_lights(n, &mut tmp);
+    tmp.iter().copied().collect()
+}
+
+fn push_buff_vfx_lights(n: &Npc, out: &mut Lights) {
     if !can_display_buffs(n) {
-        return out; // `:92405-92408`
+        return; // `:92405-92408`
     }
     let pos = n_pos(n) + n.net_offset;
     let x = (pos.x / 16.0) as i32;
@@ -692,7 +778,6 @@ pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
     if b.on_fire2 {
         out.push((x, y, [1.0, 0.3, 0.1])); // `:92772`
     }
-    out
 }
 
 /// Sites 79/80 — `UpdateNPC_CastLights`' RNG-free arms
@@ -713,7 +798,12 @@ pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
 /// in `UpdateNPC_CastLights` at `:91585`, before `AI()` at `:91657` writes
 /// `ai[0] = 12` in the town attack ladder, `:56122`).
 pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
-    let mut out = Vec::new();
+    let mut tmp = Lights::new();
+    push_cast_lights(n, &mut tmp);
+    tmp.iter().copied().collect()
+}
+
+fn push_cast_lights(n: &Npc, out: &mut Lights) {
     let t = cs_type(n);
     let (w, h) = n.size();
     let pos = n_pos(n);
@@ -731,7 +821,6 @@ pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
             [0.9, 0.75, 0.5],
         ));
     }
-    out
 }
 
 /// `NPC.UpdateNPC_CastLights`'s three RNG-bearing flicker arms
@@ -804,10 +893,10 @@ pub(crate) fn cast_flicker_light(
 /// step), so it reads the AI-entry snapshot (`Npc::pre_ai_x`/`pre_ai_y`)
 /// through [`n_pos`]; only `trail_light` (`:91751`, after the move) reads
 /// the live `x`/`y`.
-pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
-    let mut out = Vec::new();
-    out.extend(cast_lights(n));
-    out.extend(buff_vfx_lights_world(n, world));
+pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Lights {
+    let mut out = Lights::new();
+    push_cast_lights(n, &mut out);
+    push_buff_vfx_lights_world(n, world, &mut out);
     if let Some(l) = destroyer_light(n, world) {
         out.push(l);
     }
@@ -829,8 +918,8 @@ pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light
     if let Some(l) = fighter_tail_light(n) {
         out.push(l);
     }
-    out.extend(slime_lights(n, p));
-    out.extend(trail_light(n));
+    push_slime_lights(n, p, &mut out);
+    push_trail_lights(n, &mut out);
     out
 }
 
@@ -1509,5 +1598,69 @@ mod tests {
         let trail = trail_light(&slime);
         assert_eq!(trail.len(), 9);
         assert!(trail.iter().all(|&l| l == (25, 25, [0.3, 0.0, 0.2])));
+    }
+
+    /// C0836 — `NPC.cs:51116`/`:51232`: a mounted Probe's `Center` is written
+    /// by `AI_005` BEFORE the type-139 `AddLight` reads `position`, so the
+    /// draw feed must not use the pre-AI snapshot for it. The post-tick
+    /// `noTileCollide` raw integration added `(vx, vy)`; `x - vx` recovers
+    /// the mount position.
+    #[test]
+    fn a5_c0836_probe_mounted_uses_pre_integration_mount_position() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::Probe, 100.0, 100.0, 1, 0.0);
+        // Mount position (160, 160), velocity 40: post-integration x = 200.
+        n.x = 200.0;
+        n.y = 160.0;
+        n.vx = 40.0;
+        n.vy = 0.0;
+        n.ai[3] = 1.0;
+        assert_eq!(
+            probe_light(&n, &w),
+            Some((10, 10, [0.3, 0.1, 0.05])),
+            "mounted light follows the mount center, not pre_ai (7, 7) or post-step (13, 10)"
+        );
+        // Unmounted (`ai[3] == 0`) keeps the pre-AI snapshot.
+        n.ai[3] = 0.0;
+        assert_eq!(
+            probe_light(&n, &w),
+            Some((7, 7, [0.3, 0.1, 0.05])),
+            "unmounted Probe still reads pre_ai_x/pre_ai_y"
+        );
+    }
+
+    /// C0837 — the per-NPC per-frame draw feed is inline (`Lights`, fixed
+    /// stack buffer, no `Vec`/`vec!` allocation): C# `UpdateNPC_CastLights`,
+    /// `BuffApplyVFX` and `AI` call `Lighting.AddLight` directly without
+    /// per-NPC heap lists. Worst case is 7 buff + 9 trail = 16 entries.
+    #[test]
+    fn a5_c0837_npc_lights_b_feed_is_inline_without_heap_vec() {
+        assert!(
+            std::mem::size_of::<Lights>()
+                <= 24 * std::mem::size_of::<Light>() + std::mem::size_of::<usize>(),
+            "Lights is a fixed stack buffer"
+        );
+        let w = air();
+        let p = LightParams::default();
+        let mut n = Npc::new(NpcKind::IlluminantSlime, 160.0, 160.0, 1, 0.0);
+        n.last_buff_flags.on_fire = true;
+        n.last_buff_flags.on_fire3 = true;
+        n.last_buff_flags.daybreak = true;
+        n.last_buff_flags.betsys_curse = true;
+        n.last_buff_flags.on_frost_burn = true;
+        n.last_buff_flags.on_frost_burn2 = true;
+        n.last_buff_flags.on_fire2 = true;
+        let ls = npc_lights_b(&n, &w, &p);
+        assert_eq!(ls.len(), 7 + 9, "7 buff lights then 9 trail copies");
+        assert_eq!(ls.iter().count(), 16);
+        assert_eq!(ls[6], (10, 11, [1.0, 0.3, 0.1]), "last buff light");
+        assert_eq!(ls[15], (10, 10, [0.3, 0.0, 0.2]), "last trail light");
+        // Source pin: the feed and its push helpers never touch `Vec`.
+        let src = include_str!("npc_lights_b.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn npc_lights_b(").expect("feed fn");
+        let body = &src[start..start + src[start..].find("\n}\n").expect("feed end") + 3];
+        assert!(!body.contains("Vec"), "npc_lights_b must not allocate a Vec");
+        assert!(!body.contains("vec!["), "npc_lights_b must not allocate a vec!");
+        assert!(body.contains("push_trail_lights(n, &mut out)"));
     }
 }

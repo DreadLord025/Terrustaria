@@ -62,11 +62,14 @@
 //! 2. phase-0 laser jitter: `Next(-40, 41) * 0.08` X then Y
 //!    (`:26636-26637`), only on a firing hover tick;
 //! 3. spin transition burst, only when NOT entering `ai[0] == 3`:
-//!    2 x 3 gores x (2 argument draws `Next(-30, 31) * 0.2` +
+//!    the `PlaySound(3)` pitch `Next(-10, 11)` (`:26746` = 1.4.6.2
+//!    `:26931`, audit-5 C0039), carried on `NpcHitPitched` so the drain
+//!    draws nothing; then 2 x 3 gores x (2 argument draws
+//!    `Next(-30, 31) * 0.2` +
 //!    `NewGore`'s 2 kicks `Next(10, 31)`/`Next(-20, 21)`) = 24
 //!    (`:26747-26752`, `Gore.cs:1401-1402`), then 20 dusts x
 //!    (2 argument draws + 6 `NewDust` internals) = 160
-//!    (`:26753-26756`) — 184 draws;
+//!    (`:26753-26756`) — 184 draws (+1 for the pitch = 185);
 //! 4. per-tick spin dust: 2 argument draws `Next(-30, 31) * 0.2`
 //!    plus the 6 `NewDust` internals = 8 (`:26760`), also on the
 //!    transition tick, AFTER the burst.
@@ -627,11 +630,25 @@ fn ai_body(
                 // gore the 2 argument rolls (`:26934-26936`) then
                 // `Gore.NewGore`'s own 2 kicks (`Gore.cs:1401-1402`),
                 // 2 x 3 x 4 = 24 draws.
-                npc.wants_sound.push(crate::npc::NpcSoundRequest {
-                    cue: crate::npc::NpcSoundCue::NpcHit(1),
-                    x: npc.x,
-                    y: npc.y,
-                });
+                //
+                // AUDIT-5 C0039 — the C# int play runs INLINE at `:26931`:
+                // its attenuation gate (`LegacySoundPlayer.cs:369-436`) then
+                // case 3's pitch `Main.rand.Next(-10, 11)` (`:670`) consume
+                // the roll BEFORE the gore/dust draws. Pre-roll it here and
+                // carry it on `NpcHitPitched` so the post-AI drain
+                // (`play_npc_hit_int_prepitched`) replays it without drawing
+                // a second time (the EoC `:20253`/`:20431` convention).
+                // The dispatch does not thread a live listener into
+                // `Style30Env`; headless `None` = gate passes (the site
+                // already queued NpcHit(1) unconditionally).
+                if crate::sound::sound_pitch_gate(3, npc.x, npc.y, None) {
+                    let pitch = rng.next_range(-10, 11);
+                    npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                        cue: crate::npc::NpcSoundCue::NpcHitPitched(pitch),
+                        x: npc.x,
+                        y: npc.y,
+                    });
+                }
                 for _ in 0..2 {
                     for gore_type in [143, 7, 6] {
                         let gx = rng.next_range(-30, 31) as f32 * 0.2;
@@ -1276,6 +1293,8 @@ mod tests {
         n.ai = [1.0, 99.0, 0.5, 0.0];
         let mut witness = rng.clone();
         witness_drip(&mut witness, wpc as i32, hpc);
+        // AUDIT-5 C0039: the `PlaySound(3)` pitch `Next(-10, 11)` comes first.
+        let _ = witness.next_range(-10, 11);
         for _ in 0..2 {
             for _ in 0..3 {
                 let _ = witness.next_range(-30, 31);
@@ -1303,6 +1322,69 @@ mod tests {
         assert_eq!(n.ai[0], 3.0);
         assert_eq!(n.ai[2], 0.0, "the phase-3 entry zeroes the spin");
         assert_eq!(rng.peek(), witness.peek(), "no burst into phase 3");
+    }
+
+    /// AUDIT-5 C0039 — the spin hand-off's inline `PlaySound(3)`
+    /// (`NPC.cs:26931`) draws its case-3 pitch `Main.rand.Next(-10, 11)`
+    /// (`LegacySoundPlayer.cs:670`) BEFORE the six gores and the 20 dusts.
+    /// The cue is queued prepitched (`NpcHitPitched`) so the post-AI drain
+    /// (`play_npc_hit_int_prepitched`) replays it without a second draw.
+    #[test]
+    fn a5_c0039_spin_handoff_prerolls_pitch_before_gore_dust() {
+        let w = world();
+        let p = player(&w);
+        let mut n = ret(60.0 * TILE_PX, 60.0 * TILE_PX);
+        n.ai = [1.0, 99.0, 0.5, 0.0];
+        let mut rng = UnifiedRandom::new(42);
+        let (wpc, hpc) = n.size();
+        let mut witness = rng.clone();
+        witness_drip(&mut witness, wpc as i32, hpc);
+        let expected_pitch = witness.next_range(-10, 11);
+        for _ in 0..2 {
+            for _ in 0..3 {
+                let _ = witness.next_range(-30, 31);
+                let _ = witness.next_range(-30, 31);
+                let _ = witness.next_range(10, 31);
+                let _ = witness.next_range(-20, 21);
+            }
+        }
+        for _ in 0..20 {
+            let _ = witness.next_range(-30, 31);
+            let _ = witness.next_range(-30, 31);
+            witness_dust(&mut witness, wpc as i32, hpc as i32);
+        }
+        witness_spin_tick(&mut witness, wpc as i32, hpc as i32);
+        retinazer_ai(
+            &mut n,
+            &w,
+            &p,
+            &mut rng,
+            &env(),
+            &mut tr_core::particles::DustPool::new(),
+            &dctx(),
+        );
+        assert_eq!(n.ai[0], 2.0);
+        assert_eq!(n.ai[1], 0.0);
+        assert_eq!(
+            rng.peek(),
+            witness.peek(),
+            "pitch draw first, then gore/dust burst + spin pair, in order"
+        );
+        let mut pitched = None;
+        for req in &n.wants_sound {
+            match req.cue {
+                crate::npc::NpcSoundCue::NpcHitPitched(pitch) => pitched = Some(pitch),
+                crate::npc::NpcSoundCue::NpcHit(1) => {
+                    panic!("unprepitched NpcHit(1) would re-draw the pitch at drain")
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            pitched,
+            Some(expected_pitch),
+            "the queued hit cue carries the pre-rolled Next(-10, 11) pitch"
+        );
     }
 
     /// Phase 3's stat writes (`:26773-26774`): damage 67, defense 20,

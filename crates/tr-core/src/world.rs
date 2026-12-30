@@ -531,6 +531,22 @@ pub struct World {
     /// tile 77 or 133 in the interior. Gates the hellforge drop
     /// (`NPC.cs:79840-79843`).
     pub skyblock_no_hellforge: bool,
+    /// `WorldGen.Skyblock.hasTile` (`WorldGen.cs:3113-3147` / `:3193-3196` /
+    /// `:71982`) — C0651: the tile-kind census accumulated by `CountTiles`'s
+    /// per-column sweep (`count_tiles`) or by `ScanTiles`
+    /// (`scan_skyblock_low_tiles`) and consumed/cleared by `Calculate`
+    /// (`skyblock_calculate`). Only booleans: `Calculate` walks this array,
+    /// never the world grid.
+    pub skyblock_has_tile: Vec<bool>,
+    /// `WorldGen.Skyblock.hasWall` (`WorldGen.cs:3151-3161` / `:3198-3201` /
+    /// `:71976`) — C0651: the wall census, set for every swept cell (inactive
+    /// included), consumed/cleared by `skyblock_calculate`.
+    pub skyblock_has_wall: Vec<bool>,
+    /// `WorldGen.Skyblock.currentActiveTiles` (`WorldGen.cs:3164-3165` /
+    /// `:3193` / `:71981`) — C0651: active tiles seen across the current
+    /// census sweep; reset by `skyblock_calculate` and at the `ScanTiles`
+    /// start.
+    pub skyblock_active_tiles: i64,
     /// `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:89861-89871`) — the per-tick
     /// snapshot of the C# `Main.npc` scan (an active type-1 slime already
     /// carrying `ai[1] == 29`). `world_sim::npcs::update_npcs` stamps it
@@ -1739,6 +1755,9 @@ impl World {
             skyblock_no_fossils: false,
             skyblock_no_life_crystals: false,
             skyblock_no_hellforge: false,
+            skyblock_has_tile: vec![false; crate::tiledata::TILE_COUNT],
+            skyblock_has_wall: vec![false; crate::tiledata::WALL_COUNT],
+            skyblock_active_tiles: 0,
             any_life_crystal_slimes: false,
             count_npcs_658: 0,
             count_npcs_32: 0,
@@ -2663,21 +2682,62 @@ impl World {
     /// (`if (lowTiles != flag) NetMessage.SendData(7);`, `:3185-3188`).
     /// (g67 `f8c4b659` fold, research/134 R5; I6-2 extends the ledger.)
     pub fn scan_skyblock_low_tiles(&mut self) {
-        // `Skyblock.ScanTiles` (`WorldGen.cs:3191-3218`): the 40-margin interior.
+        // `Skyblock.ScanTiles` (`WorldGen.cs:3193-3201`): the census arrays
+        // and the active count restart here, then the 40-margin interior is
+        // folded and `Calculate()` consumes it.
+        self.skyblock_has_tile.fill(false);
+        self.skyblock_has_wall.fill(false);
+        self.skyblock_active_tiles = 0;
         let x_end = self.width - 40;
-        self.scan_skyblock_low_tiles_cols(40, x_end);
+        self.skyblock_accumulate_cols(40, x_end);
+        self.skyblock_calculate();
     }
 
-    /// A06-0060 — the `Skyblock.Calculate` ledger pass over columns
-    /// `x_start..x_end`, rows `40..height-40`. `ScanTiles` (`:3191-3218`) uses
-    /// the 40-margin interior; the `CountTiles` sweep tail (`:71971-72004`)
-    /// has just visited EVERY column `0..width` (including the outer margins).
-    fn scan_skyblock_low_tiles_cols(&mut self, x_start: i32, x_end: i32) {
+    /// `Skyblock.ScanTiles`'s inner fold (`WorldGen.cs:3205-3216`) and the
+    /// `CountTiles` per-cell fold (`:71976-71982`) over columns
+    /// `x_start..x_end`, rows `40..height-40`: EVERY cell sets
+    /// `hasWall[wall]`; an active tile bumps `currentActiveTiles` and sets
+    /// `hasTile[type]`. C0651: the census is accumulated in the persistent
+    /// arrays over the sweep instead of re-scanning the whole world at the
+    /// sweep tail.
+    fn skyblock_accumulate_cols(&mut self, x_start: i32, x_end: i32) {
+        let y_end = self.height - 40;
+        for x in x_start..x_end {
+            for y in 40..y_end {
+                let t = self.tiles[self.index(x, y)];
+                self.skyblock_note_cell(&t);
+            }
+        }
+    }
+
+    /// One cell of the `CountTiles` census fold (`WorldGen.cs:71976-71982`):
+    /// `hasWall[wall] = true` unconditionally, then for an active tile
+    /// `currentActiveTiles++` and `hasTile[type] = true`. Out-of-table ids
+    /// are ignored (the C# would index out of bounds; the port guards).
+    #[inline]
+    fn skyblock_note_cell(&mut self, t: &Tile) {
+        if (t.wall as usize) < self.skyblock_has_wall.len() {
+            self.skyblock_has_wall[t.wall as usize] = true;
+        }
+        if !t.active() {
+            return;
+        }
+        self.skyblock_active_tiles += 1;
+        if (t.kind as usize) < self.skyblock_has_tile.len() {
+            self.skyblock_has_tile[t.kind as usize] = true;
+        }
+    }
+
+    /// `WorldGen.Skyblock.Calculate` (`WorldGen.cs:3102-3189`): derive the
+    /// seven `no*` ledgers from the accumulated `hasTile`/`hasWall` booleans
+    /// only (O(TileID.Count + WallID.Count), C0651 — the old port re-scanned
+    /// the dumped world grid here at the last column), compute `lowTiles`,
+    /// clear the census and arm the host `SendData(7)` re-push on a flip.
+    fn skyblock_calculate(&mut self) {
         // `Main.tileDungeon` (`Main.cs:8278-8283`) and `Main.wallDungeon`
         // (`Main.cs:10884-10892`).
         const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
         const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
-        let mut current_active_tiles: i64 = 0;
         let mut has_altars = false;
         let mut has_dungeon = false;
         let mut has_temple = false;
@@ -2685,33 +2745,36 @@ impl World {
         let mut has_fossils = false;
         let mut has_life_crystals = false;
         let mut has_hellforge = false;
-        let y_end = self.height - 40;
-        for x in x_start..x_end {
-            for y in 40..y_end {
-                let t = &self.tiles[self.index(x, y)];
-                if t.active() {
-                    current_active_tiles += 1;
-                    if TILE_DUNGEON.contains(&t.kind) {
-                        has_dungeon = true;
-                    }
-                    match t.kind {
-                        26 => has_altars = true,
-                        226 => has_temple = true,
-                        58 => has_hellstone = true,
-                        404 => has_fossils = true,
-                        12 => has_life_crystals = true,
-                        77 | 133 => has_hellforge = true,
-                        _ => {}
-                    }
-                }
-                // `ScanTiles` (`WorldGen.cs:3214`): `hasWall[wall]` is set for
-                // EVERY interior cell, not only the active tiles.
-                if WALL_DUNGEON.contains(&t.wall) {
-                    has_dungeon = true;
-                }
-                if t.wall == 87 {
-                    has_temple = true;
-                }
+        // `:3111-3148`: the hasTile walk.
+        for (i, &has) in self.skyblock_has_tile.iter().enumerate() {
+            if !has {
+                continue;
+            }
+            let kind = i as u16;
+            if TILE_DUNGEON.contains(&kind) {
+                has_dungeon = true;
+            }
+            match kind {
+                26 => has_altars = true,
+                226 => has_temple = true,
+                58 => has_hellstone = true,
+                404 => has_fossils = true,
+                12 => has_life_crystals = true,
+                77 | 133 => has_hellforge = true,
+                _ => {}
+            }
+        }
+        // `:3149-3162`: the hasWall walk.
+        for (j, &has) in self.skyblock_has_wall.iter().enumerate() {
+            if !has {
+                continue;
+            }
+            let wall = j as u16;
+            if WALL_DUNGEON.contains(&wall) {
+                has_dungeon = true;
+            }
+            if wall == 87 {
+                has_temple = true;
             }
         }
         // `:3102-3162`: the no* flags start true and a matching hasTile /
@@ -2725,12 +2788,16 @@ impl World {
         self.skyblock_no_hellforge = !has_hellforge;
         // `:3163-3171`: the fraction is f32 in the C# (`(float)count / (float)num`).
         let num = (self.width as i64) * (self.height as i64);
-        let num2 = current_active_tiles as f32 / num as f32;
+        let num2 = self.skyblock_active_tiles as f32 / num as f32;
+        self.skyblock_active_tiles = 0;
         // `:3166-3170`: `bool flag = lowTiles; lowTiles = false; if (num2 < 0.1f
         // && Main.skyblockWorld) lowTiles = true;`
         let flag = self.skyblock_low_tiles;
         self.skyblock_low_tiles =
             num2 < 0.1 && self.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+        // `:3172-3179`: `hasTile` / `hasWall` are cleared for the next sweep.
+        self.skyblock_has_tile.fill(false);
+        self.skyblock_has_wall.fill(false);
         // `:3185-3188`: `if (lowTiles != flag) NetMessage.SendData(7);` — the
         // host broadcast is armed here and sent by `net_tick` (A06-0060).
         if self.skyblock_low_tiles != flag {
@@ -2808,10 +2875,18 @@ impl World {
                 num7 = 1;
             }
             for i in num6..num5 {
-                let kind = match self.tile(x, i) {
-                    Some(t) if t.active() => t.kind,
-                    _ => continue,
+                // `:71976-71982`: every visited cell folds into the skyblock
+                // census (`hasWall`, active count and `hasTile`) BEFORE the
+                // active/alignment arms; `Calculate` at the last column then
+                // walks only these booleans (C0651).
+                let Some(t) = self.tile(x, i).copied() else {
+                    continue;
                 };
+                self.skyblock_note_cell(&t);
+                if !t.active() {
+                    continue;
+                }
+                let kind = t.kind;
                 if kind != 0 {
                     if kind == num2 {
                         num3 += num7;
@@ -2832,12 +2907,11 @@ impl World {
         }
         self.add_up_alignment_counts(false);
         // `:72002-72005`: `if (X == Main.maxTilesX - 1) Skyblock.Calculate();`
-        // — the sweep has visited every column `0..maxTilesX-1` over rows
-        // `40..maxTilesY-40`, so the Calculate twin scans that same area
-        // (A06-0060; wider than the `ScanTiles` 40-margin interior).
+        // — every column `0..maxTilesX` has already folded its rows
+        // `40..maxTilesY-40` into the persistent census during its own call,
+        // so the tail only runs the O(table) `Calculate` (C0651).
         if x == self.width - 1 {
-            let w = self.width;
-            self.scan_skyblock_low_tiles_cols(0, w);
+            self.skyblock_calculate();
         }
     }
 
@@ -4028,13 +4102,87 @@ mod tests {
         sweep.scan_skyblock_low_tiles();
         assert!(sweep.skyblock_no_altars, "the 40-margin interior ignores x=5");
         sweep.world_info_sync_pending = false;
-        sweep.count_tiles(sweep.width - 1);
+        // One full column-by-column sweep (`CountTiles(0..width)`): the
+        // census folds each column during its own call, and the last column
+        // runs only `Calculate` (C0651).
+        for x in 0..sweep.width {
+            sweep.count_tiles(x);
+        }
         assert!(
             !sweep.skyblock_no_altars,
             "the CountTiles sweep tail covers columns 0..width"
         );
         assert!(sweep.skyblock_low_tiles, "one tile of 10000 stays below 0.1");
         assert!(!sweep.world_info_sync_pending, "lowTiles did not flip in the sweep");
+    }
+
+    /// C0651 — `CountTiles` folds the skyblock census (`WorldGen.cs:71976-71982`)
+    /// column by column inside each call: `hasWall` for every visited cell
+    /// (inactive included), `currentActiveTiles++` and `hasTile[type]` only for
+    /// active ones. The last column (`:72002-72005`) runs only the O(table)
+    /// `Calculate` (`:3102-3189`) — it does not rescan the world.
+    #[test]
+    fn a5_c0651_count_tiles_accumulates_skyblock_census_per_column() {
+        let put = |w: &mut super::World, x: i32, y: i32, kind: u16| {
+            let i = w.index(x, y);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        };
+        let mut w = super::World::new("census-sky".into(), 8, 120);
+        w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        w.world_surface = 60.0;
+        put(&mut w, 1, 50, 26); // altar, band 1
+        put(&mut w, 5, 50, 58); // hellstone, band 1
+        let idx = w.index(2, 70);
+        w.tiles[idx].wall = 7; // inactive cell, dungeon wall, band 2
+        // Column 0: only empty cells → walls 0 noted, no active tiles.
+        w.count_tiles(0);
+        assert_eq!(w.skyblock_active_tiles, 0);
+        assert!(w.skyblock_has_wall[0]);
+        assert!(!w.skyblock_has_tile[26]);
+        // Column 1: the altar folds now; Calculate has not run yet.
+        w.count_tiles(1);
+        assert_eq!(w.skyblock_active_tiles, 1);
+        assert!(w.skyblock_has_tile[26]);
+        assert!(!w.skyblock_has_tile[58], "column 5 is not visited yet");
+        assert!(
+            !w.skyblock_no_altars,
+            "Calculate has not run before the last column"
+        );
+        // Column 2: the inactive wall cell folds without bumping the active count.
+        w.count_tiles(2);
+        assert_eq!(w.skyblock_active_tiles, 1);
+        assert!(w.skyblock_has_wall[7], "hasWall is set for inactive cells too");
+        // Columns 3..6: column 5 folds the hellstone.
+        for x in 3..7 {
+            w.count_tiles(x);
+        }
+        assert_eq!(w.skyblock_active_tiles, 2);
+        assert!(w.skyblock_has_tile[58]);
+        assert!(
+            !w.skyblock_no_hellstone,
+            "Calculate has not run before the last column"
+        );
+        // Last column: Calculate consumes the census and clears it.
+        w.count_tiles(7);
+        assert!(!w.skyblock_no_altars);
+        assert!(!w.skyblock_no_hellstone);
+        assert!(!w.skyblock_no_dungeon, "inactive wall 7 in the sweep");
+        assert!(w.skyblock_low_tiles, "2 / 960 < 0.1 on a skyblock world");
+        assert_eq!(w.skyblock_active_tiles, 0);
+        assert!(w.skyblock_has_tile.iter().all(|&b| !b));
+        assert!(w.skyblock_has_wall.iter().all(|&b| !b));
+        // A direct last-column call does not rescan columns 0..width-1
+        // (the old port bug): the altar in column 1 is never folded.
+        let mut direct = super::World::new("direct".into(), 8, 120);
+        direct.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        direct.world_surface = 60.0;
+        put(&mut direct, 1, 50, 26);
+        direct.count_tiles(7);
+        assert!(
+            direct.skyblock_no_altars,
+            "the sweep tail must not rescan the whole world"
+        );
     }
     use super::*;
 

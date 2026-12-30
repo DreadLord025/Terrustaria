@@ -366,6 +366,143 @@ fn remap(from_value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32
     to_min + (to_max - to_min) * crate::projectile::get_lerp_value(from_min, from_max, from_value)
 }
 
+/// A05 C0357 — the feed runs BEFORE the slot's AI arm (projectile.rs captures
+/// it at the pre-AI/pre-move point), while the C# `AddLight` calls sit inside
+/// the AI AFTER its alpha/ai/localAI/Center writes. The arms below re-apply
+/// those deterministic writes to the pre-AI state so they sample the same
+/// tick the C# does. `aiStyle 118` (617): `alpha -= 15` (floor 0, `:35233`).
+fn post_ai_alpha_step15(p: &Projectile) -> i32 {
+    (p.alpha - 15).max(0)
+}
+
+/// `aiStyle 112` (644): `if (alpha > 0) alpha -= 8; if (alpha < 0) alpha = 0`
+/// (`:34828-34835`).
+fn post_ai_alpha_fade8(p: &Projectile) -> i32 {
+    let mut a = p.alpha;
+    if a > 0 {
+        a -= 8;
+    }
+    if a < 0 {
+        a = 0;
+    }
+    a
+}
+
+/// `aiStyle 114` (602): `alpha -= 25; if (alpha < 0) alpha = 0`
+/// (`:34970-34974`).
+fn post_ai_alpha_sub25(p: &Projectile) -> i32 {
+    (p.alpha - 25).max(0)
+}
+
+/// `aiStyle 123` (641): `alpha -= 5; if (alpha < 0) alpha = 0` (`:37675-37679`).
+fn post_ai_alpha_sub5(p: &Projectile) -> i32 {
+    (p.alpha - 5).max(0)
+}
+
+/// `aiStyle 81` (451): the alpha writes of `AI_081` (`:31482-31703`) run
+/// BEFORE the `alpha / 255f` light, so the pre-AI feed has to advance the
+/// same alpha ledger. Mirrors `projectile_ai_style81::ai_influx_waver`'s
+/// alpha/ai[1]/localAI branches (no RNG; position is not needed here).
+/// `None` = the homing-leg `Kill(); return;` (`:31605-31609`) that exits AI
+/// before the light.
+fn post_ai_alpha_influx_waver(p: &Projectile) -> Option<i32> {
+    let num618 = p.penetrate;
+    let num619 = (p.vel.length() / 11.0).max(1.0);
+    let mut alpha = p.alpha;
+    if p.ai[0] == -1.0 {
+        // `:31490-31522` — launch fade (`localAI[0]++`, clamp 75).
+        let local0 = p.local_ai[0] + 1.0;
+        let num627 = ((7.0 / num619) as i32).min(7);
+        if local0 > num627 as f32 && p.local_ai[1] == 0.0 {
+            alpha += (5.0 * num619) as i32;
+            if alpha > 75 {
+                alpha = 75;
+            }
+        }
+    } else if p.ai[0] == 0.0 {
+        // `:31528-31573` — pulse oscillation ±5 around [0, 75].
+        let local0 = p.local_ai[0] + 1.0;
+        let num636 = ((7.0 * num619) as i32).min(7);
+        if local0 > num636 as f32 {
+            if p.local_ai[1] == 0.0 {
+                alpha += 5;
+                if alpha > 75 {
+                    alpha = 75;
+                }
+            } else if p.local_ai[1] == 1.0 {
+                alpha -= 5;
+                if alpha <= 0 {
+                    alpha = 0;
+                }
+            }
+        }
+    } else if p.ai[0] >= 1.0 && p.ai[0] < (1 + num618) as f32 {
+        // `:31579-31622` — homing ramp (`(int)(15f * num646)`, cap 255);
+        // `ai[0] == 1` at the cap kills and returns before the light.
+        alpha += (15.0 * num619) as i32;
+        if alpha >= 255 {
+            if p.ai[0] == 1.0 {
+                return None;
+            }
+            alpha = 255;
+        }
+    } else if p.ai[0] >= (1 + num618) as f32 && p.ai[0] < (1 + num618 * 2) as f32 {
+        // `:31648-31666` — strike decay; `ai[1]++` is tested after the
+        // increment (`if (ai[1] >= 15) alpha += 51 else alpha -= 125`).
+        let ai1 = p.ai[1] + 1.0;
+        if ai1 >= 15.0 {
+            alpha += 51;
+        } else {
+            alpha -= 125;
+            if alpha < 0 {
+                alpha = 0;
+            }
+        }
+    }
+    Some(alpha)
+}
+
+/// `aiStyle 182` (933/1100): the post-AI `localAI[0]` and `Center` of
+/// `AI_182_FinalFractal` (`:43891-43918`) — the light at `:43943-43944` reads
+/// `Center` after the orbit write and the `localAI[0] / 60f < 1` window after
+/// the rate increment. `None` = the `localAI[0] >= 120` kill return.
+fn post_ai_final_fractal(p: &Projectile, mounted_center: Option<Vec2>) -> Option<(f32, Vec2)> {
+    let center0 = slot_center(p);
+    let mc = mounted_center.unwrap_or(center0);
+    let lerp_value = crate::projectile::get_lerp_value(900.0, 0.0, p.vel.length() * 2.0);
+    let num = 0.7 + (2.0 - 0.7) * lerp_value;
+    let local0 = p.local_ai[0] + num;
+    if local0 >= 120.0 {
+        return None;
+    }
+    let lerp_value2 = crate::projectile::get_lerp_value(0.0, 1.0, local0 / 60.0);
+    let num3 = p.ai[0];
+    let num4 = (p.vel.y as f64).atan2(p.vel.x as f64) as f32;
+    let num6 = if p.vel.x > 0.0 { 1.0f32 } else { -1.0 };
+    let num7 = std::f32::consts::PI
+        + num6 * lerp_value2 * (std::f32::consts::PI * 2.0);
+    let mut num8 = p.vel.length()
+        + crate::projectile::get_lerp_value(0.5, 1.0, lerp_value2) * 40.0;
+    if num8 < 60.0 {
+        num8 = 60.0;
+    }
+    let ellipse = Vec2::new(num8, num3 * (2.0 + (1.0 - 2.0) * lerp_value));
+    let vector = mc
+        + p.vel
+        + crate::bow_launch::rotated_by(
+            crate::bow_launch::rotated_by(Vec2::new(1.0, 0.0), num7 as f64) * ellipse,
+            num4 as f64,
+        );
+    let vector2 = (1.0 - crate::projectile::get_lerp_value(0.0, 0.5, lerp_value2))
+        * Vec2::new(num6 * (0.0 - num8) * 0.1, (0.0 - num3) * 0.3);
+    Some((local0, vector + vector2))
+}
+
+/// `Entity.Center` of the pre-AI slot box.
+fn slot_center(p: &Projectile) -> Vec2 {
+    Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
+}
+
 /// Site 3 (`:17355`) — `EmitEnchantmentVisualsAt`'s Chillet-mount light, the
 /// one first-wave site OUTSIDE the AI arms (`Update` calls
 /// `UpdateEnchantmentVisuals` at `:16735`, before the AI). Collected FIRST,
@@ -461,7 +598,13 @@ pub(crate) fn chillet_mount_light(
 /// one frame, in C# call order (the lunar-hook arms append two), or an empty
 /// list.
 ///
-/// `p` is the slot's post-step state; `mounted_center` is the owner's
+/// `p` is the slot's PRE-AI state (the caller samples at the pre-AI/pre-move
+/// point, before the fused AI arms move/rewrite the slot); A05 C0357: for the
+/// arms whose C# `AddLight` runs after the AI's own deterministic writes
+/// (617/644/602/658/641/451/933/1100/1091/1117/1122/1038/1116/1098/1123) this
+/// function re-applies those alpha/ai/localAI/Center updates first. The
+/// 1091/1117/1122 Center `MoveTowards` target and 1115's channel flag are not
+/// in this context — those anchors keep the pre-AI centre / ai[0]; `mounted_center` is the owner's
 /// `MountedCenter` (the hooks' anchor, `Player.cs:3324`), resolved by the
 /// feed for `owner == 0` to the local player (the e6 single-player fold) and
 /// `None` otherwise; `disco` is the `Main.DiscoR/G/B` draw-pass snapshot the
@@ -561,9 +704,12 @@ pub(crate) fn proj_lights_a_ctx(
             ],
         ));
     } else if p.kind == ORNAMENT_HOSTILE {
-        // `:25108-25116` — `frame = (int)ai[1]` (the sim's `ornament` writes
-        // it), then the frame-0 / else pair at the centre.
-        let rgb = if p.frame == 0 {
+        // `:25108-25116` — `frame = (int)ai[1]` runs in the type-346 AI hook
+        // BEFORE the frame-0 / else light pair at the centre. C0873: the
+        // pre-AI feed reads the PRE-step slot, where `frame` still holds the
+        // previous sub-step's value (stale on the first tick after spawn);
+        // `ai[1]` is the value the C# assignment reads, so test `(int)ai[1]`.
+        let rgb = if p.ai[1] as i32 == 0 {
             [0.25, 0.2, 0.0]
         } else {
             [0.15, 0.15, 0.15]
@@ -607,15 +753,17 @@ pub(crate) fn proj_lights_a_ctx(
         // `:31702-31703` — aiStyle-81's tail: `num655 = alpha / 255f`, then
         // `AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.3·n, 0.4·n,
         // 1·n)` — the truncate-FIRST anchor form. Rowed by W4-d9 (aiStyle 81,
-        // alpha 255); the AI arm is unported here, so the slot keeps its
-        // spawn alpha and the light reads it (the tiger/601 state-driven
-        // precedent — full-bright at the spawn state, ANALYSIS round 3).
-        let n = p.alpha as f32 / 255.0;
-        out.push((
-            (p.pos.x + p.w * 0.5) as i32 / 16,
-            (p.pos.y + p.h * 0.5) as i32 / 16,
-            [0.3 * n, 0.4 * n, 1.0 * n],
-        ));
+        // alpha 255). A05 C0357: `AI_081` rewrites alpha in its state machine
+        // (`:31487-31701`) BEFORE the light, so the pre-AI feed advances the
+        // same alpha ledger (homing/strike ramps, pulse oscillation).
+        if let Some(alpha) = post_ai_alpha_influx_waver(p) {
+            let n = alpha as f32 / 255.0;
+            out.push((
+                (p.pos.x + p.w * 0.5) as i32 / 16,
+                (p.pos.y + p.h * 0.5) as i32 / 16,
+                [0.3 * n, 0.4 * n, 1.0 * n],
+            ));
+        }
     } else if p.kind == 464 {
         // `:32337-32412` — aiStyle-86's CultistBossIceMist pair. Rowed by
         // W4-d9 (aiStyle 86, alpha 255); the AI arm is unported, so the slot
@@ -704,10 +852,11 @@ pub(crate) fn proj_lights_a_ctx(
     } else if p.kind == RAINBOW_CRYSTAL_EXPLOSION {
         // `:34812` + `:34836-34838` — `newColor3 =
         // Main.hslToRgb(ai[0], 1f, 0.5f)` computed at the arm head; the
-        // light fires at `alpha == 0` after the fade (the sim's
-        // `ai_rainbow_crystal_shard` runs it). `ToVector3()` divides the
-        // bytes by 255, then × 0.5.
-        if p.alpha == 0 {
+        // light fires at `alpha == 0` after the `alpha -= 8` fade
+        // (`:34828-34835`, the sim's `ai_rainbow_crystal_shard` runs it).
+        // A05 C0357: feed is pre-AI, so apply the tick's fade first.
+        // `ToVector3()` divides the bytes by 255, then × 0.5.
+        if post_ai_alpha_fade8(p) == 0 {
             let c = crate::ui::color::hsl_to_rgb(p.ai[0] as f64, 1.0, 0.5, 255);
             out.push((
                 cx,
@@ -724,9 +873,11 @@ pub(crate) fn proj_lights_a_ctx(
         // reads `GetPortalColor(owner, (int)ai[1])` (ai[1], not ai[0]), the
         // −25 fade, then the light at `alpha == 0` anchored
         // `Center + velocity*3`. Rowed by W4-d12 (`:6511-6520`); its
-        // `ai_portal_gate` runs the fade. The colour is the same single-player
-        // portal hue the 601 bolt reads.
-        if p.alpha == 0 {
+        // `ai_portal_gate` runs the fade. A05 C0357: the C# light tests the
+        // alpha AFTER `alpha -= 25` (`:34970-34977`), so the pre-AI feed
+        // applies the same decrement (floor 0). The colour is the same
+        // single-player portal hue the 601 bolt reads.
+        if post_ai_alpha_sub25(p) == 0 {
             let centre = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             let lead = centre + p.vel * 3.0;
             let c = portal_color(p.ai[1] as i32);
@@ -756,7 +907,9 @@ pub(crate) fn proj_lights_a_ctx(
     } else if p.kind == NEBULA_ARCANUM {
         // `:35387-35389` — aiStyle-118's tail: `alpha < 150` gates the
         // centre light (the sim's `ai_nebula_arcanum` runs the −15 fade).
-        if p.alpha < 150 {
+        // A05 C0357: the C# test reads alpha AFTER `alpha -= 15` (`:35233`),
+        // so the pre-AI feed applies the same decrement (floor 0).
+        if post_ai_alpha_step15(p) < 150 {
             out.push((cx, cy, [0.7, 0.2, 0.6]));
         }
     } else if p.kind == 658 {
@@ -764,15 +917,44 @@ pub(crate) fn proj_lights_a_ctx(
         // `newColor4 = new Color(255,255,255)` at the head, the light at
         // `alpha == 0` = `white.ToVector3() * 0.5f`. Rowed by W4-d13
         // (`:7071-7082`); its `ai_sandnado_mark` runs the −8/+16 fade.
-        if p.alpha == 0 {
-            out.push((cx, cy, [0.5, 0.5, 0.5]));
+        // A05 C0357: the pre-AI feed replays the AI's deterministic writes
+        // before the light — the first-tick tile-grid Center snap
+        // (`:36723-36729`, localAI[0] == 0) and the localAI[1] < 33 fade-in /
+        // > 103 fade-out (`:36731-36752`).
+        let mut centre = slot_center(p);
+        if p.local_ai[0] == 0.0 {
+            let tx = (centre.x as i32) >> 4;
+            let ty = (centre.y as i32) >> 4;
+            centre = Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0);
+        }
+        let mut a = p.alpha;
+        if p.local_ai[1] < 33.0 {
+            if a > 0 {
+                a -= 8;
+            }
+            if a < 0 {
+                a = 0;
+            }
+        }
+        if p.local_ai[1] > 103.0 {
+            if a < 255 {
+                a += 16;
+            }
+            if a > 255 {
+                a = 255;
+            }
+        }
+        if a == 0 {
+            out.push(((centre.x / 16.0) as i32, (centre.y / 16.0) as i32, [0.5, 0.5, 0.5]));
         }
     } else if p.kind == MOONLORD_TURRET {
         // `:37686` — AI_123's 641 arm: `(0.3, 0.9, 0.7) * this.Opacity`.
         // `Opacity` is the `1 - alpha/255` view (`Projectile.cs:543-553`);
         // the sim's `ai_floating_turrets` runs the −5 fade and the scale
-        // pin before this read.
-        let opacity = 1.0 - p.alpha as f32 / 255.0;
+        // pin before this read. A05 C0357: the light reads Opacity AFTER
+        // `alpha -= 5` (`:37675-37686`), so the pre-AI feed applies it.
+        let post_alpha = post_ai_alpha_sub5(p);
+        let opacity = 1.0 - post_alpha as f32 / 255.0;
         out.push((cx, cy, [0.3 * opacity, 0.9 * opacity, 0.7 * opacity]));
     } else if p.kind == 1115 {
         // `:37638` — AI_208_GlacierFangShot's tail:
@@ -809,9 +991,11 @@ pub(crate) fn proj_lights_a_ctx(
         // C#. The appear (0) / despawn (4) / petting (5) states return before
         // it too. (0.3, 0.3, 0.1) at the centre. Rowed by W4-d21
         // (`:10241-10250` / `:10504-10513`); its `ai_digtoise` drives the
-        // ai[0] state machine. Post-step read (audit 4 c14222): pre=40 ends
-        // at 42 dark, pre=42 ends at 43 lit, so the post-step gate is > 42.
-        if matches!(p.ai[0] as i32, 1 | 2 | 3) && p.ai[1] > 42.0 {
+        // ai[0] state machine. A05 C0357: the C# light gate at `:39310` reads
+        // the PRE-increment `ai[1] > 40` (`num4 = 40`, `:39263`; the
+        // `ai[1]++` at `:39379-39381`/`:39388` runs AFTER the light block), so
+        // the pre-AI feed tests `> 40`, not `> 42`.
+        if matches!(p.ai[0] as i32, 1 | 2 | 3) && p.ai[1] > 40.0 {
             out.push((cx, cy, [0.3, 0.3, 0.1]));
         }
     } else if p.kind == 1091 || p.kind == 1117 || p.kind == 1122 {
@@ -826,8 +1010,12 @@ pub(crate) fn proj_lights_a_ctx(
         // `moreLightningSeed && noLightningSeed` green (`Projectile.cs:40539-40544`)
         // rides the two flags of `proj_lights_a_seeded` (both required; the
         // plain `proj_lights_a` passes false/false → teal default).
+        // A05 C0357: the C# does `ai[1]++` (`:40442`) BEFORE `num7 = ai[1] /
+        // num` (`:40447`), so the pre-AI feed samples `ai[1] + 1`.
+        // (Center's MoveTowards target is not in this feed's ctx — the
+        // anchor stays the pre-AI centre; recorded in the A05 C0357 report.)
         let num = if p.kind == 1117 { 30.0 } else { 240.0 };
-        let num7 = p.ai[1] / num;
+        let num7 = (p.ai[1] + 1.0) / num;
         let num8 = remap(num7, 0.0, 0.5, 0.0, 1.0);
         let num9 = (1.0 - (num8 - 1.0) * (num8 - 1.0)).sqrt() * 0.3;
         let c = lightning_color(p.kind, more_lightning, no_lightning);
@@ -867,13 +1055,17 @@ pub(crate) fn proj_lights_a_ctx(
         // `Remap(timeLeft, 120, 0, 1, 0)`. Rowed by W4-d20 (`:9793-9806` /
         // `:10413-10425`); its `ai_petal` runs the age counter. The 248
         // FlowerPowPetal is aiStyle 1 and never reaches this style.
+        // A05 C0357: the feed is pre-AI, so `ai[0]` is the PRE-increment
+        // value; C# checks `flag = ai[0] < 20` BEFORE `ai[0]++` (`:41144`,
+        // `:41177`), then `ai[0] >= 10` AFTER it — so the drift half lights
+        // for pre-ai[0] in [9, 20) and the 1116 fade half starts at 20.
         let vector = if p.kind == 1116 {
             [0.0, 0.6, 0.6]
         } else {
             [0.5, 0.0, 0.2]
         };
-        if p.ai[0] <= 20.0 {
-            if p.ai[0] >= 10.0 {
+        if p.ai[0] < 20.0 {
+            if p.ai[0] + 1.0 >= 10.0 {
                 out.push((cx, cy, vector));
             }
         } else if p.kind == 1116 {
@@ -948,26 +1140,38 @@ pub(crate) fn proj_lights_a_ctx(
         // `set_opacity`); the mounted half needs the owner anchor. The C#
         // writes `this.Opacity` only after both lights (`:43946`), which
         // `prev_alpha` now mirrors (audit 4 c14224).
-        if p.local_ai[0] < 60.0 {
-            let opacity = 1.0 - p.prev_alpha as f32 / 255.0;
-            let tc = final_fractal_trail_color(p.ai[1] as i32);
-            let v4 = [
-                tc[0] as f32 / 255.0,
-                tc[1] as f32 / 255.0,
-                tc[2] as f32 / 255.0,
-            ];
-            out.push((cx, cy, [v4[0] * 0.5 * opacity, v4[1] * 0.5 * opacity, v4[2] * 0.5 * opacity]));
-            if let Some(mc) = mounted_center {
-                let v5 = [
-                    1.0 + (v4[0] - 1.0) * 0.7,
-                    1.0 + (v4[1] - 1.0) * 0.7,
-                    1.0 + (v4[2] - 1.0) * 0.7,
+        // A05 C0357: the C# light sits after the AI's `localAI[0] += num`
+        // (`:43893`, kill at >= 120 returns first) and after `Center = ...`
+        // (`:43918`), and the trail window is `localAI[0] / 60 < 1`
+        // (`:43926`, `:43900`). The pre-AI feed replays that deterministic
+        // orbit update in `post_ai_final_fractal` and anchors the centre
+        // light at the post-AI Center.
+        if let Some((local0, center_post)) = post_ai_final_fractal(p, mounted_center) {
+            if local0 / 60.0 < 1.0 {
+                let opacity = 1.0 - p.prev_alpha as f32 / 255.0;
+                let tc = final_fractal_trail_color(p.ai[1] as i32);
+                let v4 = [
+                    tc[0] as f32 / 255.0,
+                    tc[1] as f32 / 255.0,
+                    tc[2] as f32 / 255.0,
                 ];
                 out.push((
-                    (mc.x / 16.0) as i32,
-                    (mc.y / 16.0) as i32,
-                    [v5[0] * opacity * 0.15, v5[1] * opacity * 0.15, v5[2] * opacity * 0.15],
+                    (center_post.x / 16.0) as i32,
+                    (center_post.y / 16.0) as i32,
+                    [v4[0] * 0.5 * opacity, v4[1] * 0.5 * opacity, v4[2] * 0.5 * opacity],
                 ));
+                if let Some(mc) = mounted_center {
+                    let v5 = [
+                        1.0 + (v4[0] - 1.0) * 0.7,
+                        1.0 + (v4[1] - 1.0) * 0.7,
+                        1.0 + (v4[2] - 1.0) * 0.7,
+                    ];
+                    out.push((
+                        (mc.x / 16.0) as i32,
+                        (mc.y / 16.0) as i32,
+                        [v5[0] * opacity * 0.15, v5[1] * opacity * 0.15, v5[2] * opacity * 0.15],
+                    ));
+                }
             }
         }
     } else if p.kind == 535 {
@@ -1312,12 +1516,16 @@ mod tests {
 
     #[test]
     fn the_ornament_frame_pair_picks_by_frame() {
-        // `:25111`/`:25115` — frame 0 → (0.25, 0.2, 0); else (0.15, 0.15,
-        // 0.15). The 16x16 box at (160, 176) centres on (168, 184) → (10, 11).
+        // `:25108-25116` — `frame = (int)ai[1]` precedes the light pair:
+        // frame 0 → (0.25, 0.2, 0); else (0.15, 0.15, 0.15). C0873: the pre-AI
+        // feed reads the post-AI `ai[1]` (a stale `frame` is ignored). The
+        // 16x16 box at (160, 176) centres on (168, 184) → (10, 11).
         let mut p = slot(ORNAMENT_HOSTILE);
-        p.frame = 0;
+        p.ai[1] = 0.0;
+        p.frame = 1; // stale pre-AI frame must not win
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.25, 0.2, 0.0])]);
-        p.frame = 1;
+        p.ai[1] = 1.0;
+        p.frame = 0;
         assert_eq!(
             proj_lights_a(&p, None, DISCO),
             vec![(10, 11, [0.15, 0.15, 0.15])]
@@ -1361,8 +1569,11 @@ mod tests {
         p.alpha = 0;
         p.ai[0] = 0.0;
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.0, 0.0])]);
-        // The fade gate: alpha > 0 → dark.
+        // A05 C0357: the fade `alpha -= 8` (`:34828-34835`) runs before the
+        // light, so pre-AI alpha 8 reaches 0 and lights; 9 reaches 1 → dark.
         p.alpha = 8;
+        assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.0, 0.0])]);
+        p.alpha = 9;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
     }
 
@@ -1378,24 +1589,29 @@ mod tests {
 
     #[test]
     fn the_nebula_arcanum_gates_on_alpha_under_150() {
-        // `:35389` — (0.7, 0.2, 0.6) only while alpha < 150.
+        // `:35233` + `:35387-35390` — A05 C0357: the C# decrements alpha by
+        // 15 first, then lights while alpha < 150 → pre-AI alpha < 165.
         let mut p = slot(NEBULA_ARCANUM);
-        p.alpha = 149;
+        p.alpha = 164;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.7, 0.2, 0.6]);
-        p.alpha = 150;
+        p.alpha = 165;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
     }
 
     #[test]
     fn the_moonlord_turret_scales_by_opacity() {
-        // `:37686` — (0.3, 0.9, 0.7) · (1 − alpha/255). alpha 0 → full.
+        // `:37675-37686` — (0.3, 0.9, 0.7) · (1 − post-alpha/255), where the
+        // −5 fade runs before the light (A05 C0357). pre 0 → post 0 → full.
         let mut p = slot(MOONLORD_TURRET);
         p.alpha = 0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.9, 0.7]);
-        // alpha 255 → Opacity 0 → a zeroed light is still appended (the
-        // C# calls AddLight unconditionally inside the 641 arm).
+        // pre 255 → post 250 → Opacity 5/255 (still appended).
         p.alpha = 255;
-        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
+        let op = 1.0f32 - 250.0f32 / 255.0f32;
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3 * op, 0.9 * op, 0.7 * op]);
+        // pre 4 → post 0 → full again.
+        p.alpha = 4;
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.9, 0.7]);
     }
 
     #[test]
@@ -2012,7 +2228,7 @@ mod tests {
         assert_eq!(got[0].0, 10); // lead (174,184) → tile 10
         assert_eq!(got[0].1, 11);
         assert_eq!(got[0].2, [255.0 / 255.0 * 0.5, 184.0 / 255.0 * 0.5, 0.0]);
-        p.alpha = 25; // the fade gate → dark
+        p.alpha = 26; // post-alpha 1 → the fade gate dark
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
         for k in [612u16, 953] {
             assert_eq!(proj_lights_a(&slot(k), None, DISCO), vec![(10, 11, [0.9, 0.8, 0.6])]);
@@ -2023,11 +2239,15 @@ mod tests {
 
     #[test]
     fn the_d13_d17_activated_arms_light_their_colours() {
-        // Site 28 (`:36755`) — the 658 mark: alpha==0 → white·0.5.
+        // Site 28 (`:36755`) — the 658 mark: alpha==0 → white·0.5. A05 C0357:
+        // the −8 fade-in (`:36731-36741`) runs before the light, so pre-AI
+        // alpha 8 reaches 0 and lights; 9 reaches 1 → dark.
         let mut p = slot(658);
         p.alpha = 0;
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.5, 0.5])]);
         p.alpha = 8;
+        assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.5, 0.5])]);
+        p.alpha = 9;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
         // Site 54 (`Projectile.cs:48413-48417`) — the 855 lantern's
         // (1,0.6,0.1)·(1-alpha/255) has ONE C# `Lighting.AddLight` and is
@@ -2077,8 +2297,11 @@ mod tests {
         p.ai[1] = 65.0;
         let got = proj_lights_a(&p, Some(Vec2::new(320.0, 480.0)), DISCO);
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].0, 10);
-        assert_eq!(got[0].1, 11);
+        // A05 C0357: vel 0 → rate 2, post localAI[0] = 12. The component-wise
+        // `RotatedBy(num7) * (num8, ai[0]*...)` product keeps y = sin*0 = 0
+        // (ai[0] = 0), so the orbit centre sits at mounted + (-18.541, 0) +
+        // (3.6, 0) = (305.059, 480) → tile (19, 30).
+        assert_eq!((got[0].0, got[0].1), (19, 30));
         assert_eq!(
             got[0].2,
             [236.0 / 255.0 * 0.5, 62.0 / 255.0 * 0.5, 192.0 / 255.0 * 0.5]
@@ -2130,25 +2353,30 @@ mod tests {
 
     #[test]
     fn the_d20_petal_arms_gate_on_the_age_counter() {
-        // Site 40 (`:41183`) — the 1038 petal: post-step ai[0] in [10,20] →
-        // (0.5,0,0.2) (the C# flag is pre-increment, so the boundary shifts).
+        // Site 40 (`:41183`) — A05 C0357: C# captures flag = ai[0] < 20,
+        // increments ai[0], then lights when ai[0] >= 10 → pre-AI ai[0] in
+        // [9, 20) for the drift half, ≥ 20 for the 1116 fade half.
         let mut p = slot(1038);
-        p.ai[0] = 9.0;
+        p.ai[0] = 8.0;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
+        p.ai[0] = 9.0; // pre 9 < 20, post 10 >= 10 → lit
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.2]);
         p.ai[0] = 10.0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.2]);
-        p.ai[0] = 20.0; // still the early-return half (pre-increment 19 < 20)
+        p.ai[0] = 19.0; // last early-return tick
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.2]);
-        p.ai[0] = 21.0; // the 1038 has no >20 light
+        p.ai[0] = 20.0; // pre >= 20: the 1038 has no >20 light
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
-        // Site 41 (`:41189`) — the 1116 petalstorm: post-step ai[0] > 20 scales
+        // Site 41 (`:41189`) — the 1116 petalstorm: pre >= 20 scales
         // (0,0.6,0.6) by Remap(timeLeft,120,0,1,0). timeLeft 60 → 0.5.
         let mut p = slot(1116);
         p.ai[0] = 25.0;
         p.time_left = 60;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.3, 0.3]);
-        p.ai[0] = 15.0; // the early-return half uses the 1116 colour
+        p.ai[0] = 19.0; // early-return half uses the 1116 colour
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.6, 0.6]);
+        p.ai[0] = 20.0; // boundary: flag false → the scaled fade half
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.3, 0.3]);
     }
 
     #[test]
@@ -2157,13 +2385,15 @@ mod tests {
         assert_eq!(proj_lights_a(&slot(1105), None, DISCO), vec![(10, 11, [0.3, 0.3, 0.3])]);
         // Site 34 (`:39361`) — the 1098/1123 digtoise: the light sits inside
         // `flag8` (ai[0] in {1,2,3}) AND `ai[1] > num4` (num4 = 40) tested
-        // BEFORE the tick increments; the post-step gate is > 42 (audit 4
-        // c14222: pre 40 ends at 42 dark, pre 42 ends at 43 lit).
+        // BEFORE the tick increments (`:39310` precedes `:39379-39388`) —
+        // A05 C0357: the pre-AI feed tests > 40, so ai[1] == 42 lights.
         for k in [1098u16, 1123] {
             let mut p = slot(k);
             p.ai[0] = 2.0;
-            p.ai[1] = 42.0; // post-step of the pre-40 tick → still dark
-            assert!(proj_lights_a(&p, None, DISCO).is_empty(), "ai[1] == 42");
+            p.ai[1] = 40.0; // not > 40 → dark
+            assert!(proj_lights_a(&p, None, DISCO).is_empty(), "ai[1] == 40");
+            p.ai[1] = 42.0; // the pre-40 tick lands on 42; C# lights here
+            assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
             p.ai[1] = 43.0;
             assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
             p.ai[0] = 0.0; // the appear state → dark
@@ -2182,13 +2412,14 @@ mod tests {
     #[test]
     fn the_d21_storm_lightning_scales_by_the_age_envelope() {
         // Site 37 (`:40451`) — the 1091/1117: GetLightningColor·num9, where
-        // num9 = sqrt(1-(Remap(ai1/num,0,0.5,0,1)-1)^2)·0.3. At ai1=0 → num9=0
-        // (a zeroed light is still appended); at ai1=num/4 → num8=0.5 →
-        // num9 = sqrt(0.75)·0.3.
+        // num9 = sqrt(1-(Remap(ai1/num,0,0.5,0,1)-1)^2)·0.3. A05 C0357: the
+        // C# does `ai[1]++` (`:40442`) before `num7 = ai[1] / num`, so the
+        // pre-AI feed uses post = pre + 1 (pre -1 → 0, pre 6.5 → 7.5,
+        // pre 59 → 60).
         let mut p = slot(1117); // num = 30, colour (60,120,255)
-        p.ai[1] = 0.0;
+        p.ai[1] = -1.0; // post 0 → num9 = 0 (a zeroed light is still appended)
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
-        p.ai[1] = 7.5; // num7 = 0.25 → num8 = 0.5
+        p.ai[1] = 6.5; // post 7.5 → num7 = 0.25 → num8 = 0.5
         let n9 = (0.75f32).sqrt() * 0.3;
         assert_eq!(
             proj_lights_a(&p, None, DISCO)[0].2,
@@ -2197,7 +2428,7 @@ mod tests {
         // The 1091 trap: num = 240, the teal default (80,220,220) through the
         // folded `proj_lights_a` flags; the seeded green is pinned below.
         let mut p = slot(1091);
-        p.ai[1] = 60.0; // num7 = 0.25 → num8 = 0.5
+        p.ai[1] = 59.0; // post 60 → num7 = 0.25 → num8 = 0.5
         assert_eq!(
             proj_lights_a(&p, None, DISCO)[0].2,
             [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 220.0 / 255.0 * n9]
@@ -2208,10 +2439,10 @@ mod tests {
     fn the_1091_storm_lightning_green_reads_both_micro_seed_flags() {
         // `Projectile.cs:40539-40546` — `Projectile.GetLightningColor(1091)`
         // returns (80,220,80) ONLY under `Main.moreLightningSeed &&
-        // Main.noLightningSeed`, else the (80,220,220) default. ai[1] = 60 →
-        // num7 = 0.25 → num8 = 0.5 → num9 = sqrt(0.75)·0.3.
+        // Main.noLightningSeed`, else the (80,220,220) default. pre 59 →
+        // post 60 (`:40442`) → num7 = 0.25 → num8 = 0.5 → num9 = sqrt(0.75)·0.3.
         let mut p = slot(1091);
-        p.ai[1] = 60.0;
+        p.ai[1] = 59.0;
         let n9 = (0.75f32).sqrt() * 0.3;
         let green = [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 80.0 / 255.0 * n9];
         let teal = [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 220.0 / 255.0 * n9];
@@ -2222,7 +2453,7 @@ mod tests {
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, teal);
         // The 1117 arm ignores the flags: 1117 stays (60,120,255)·num9.
         let mut p = slot(1117);
-        p.ai[1] = 7.5;
+        p.ai[1] = 6.5; // post 7.5 → num7 = 0.25
         assert_eq!(
             proj_lights_a_seeded(&p, None, DISCO, true, true)[0].2,
             [60.0 / 255.0 * n9, 120.0 / 255.0 * n9, 255.0 / 255.0 * n9]
@@ -2297,5 +2528,125 @@ mod tests {
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.3, 0.45, 0.5])]);
         p.alpha = 0;
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.3, 0.45, 0.5])]);
+    }
+
+    /// A05 C0357 — the pre-AI feed re-applies the AI's deterministic
+    /// alpha/ai/localAI/Center writes so the gated lights sample the same
+    /// tick the C# `AddLight` does.
+    #[test]
+    fn a5_c0357_post_ai_state_samples_match_csharp() {
+        // 644 RainbowCrystalExplosion (`:34828-34838`): alpha -= 8 then == 0.
+        let mut p = slot(RAINBOW_CRYSTAL_EXPLOSION);
+        p.alpha = 8;
+        assert!(!proj_lights_a(&p, None, DISCO).is_empty());
+        p.alpha = 9;
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+
+        // 602 PortalGunGate (`:34970-34977`): alpha -= 25 then == 0;
+        // lead anchor Center + vel*3.
+        let mut p = slot(602);
+        p.alpha = 26;
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+        p.alpha = 25;
+        let got = proj_lights_a(&p, None, DISCO);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0, got[0].1), (10, 11));
+
+        // 658 SandnadoHostileMark (`:36731-36755`): -8 fade-in (<33), +16
+        // fade-out (>103), light at alpha == 0.
+        let mut p = slot(658);
+        p.alpha = 8;
+        assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.5, 0.5])]);
+        p.alpha = 9;
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+        p.alpha = 8;
+        p.local_ai[1] = 33.0; // neither fade arm
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+        p.local_ai[1] = 104.0; // fade-out raises alpha
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+
+        // 641 MoonlordTurret (`:37675-37686`): alpha -= 5 before Opacity.
+        let mut p = slot(MOONLORD_TURRET);
+        p.alpha = 4;
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.9, 0.7]);
+
+        // 451 InfluxWaver (`:31482-31703`): the homing leg ramps alpha by
+        // (int)(15 * max(1, |v|/11)) before the alpha/255 light.
+        let mut p = slot(451);
+        p.ai[0] = 1.0; // homing leg
+        p.penetrate = 3;
+        p.vel = Vec2::new(11.0, 0.0); // num646 = 1
+        p.alpha = 100;
+        let n = 115.0f32 / 255.0;
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO)[0].2,
+            [0.3 * n, 0.4 * n, 1.0 * n]
+        );
+
+        // 933/1100 FinalFractal (`:43893-43944`): +2 rate at vel 0, light
+        // window localAI[0] < 60 after the increment, Center after orbit.
+        let mut p = slot(933);
+        p.vel = Vec2::ZERO;
+        p.alpha = 0;
+        p.prev_alpha = 0;
+        p.local_ai[0] = 58.0; // post 60 => at the window edge, dark
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+        p.local_ai[0] = 57.0; // post 59 < 60 => lit
+        assert!(!proj_lights_a(&p, None, DISCO).is_empty());
+        p.local_ai[0] = 118.0; // post 120 => kill return, dark
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+
+        // 1091/1117 StormLightning (`:40442-40451`): ai[1]++ before num7.
+        let mut p = slot(1091);
+        p.ai[1] = 59.0; // post 60 of 240 => num7 0.25
+        let n9 = (0.75f32).sqrt() * 0.3;
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO)[0].2,
+            [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 220.0 / 255.0 * n9]
+        );
+
+        // 1038/1116 Petal (`:41144-41189`): pre-ai[0] in [9, 20) drift half.
+        let mut p = slot(1038);
+        p.ai[0] = 8.0;
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+        p.ai[0] = 9.0;
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.2]);
+        p.ai[0] = 19.0;
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.2]);
+        p.ai[0] = 20.0;
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
+
+        // 1098/1123 Digtoise (`:39310`): pre-AI ai[1] > 40.
+        for k in [1098u16, 1123] {
+            let mut p = slot(k);
+            p.ai[0] = 2.0;
+            p.ai[1] = 40.0;
+            assert!(proj_lights_a(&p, None, DISCO).is_empty());
+            p.ai[1] = 42.0;
+            assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
+        }
+    }
+
+    /// C0873 / `Projectile.cs:25108-25116` — the 346 OrnamentHostile AI hook
+    /// assigns `frame = (int)ai[1]` immediately before its light pair, so the
+    /// pre-AI feed must pick the frame arm off `ai[1]`, not the previous
+    /// sub-step's `frame` slot (stale after spawn).
+    #[test]
+    fn a5_c0873_ornament_light_samples_post_ai_ai1_frame() {
+        let mut p = slot(ORNAMENT_HOSTILE);
+        p.frame = 5; // arbitrary stale pre-AI value
+        p.ai[1] = 0.0; // (int)0 == 0 → warm
+        assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.25, 0.2, 0.0])]);
+        p.ai[1] = 2.0; // (int)2 != 0 → cool, regardless of stale frame
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO),
+            vec![(10, 11, [0.15, 0.15, 0.15])]
+        );
+        p.ai[1] = 1.0;
+        p.frame = 0;
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO),
+            vec![(10, 11, [0.15, 0.15, 0.15])]
+        );
     }
 }

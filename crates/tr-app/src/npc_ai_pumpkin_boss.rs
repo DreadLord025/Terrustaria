@@ -112,8 +112,9 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
         num836 = 8.0;
     } else if npc.ai[0] == 0.0 {
         // `:33084-33108` — the idle: the counter runs faster the lower
-        // the hp; at 300 the next attack is picked. `Main.netMode != 1`
-        // is the port's single-player truth.
+        // the hp; at 300 the next attack is picked. The pick/re-arm arm is
+        // gated on `Main.netMode != 1` (the trailing `&&` operand,
+        // `NPC.cs:33095`): the counter increments stay ungated.
         npc.ai[1] += 1.0;
         if (npc.hp as f64) < (npc.max_hp as f64) * 0.5 {
             npc.ai[1] += 1.0;
@@ -121,7 +122,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
         if (npc.hp as f64) < (npc.max_hp as f64) * 0.25 {
             npc.ai[1] += 1.0;
         }
-        if npc.ai[1] >= 300.0 {
+        if npc.ai[1] >= 300.0 && npc.buffs.net_mode != 1 {
             npc.ai[1] = 0.0;
             // `:33098-33105` — type 325 is not 344, so the low-hp arm
             // picks from {3, 4}, otherwise {1, 2}.
@@ -324,33 +325,35 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     let mut ptop = player.y;
     // `:33375-33378` — the type-327 light is fed by the draw-side
     // `npc_lights_a::npc_light_a` (module docs).
-    // `:33379-33408` — the attack-mode timer (`Main.netMode != 1` is the
-    // port's single-player truth).
-    npc.local_ai[2] += 1.0;
-    if npc.local_ai[2] > 300.0 {
-        npc.local_ai[2] = 0.0;
-        npc.ai[3] = rng.next_max(3) as f32;
-        npc.net_update = true;
-    } else if npc.ai[3] == 0.0 && npc.local_ai[2] % 30.0 == 0.0 && npc.local_ai[2] > 30.0 {
-        // `:33388-33407` — the Greek-fire lob: only from a non-solid
-        // origin tile; the `(dy + Next(50,201)) * 0.2` flattening.
-        let num867 = 5.0f32;
-        let ox = cx;
-        let oy = cy + 30.0;
-        if !solid_tile(world, (ox as i32) / 16, (oy as i32) / 16) {
-            let mut num868 = pcx - ox;
-            let mut num869 = ptop - oy;
-            num868 += rng.next_range(-50, 51) as f32;
-            num869 = (num869 + rng.next_range(50, 201) as f32) * 0.2;
-            let num870 = num867 / (num868 * num868 + num869 * num869).sqrt();
-            num868 *= num870;
-            num869 *= num870;
-            // `:33405` — the textual-order draws: the SpeedX/SpeedY
-            // jitters, THEN the kind pick (`Type:` sits last in the call).
-            let sx = num868 * (1.0 + rng.next_range(-30, 31) as f32 * 0.01);
-            let sy = num869 * (1.0 + rng.next_range(-30, 31) as f32 * 0.01);
-            let kind = rng.next_range(326, 329) as u16;
-            npc.wants_hostile_shot.push((kind, ox, oy, sx, sy, 40));
+    // `:33379-33408` — the attack-mode timer and Greek-fire lob, gated on
+    // `Main.netMode != 1` (NPC.cs:33379).
+    if npc.buffs.net_mode != 1 {
+        npc.local_ai[2] += 1.0;
+        if npc.local_ai[2] > 300.0 {
+            npc.local_ai[2] = 0.0;
+            npc.ai[3] = rng.next_max(3) as f32;
+            npc.net_update = true;
+        } else if npc.ai[3] == 0.0 && npc.local_ai[2] % 30.0 == 0.0 && npc.local_ai[2] > 30.0 {
+            // `:33388-33407` — the Greek-fire lob: only from a non-solid
+            // origin tile; the `(dy + Next(50,201)) * 0.2` flattening.
+            let num867 = 5.0f32;
+            let ox = cx;
+            let oy = cy + 30.0;
+            if !solid_tile(world, (ox as i32) / 16, (oy as i32) / 16) {
+                let mut num868 = pcx - ox;
+                let mut num869 = ptop - oy;
+                num868 += rng.next_range(-50, 51) as f32;
+                num869 = (num869 + rng.next_range(50, 201) as f32) * 0.2;
+                let num870 = num867 / (num868 * num868 + num869 * num869).sqrt();
+                num868 *= num870;
+                num869 *= num870;
+                // `:33405` — the textual-order draws: the SpeedX/SpeedY
+                // jitters, THEN the kind pick (`Type:` sits last in the call).
+                let sx = num868 * (1.0 + rng.next_range(-30, 31) as f32 * 0.01);
+                let sy = num869 * (1.0 + rng.next_range(-30, 31) as f32 * 0.01);
+                let kind = rng.next_range(326, 329) as u16;
+                npc.wants_hostile_shot.push((kind, ox, oy, sx, sy, 40));
+            }
         }
     }
     // `:33409-33426` — the one-time init: retarget, arm the hover state
@@ -363,7 +366,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     // (`:33415`/`:33420`) runs BEFORE the `position += velocity` tail
     // (`:91737`), so the pair's spawn centre is snapshotted here from the
     // pre-integration `cx`/`cy` above (the drain runs after the move).
-    if npc.ai[0] == 0.0 {
+    if npc.ai[0] == 0.0 && npc.buffs.net_mode != 1 {
         target_closest(npc, world, player, 58);
         npc.ai[0] = 1.0;
         npc.net_update = true;
@@ -1033,5 +1036,99 @@ mod tests {
         assert_eq!(rng, witness);
         // The Retinazer keeps its own routing (style 30, the kind match).
         assert_eq!(NpcKind::Retinazer.ai_style(), 30);
+    }
+
+    /// C0816 — `NPC.cs:33095`: the idle counter increments stay ungated,
+    /// but the `ai[1] >= 300` reset, the RNG attack pick and `netUpdate`
+    /// are gated on `Main.netMode != 1`.
+    #[test]
+    fn a5_c0816_wood_idle_pick_gated_off_on_client() {
+        let w = ground_air();
+        let p = night_player(&w);
+        let mut n = wood();
+        n.buffs.net_mode = 1;
+        n.ai[0] = 0.0;
+        n.ai[1] = 299.0;
+        // Isolate the idle-pick gate from TargetClosest's own netUpdate
+        // (`NPC.cs:33060`): pin the pre-tick target/facing already stable.
+        n.target = 0;
+        n.old_target = 0;
+        n.net_update = false;
+        let mut rng = UnifiedRandom::new(11);
+        let before = rng.clone();
+        mourning_wood_step(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.ai[1], 300.0, "the counter still increments on a client");
+        assert_eq!(n.ai[0], 0.0, "the client does not pick an attack");
+        assert!(!n.net_update, "no local netUpdate");
+        assert_eq!(rng, before, "no RNG drawn on a client");
+        // Server control: the same tick resets and picks.
+        let mut n = wood();
+        n.ai[0] = 0.0;
+        n.ai[1] = 299.0;
+        n.target = 0;
+        n.old_target = 0;
+        n.net_update = false;
+        let mut rng = UnifiedRandom::new(11);
+        mourning_wood_step(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.ai[1], 0.0);
+        assert!(n.ai[0] != 0.0);
+        assert!(n.net_update);
+    }
+
+    /// C0817 — `NPC.cs:33379`/`:33409`: the Pumpking's `localAI[2]`/`ai[3]`
+    /// timer, the Greek-fire lob and the `ai[0] == 0` init (retarget,
+    /// `ai[0] = 1`, blade pair) are all gated on `Main.netMode != 1`.
+    #[test]
+    fn a5_c0817_pumpking_server_arms_gated_off_on_client() {
+        let w = ground_air();
+        let p = night_player(&w);
+        // Timer + attack pick.
+        let mut n = pumpking();
+        n.buffs.net_mode = 1;
+        n.ai[0] = 1.0;
+        n.ai[3] = 0.0;
+        n.local_ai[2] = 300.0;
+        n.net_update = false;
+        let mut rng = UnifiedRandom::new(21);
+        let before = rng.clone();
+        pumpking_step(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.local_ai[2], 300.0, "client timer frozen");
+        assert_eq!(n.ai[3], 0.0, "client does not pick a mode");
+        assert_eq!(rng, before, "client draws no mode RNG");
+        // Greek-fire lob: server fires at local_ai[2] = 60, client does not.
+        let mut n = pumpking();
+        n.buffs.net_mode = 1;
+        n.ai[0] = 1.0;
+        n.ai[1] = 1.0;
+        n.ai[3] = 0.0;
+        n.local_ai[2] = 59.0;
+        let mut rng = UnifiedRandom::new(5);
+        let before = rng.clone();
+        pumpking_step(&mut n, &w, &p, &mut rng);
+        assert!(n.wants_hostile_shot.is_empty(), "client lobs no Greek fire");
+        assert_eq!(n.local_ai[2], 59.0);
+        assert_eq!(rng, before);
+        let mut n = pumpking();
+        n.ai[0] = 1.0;
+        n.ai[1] = 1.0;
+        n.ai[3] = 0.0;
+        n.local_ai[2] = 59.0;
+        let mut rng = UnifiedRandom::new(5);
+        pumpking_step(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.local_ai[2], 60.0);
+        assert_eq!(n.wants_hostile_shot.len(), 1, "server control fires");
+        // One-time init + blade pair.
+        let mut n = pumpking();
+        n.buffs.net_mode = 1;
+        n.ai[0] = 0.0;
+        n.ai[1] = 1.0;
+        n.ai[3] = 1.0;
+        n.local_ai[2] = 10.0;
+        n.net_update = false;
+        pumpking_step(&mut n, &w, &p, &mut UnifiedRandom::new(0));
+        assert_eq!(n.ai[0], 0.0, "client waits for the server's ai[0] init");
+        assert!(!n.wants_blade_pair, "client spawns no blade pair");
+        assert!(!n.net_update);
+        assert!(n.blade_spawn_center.is_none());
     }
 }

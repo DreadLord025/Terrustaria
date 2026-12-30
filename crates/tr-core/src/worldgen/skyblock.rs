@@ -1435,13 +1435,32 @@ pub(crate) fn generate_skyblock_world(
             | MicroSeedFlags::WORLD_IS_INFECTED
             | MicroSeedFlags::SURFACE_IS_MUSHROOMS,
     );
-    // `:22738-22745`: clear every tile (active false, type 0).
+    // `:22738-22745`: clear every tile (active false, type 0). C# has no walls
+    // yet (TerrainPass.FillColumn never writes them); the port's `fill_terrain`
+    // pre-lays the baseline dirt/stone wall layer (terrain.rs "Terrain hybrid"
+    // deviation), so reset the wall and its frame here too (A5-C0153) — the C#
+    // loop starts from wall 0 and the Dirt Wall Backgrounds pass is pruned
+    // under skyblock.
     for x in 0..max_x {
         for y in 0..max_y {
             if let Some(t) = world.tile_mut(x, y) {
                 t.flags &= !FLAG_ACTIVE;
                 t.kind = 0;
+                t.wall = 0;
+                t.wall_frame = 0;
             }
+        }
+    }
+    // Wall extras (`0x1f` paint, `0x40` Echo, `0x80` Glow); keep the block
+    // Echo bit `0x20`. Sparse map — only walk it when something is set.
+    if !world.extras.is_empty() {
+        let extras: Vec<(u32, u8)> = world
+            .extras
+            .iter()
+            .map(|(&idx, &b)| (idx, b & 0x20))
+            .collect();
+        for (idx, b) in extras {
+            world.set_extras_at(idx as usize, b);
         }
     }
     // `:22749-22783`: the spawn-centre roll (the seed bands).
@@ -1932,6 +1951,66 @@ mod tests {
         );
         assert_eq!((world.dungeon_x, world.dungeon_y), (-1, -1));
         assert_eq!((gv.dungeon_x, gv.dungeon_y), (-1, -1));
+    }
+
+    /// A5-C0153 / `WorldGen.cs:22738-22745`: the skyblock clear loop leaves
+    /// wall 0 like C# (TerrainPass never writes walls); the port's pre-laid
+    /// baseline dirt/stone walls, wall frames and wall extras must be reset
+    /// by `generate_skyblock_world`.
+    #[test]
+    fn a5_c0153_skyblock_clear_resets_prelaid_walls() {
+        use crate::worldgen::pipeline::GenVars;
+        let mut world = World::new("sky".into(), 512, 512);
+        world.seeds = SeedFlags::from(SeedFlags::SKYBLOCK | SeedFlags::FOR_THE_WORTHY);
+        world.world_surface = 128.0;
+        world.rock_layer = 256.0;
+        // Pre-lay the terrain baseline walls (`terrain.rs:199-220`) plus a
+        // tile and wall extras on a few cells.
+        for y in 0..512 {
+            for x in 0..512 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = if y < 256 { 2 } else { 1 };
+                    t.set_wall_frame(3, 2);
+                    if y < 120 {
+                        t.flags |= FLAG_ACTIVE;
+                        t.kind = 1;
+                    }
+                }
+            }
+        }
+        world.set_extras_at(world.index(5, 5), 0x1f | 0x20 | 0x40 | 0x80);
+        world.set_extras_at(world.index(6, 6), 0x1f);
+        world.set_extras_at(world.index(7, 7), 0x20);
+        let mut gv = GenVars::default();
+        let mut rng = crate::worldgen::noise::Rng::from_seed(7);
+        let flags = world.seeds;
+        generate_skyblock_world(
+            &mut world,
+            &mut rng,
+            flags,
+            MicroSeedFlags::none(),
+            false,
+            &mut gv,
+            None,
+        );
+        // The spawn island sits near the centre; the corners stay empty.
+        for (x, y) in (0..40)
+            .flat_map(|y| (0..40).map(move |x| (x, y)))
+            .chain((472..512).flat_map(|y| (0..512).map(move |x| (x, y))))
+        {
+            let t = world.tile(x, y).unwrap();
+            assert!(!t.active(), "tile active at ({x},{y})");
+            assert_eq!(t.kind, 0, "kind at ({x},{y})");
+            assert_eq!(t.wall, 0, "wall survived at ({x},{y})");
+            assert_eq!(t.wall_frame, 0, "wall frame survived at ({x},{y})");
+        }
+        // Wall extras (paint/Echo/Glow) cleared; block Echo bit 0x20 kept.
+        assert_eq!(world.extras_at(world.index(5, 5)), 0x20);
+        assert_eq!(world.wall_paint(5, 5), 0);
+        assert!(!world.invisible_wall(5, 5));
+        assert!(!world.fullbright_wall(5, 5));
+        assert_eq!(world.extras_at(world.index(6, 6)), 0);
+        assert_eq!(world.extras_at(world.index(7, 7)), 0x20);
     }
 
     /// `SkyblockIsland` places a deterministic island (a == b replay) and

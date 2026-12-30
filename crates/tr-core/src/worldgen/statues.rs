@@ -317,9 +317,10 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, actually_no_traps: bool)
 /// `!Skyblock.denySomeGeneration` (`:16963`), which the step calls
 /// faithfully (`skyblock_deny_some_generation`, `pipeline.rs:1510-1530`).
 /// Sub-vanilla size guard (the mining-explosives convention): the x band
-/// needs > 40 wide, the y band needs height − 300 above its floor, and a
+/// needs >= 40 wide, the y band needs height − 300 above its floor, and a
 /// remix world's discarded redraw band needs
-/// height − 400 above the surface — the C# `Next` throws otherwise.
+/// height − 400 above the surface — the C# `Next` throws only for min > max,
+/// while min == max is legal and still draws a Sample (`WorldGen.cs:17002`).
 pub(crate) fn pass_statues(
     world: &mut World,
     world_surface: f64,
@@ -331,9 +332,9 @@ pub(crate) fn pass_statues(
     rng: &mut Rng,
 ) {
     let band_lo = ((world_surface * 2.0 + rock_layer) as i32) / 3;
-    if world.width <= 40
-        || world.height - 300 <= band_lo
-        || (remix && world.height - 400 <= world_surface as i32)
+    if world.width < 40
+        || world.height - 300 < band_lo
+        || (remix && world.height - 400 < world_surface as i32)
     {
         return;
     }
@@ -609,6 +610,56 @@ mod tests {
         let mut rng = Rng(0x5EED);
         pass_statues(&mut world, 20.0, 50.0, false, false, false, false, &mut rng);
         assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
+    }
+
+    /// A5 C1141 — `Next(min, max)` is legal for `min == max` and still draws a
+    /// Sample (`WorldGen.cs:17002`), so the guard must only return on strict
+    /// `min > max`; width == 40 (num3 == 1) runs its iteration and draws.
+    #[test]
+    fn a5_c1141_statues_guard_equality_runs_and_draws() {
+        let mut world = World::new("edge40".into(), 40, 500);
+        let mut rng = Rng(0x5EED);
+        pass_statues(&mut world, 20.0, 100.0, false, false, false, false, &mut rng);
+        assert_ne!(
+            rng.0,
+            Rng(0x5EED).0,
+            "width == 40 is legal: Next(20, 20) and the band draw run"
+        );
+        // Strictly below 40 still takes the sub-vanilla guard and draws nothing.
+        let mut tiny = World::new("edge39".into(), 39, 500);
+        let mut tiny_rng = Rng(0x5EED);
+        pass_statues(&mut tiny, 20.0, 100.0, false, false, false, false, &mut tiny_rng);
+        assert_eq!(tiny_rng.0, Rng(0x5EED).0, "width 39 returns before any draw");
+
+        // height - 300 == band_lo ((40 + 100) / 3 == 46) is also legal: the
+        // y band is Next(46, 46), not a throw.
+        let mut edge_y = World::new("edgeY".into(), 200, 346);
+        let mut y_rng = Rng(0x5EED);
+        pass_statues(&mut edge_y, 20.0, 100.0, false, false, false, false, &mut y_rng);
+        assert_ne!(
+            y_rng.0,
+            Rng(0x5EED).0,
+            "height - 300 == band_lo still runs the pass"
+        );
+
+        // Remix height - 400 == worldSurface is a legal Next(worldSurface, ...).
+        let mut edge_remix = World::new("edgeRemix".into(), 200, 500);
+        let mut remix_rng = Rng(0x5EED);
+        pass_statues(
+            &mut edge_remix,
+            100.0,
+            200.0,
+            true,
+            false,
+            false,
+            false,
+            &mut remix_rng,
+        );
+        assert_ne!(
+            remix_rng.0,
+            Rng(0x5EED).0,
+            "remix height - 400 == worldSurface still runs the pass"
+        );
     }
 
     /// c3379 / `WorldGen.cs:17008`: a dualDungeons point inside either

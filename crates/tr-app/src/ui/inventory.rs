@@ -1315,7 +1315,7 @@ pub fn draw(
                 };
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
-                    r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
+                    r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, super::color::tint(super::color::mul([255; 4], 0.7)));
                     // `Main.cs:42311-42319`: the hit rect is built from
                     // `InventoryTickOn`'s size BEFORE the OFF sprite swap, so
                     // it stays the ON sheet's box even while the OFF one is
@@ -1544,7 +1544,7 @@ pub fn draw(
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
                     
-                    r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
+                    r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, super::color::tint(super::color::mul([255; 4], 0.7)));
                     // `rectangle.Contains(mouse)` (`:41428`) — the tick wins the
                     // hover over the slot under it and swaps the tooltip for the
                     // "Visible" / "Hidden" mouse text (`:41444`).
@@ -2891,5 +2891,32 @@ mod tests {
         assert_eq!(loadout_highlight_rgb(2, 12), Some([84, 37, 87]));
         assert_eq!(loadout_highlight_rgb(3, 8), None, "loadout out of range");
         assert_eq!(loadout_highlight_rgb(0, 33), None, "not a Back13 context");
+    }
+
+    /// C0530 (`Main.cs:42379`/`:42549`): the misc pet/light ticks and the
+    /// accessory visibility tick draw `Color.White * 0.7f` = (178,178,178,178)
+    /// — XNA premultiplied tint dims every channel, not just alpha.
+    #[test]
+    fn a5_c0530_tick_sprites_use_white_times_07_tint() {
+        let src = include_str!("inventory.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("production half");
+        assert!(
+            !prod.contains("[1.0, 1.0, 1.0, 0.7]"),
+            "no alpha-only tick tint left"
+        );
+        let want = "super::color::tint(super::color::mul([255; 4], 0.7))";
+        assert_eq!(
+            prod.matches(want).count(),
+            2,
+            "both tick sites (misc pet/light and accessory visibility) use the XNA multiply"
+        );
+        assert_eq!(super::super::color::mul([255; 4], 0.7), [178, 178, 178, 178]);
+        assert_eq!(
+            super::super::color::tint(super::super::color::mul([255; 4], 0.7)),
+            [178.0 / 255.0; 4]
+        );
     }
 }

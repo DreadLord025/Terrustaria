@@ -2971,15 +2971,16 @@ fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> 
             .map_err(|e| anyhow!("chest name is not UTF-8: {e}"))?;
         // v28: the live `chest.maxItems` (`WorldFile.cs:1680`); a pre-v28
         // record keeps the port's frozen 40. A09-0220 / `LoadChests:2771-2772`
-        // reads a signed `int` and `chest.Resize` (`Chest.cs:114-126`) cannot
-        // take a negative size; stored as `u32` a `-1` would later resize to
-        // ~4e9 slots and abort. Refuse a negative size and anything past the C#
-        // chest ceiling (`AbsoluteMaxItemsWeCanEverReachInAChestForNow = 200`,
-        // `Chest.cs:60`), like the `.wld` decoder refuses negative sizes
-        // (`wld/sections/chests.rs:333`).
+        // reads a signed `int` and `Chest.Resize` (`Chest.cs:114-126`) is a
+        // plain `Array.Resize` with NO 200 ceiling (AUDIT-5 C0648): any
+        // non-negative size is accepted, matching the `.wld` decoder
+        // (`wld/sections/chests.rs:333`). A negative size would later resize
+        // to ~4e9 slots and abort, so only negatives are refused here;
+        // allocations/iterations over `max_items` are guarded at their use
+        // sites instead of capping the stored value.
         let max_items = if version >= 28 {
             let n = r.i32()?;
-            if !(0..=200).contains(&n) {
+            if n < 0 {
                 bail!("bad chest maxItems {n}");
             }
             n as u32
@@ -2987,6 +2988,14 @@ fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> 
             40
         };
         let slots = r.u32()? as usize;
+        // C1091 / `LoadChests:2777-2787`: the C# reader reads at most
+        // `min(shared, chest.maxItems)` slots (and the `.wld` decoder never
+        // exceeds `maxItems`), so a corrupt/crafted `.trwld` slot count above
+        // the chest's capacity is refused instead of looping to EOF and
+        // returning a `ChestRecord` with more slots than `max_items`.
+        if slots > max_items as usize {
+            bail!("bad chest slot count {slots} exceeds maxItems {max_items}");
+        }
         let mut items = Vec::with_capacity(slots.min(64));
         for _ in 0..slots {
             let stack = r.i32()?;
@@ -6489,10 +6498,11 @@ mod tests {
         );
     }
 
-    /// A09-0220 — the v28 `max_items` is a C# signed `int` (`WorldFile.cs:2771`)
-    /// and `Chest.Resize` (`Chest.cs:114-126`) cannot take a negative size; the
-    /// native reader must refuse negative and oversized values instead of
-    /// turning `-1` into ~4e9 slots that abort on `slots.resize`.
+    /// A09-0220 (corrected by AUDIT-5 C0648) — the v28 `max_items` is a C#
+    /// signed `int` (`WorldFile.cs:2771`) and `Chest.Resize`
+    /// (`Chest.cs:114-126`) accepts any non-negative size (`Array.Resize`, no
+    /// 200 ceiling). The native reader must refuse only negatives; >200 matches
+    /// the `.wld` decoder and the writer round-trips.
     #[test]
     fn a09_0220_trwld_chest_max_items_rejects_negative_and_oversized() {
         let chest_bytes = |max_items: i32| {
@@ -6505,7 +6515,7 @@ mod tests {
             bytes.extend_from_slice(&0u32.to_le_bytes()); // zero slots
             bytes
         };
-        for bad in [-1i32, 201, i32::MIN, i32::MAX] {
+        for bad in [-1i32, i32::MIN] {
             let bytes = chest_bytes(bad);
             let mut r = Reader::new(&bytes);
             let err = read_chests_v7(&mut r, VERSION).unwrap_err();
@@ -6514,14 +6524,44 @@ mod tests {
                 "{bad}: {err:#}"
             );
         }
-        // 0 is a valid `Resize(0)`; 200 is the C# chest ceiling (`Chest.cs:60`).
-        for ok in [0i32, 40, 200] {
+        // 0 is a valid `Resize(0)`; 201 is past the vanilla default but the C#
+        // `Chest.Resize` has no ceiling and the `.wld` decoder accepts it, so
+        // the `.trwld` reader must not turn the world into a load failure.
+        for ok in [0i32, 40, 200, 201, i32::MAX] {
             let bytes = chest_bytes(ok);
             let mut r = Reader::new(&bytes);
             let chests = read_chests_v7(&mut r, VERSION).unwrap();
             assert_eq!(chests.len(), 1);
             assert_eq!(chests[0].max_items, ok as u32);
         }
+    }
+
+    /// AUDIT-5 C0648 — a `.wld` chest with `maxItems = 201` (the vanilla file
+    /// writer emits it, `wld/sections/chests.rs:710` accepts it) survives the
+    /// `.trwld` save/load round trip instead of failing the whole world.
+    #[test]
+    fn a5_c0648_chest_max_items_round_trip_accepts_over_200() {
+        let w = World::new("Test".into(), 32, 32);
+        let side = WorldSide {
+            chests: vec![ChestRecord {
+                x: 5,
+                y: 6,
+                name: "Wide".into(),
+                slots: vec![
+                    ChestItem { stack: 3, kind: 1, prefix: 0 },
+                    ChestItem { stack: 0, kind: 0, prefix: 0 },
+                    ChestItem { stack: 7, kind: 2, prefix: 0 },
+                ],
+                max_items: 201,
+            }],
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side).unwrap();
+        let (_, back) = parse(&buf).expect("201-slot chest survives .trwld load");
+        assert_eq!(back.chests.len(), 1);
+        assert_eq!(back.chests[0].max_items, 201);
+        assert_eq!(back.chests[0].slots.len(), 3);
     }
 
     /// A09-0391 — `SaveSigns:1706-1725` walks `Main.sign` in slot order and
@@ -6630,6 +6670,53 @@ mod tests {
         assert!(
             format!("{err:#}").contains("town room npc id"),
             "{err:#}"
+        );
+    }
+
+    /// C1091 / `LoadChests:2777-2787`: the v7/v28 chest reader caps the slot
+    /// count at `max_items` (the `.wld` decoder never exceeds `maxItems`), so
+    /// a corrupt/crafted `.trwld` with `slots > max_items` is refused before
+    /// reading slot bytes while valid counts still load.
+    #[test]
+    fn a5_c1091_trwld_chest_slots_bounded_by_max_items() {
+        let chest_bytes = |max_items: i32, slots: u32| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&1u32.to_le_bytes()); // chest count
+            bytes.extend_from_slice(&3i32.to_le_bytes()); // x
+            bytes.extend_from_slice(&4i32.to_le_bytes()); // y
+            bytes.extend_from_slice(&0u32.to_le_bytes()); // empty name
+            bytes.extend_from_slice(&max_items.to_le_bytes());
+            bytes.extend_from_slice(&slots.to_le_bytes());
+            bytes
+        };
+        for (max_items, slots) in [(40i32, 41u32), (40, u32::MAX), (0, 1), (200, 201)] {
+            let bytes = chest_bytes(max_items, slots);
+            let mut r = Reader::new(&bytes);
+            let err = read_chests_v7(&mut r, VERSION).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("bad chest slot count"),
+                "{max_items}/{slots}: {err:#}"
+            );
+        }
+        // `slots == max_items` still loads that many slots.
+        let mut bytes = chest_bytes(2, 2);
+        bytes.extend_from_slice(&0i32.to_le_bytes()); // empty slot
+        bytes.extend_from_slice(&5i32.to_le_bytes());
+        bytes.extend_from_slice(&7u16.to_le_bytes());
+        bytes.push(0);
+        let mut r = Reader::new(&bytes);
+        let chests = read_chests_v7(&mut r, VERSION).unwrap();
+        assert_eq!(chests.len(), 1);
+        assert_eq!(chests[0].max_items, 2);
+        assert_eq!(chests[0].slots.len(), 2);
+        assert_eq!(chests[0].slots[0].stack, 0);
+        assert_eq!(
+            chests[0].slots[1],
+            ChestItem {
+                stack: 5,
+                kind: 7,
+                prefix: 0,
+            }
         );
     }
 }

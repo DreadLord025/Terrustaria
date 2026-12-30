@@ -1959,7 +1959,9 @@ fn draw_research_page(
 
 /// The duplication page's chrome (Phase 2 fills the grid): the panel, the
 /// search bar, the scrollbar and the Blue filter strip. Returns the effective
-/// (per-frame clamped) list scroll for the caller's hover test (K7-2).
+/// (per-frame clamped) list scroll and the frame's sorted item snapshot (one
+/// `grid_items_world` call shared with the caller's hover test; C# draws and
+/// hit-tests one cached `_itemList`, `UICreativeInfiniteItemsDisplay.cs:536-577`).
 fn draw_duplication_page(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1970,7 +1972,7 @@ fn draw_duplication_page(
     player: Option<&crate::player::Player>,
     world: &super::tooltip_lines2::TooltipWorld,
     pulse: super::UiPulse,
-) -> f32 {
+) -> (f32, Vec<u16>) {
     let bg = color::tint(color::mul(color::mul([63, 82, 151, 255], 0.7), 0.8));
     let border = color::tint(color::mul([0, 0, 0, 255], 0.8));
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.dup_panel, bg);
@@ -2194,7 +2196,7 @@ fn draw_duplication_page(
             tint,
         );
     }
-    scroll
+    (scroll, items)
 }
 
 /// What the draw pass hovered — the HUD's tooltip layer reads it (the C#
@@ -2332,10 +2334,9 @@ pub fn draw(
             }
         }
         CATEGORY_DUPLICATION => {
-            let scroll = draw_duplication_page(
+            let (scroll, items) = draw_duplication_page(
                 r, lookups, &l, m, tracker, mouse, player, tooltip_world, pulse,
             );
-            let items = grid_items_world(tracker, &m.filters, &m.search, player, 3, tooltip_world);
             if let Some(i) = grid_hit(l.list, scroll, items.len(), mouse) {
                 let kind = items[i];
                 hover.item = Some(ItemSlot {
@@ -4027,5 +4028,63 @@ mod tests {
             ..stock
         };
         assert!(search_fits_world(1127, &burning, None, 3, &t, &ftw));
+    }
+
+    /// C0531 (`UICreativeInfiniteItemsDisplay.cs:537-547`): swapping in a new
+    /// character's tracker (both characters' `LastEditId == 0` on load) must
+    /// rebuild the duplication grid instead of serving the previous hero's
+    /// cached snapshot for the same `(0, filter, search)` key.
+    #[test]
+    fn a5_c0531_loaded_character_does_not_inherit_previous_grid() {
+        let mut t = ResearchTracker::default();
+        t.load_pairs(&[("Torch".to_string(), 9999)]);
+        assert_eq!(t.last_edit_id(), 0);
+        assert_eq!(
+            grid_items(&t, &FilterBoard::default(), "", None, 3),
+            vec![8],
+            "character A: Torch"
+        );
+        t.load_pairs(&[("DirtBlock".to_string(), 9999)]);
+        assert_eq!(t.last_edit_id(), 0, "fresh tracker ctor resets LastEditId");
+        assert_eq!(
+            grid_items(&t, &FilterBoard::default(), "", None, 3),
+            vec![2],
+            "character B gets its own grid, not character A's cached snapshot"
+        );
+    }
+
+    /// C0988/C0989 — `draw_duplication_page` builds the sorted item list once
+    /// per frame and hands it to the caller's hover test (C# draws and
+    /// hit-tests the single cached `_itemList`, `UICreativeInfiniteItemsDisplay.
+    /// cs:536-577`): one `grid_items_world` call in the page, none repeated in
+    /// the `CATEGORY_DUPLICATION` arm.
+    #[test]
+    fn a5_c0988_duplication_page_builds_grid_once_per_frame() {
+        let src = include_str!("journey.rs");
+        let page_start = src.find("fn draw_duplication_page(").expect("page fn");
+        let page_rest = &src[page_start..];
+        let page_end = page_rest[1..]
+            .find("\n/// What the draw pass hovered")
+            .map(|i| i + 1)
+            .unwrap_or(page_rest.len());
+        let page = &page_rest[..page_end];
+        assert_eq!(
+            page.matches("grid_items_world(").count(),
+            1,
+            "one grid build inside draw_duplication_page"
+        );
+        assert!(page.contains("(scroll, items)"), "page returns its items");
+
+        let arm_start = src
+            .find("CATEGORY_DUPLICATION => {")
+            .expect("duplication arm");
+        let arm_rest = &src[arm_start..];
+        let arm_end = arm_rest.find("CATEGORY_TIME =>").expect("next arm");
+        let arm = &arm_rest[..arm_end];
+        assert!(
+            !arm.contains("grid_items_world("),
+            "the hover arm reuses the draw's items, no second cache clone"
+        );
+        assert!(arm.contains("let (scroll, items) = draw_duplication_page("));
     }
 }

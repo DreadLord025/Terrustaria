@@ -190,8 +190,28 @@ fn consume_crystal(app: &mut App) {
 /// `update_editing` at the permanent-item seam BEFORE the Life Fruit
 /// (`Player.cs:43595` then `:43596`). Returns true when it STARTED a use
 /// this tick (the caller consumes the tick).
-pub(crate) fn life_crystal_item_check(app: &mut App, _press_edge: bool) -> bool {
-    crystal_item_check(app, LIFE_CRYSTAL, try_use_life_crystal)
+///
+/// Compatibility wrapper for callers that do not pass the pre-decay animation
+/// state; [`life_crystal_item_check_at_head`] carries the C# `:43143` gate's
+/// `itemAnimation == 0`-before-`:43224` ordering.
+pub(crate) fn life_crystal_item_check(app: &mut App, press_edge: bool) -> bool {
+    life_crystal_item_check_at_head(app, press_edge, false)
+}
+
+/// [`life_crystal_item_check`] with the caller's `itemAnimation > 0` state
+/// sampled BEFORE the tick's head decrement (`Player.cs:43143` precedes
+/// `:43224`): the last animation tick still refuses a re-press.
+pub(crate) fn life_crystal_item_check_at_head(
+    app: &mut App,
+    press_edge: bool,
+    swing_running_at_head: bool,
+) -> bool {
+    crystal_item_check(
+        app,
+        LIFE_CRYSTAL,
+        try_use_life_crystal,
+        swing_running_at_head,
+    )
 }
 
 /// `ItemCheck_UseManaCrystal`'s gate + body (`Player.cs:45276-45287`),
@@ -236,8 +256,23 @@ fn try_use_mana_crystal(app: &mut App, held: ItemSlot) -> bool {
 /// `update_editing` at the permanent-item seam AFTER the Life Fruit
 /// (`Player.cs:43596` then `:43597`). Returns true when it STARTED a use
 /// this tick (the caller consumes the tick).
-pub(crate) fn mana_crystal_item_check(app: &mut App, _press_edge: bool) -> bool {
-    crystal_item_check(app, MANA_CRYSTAL, try_use_mana_crystal)
+pub(crate) fn mana_crystal_item_check(app: &mut App, press_edge: bool) -> bool {
+    mana_crystal_item_check_at_head(app, press_edge, false)
+}
+
+/// [`mana_crystal_item_check`] with the pre-decay `itemAnimation > 0` state
+/// (`Player.cs:43143` before `:43224`).
+pub(crate) fn mana_crystal_item_check_at_head(
+    app: &mut App,
+    press_edge: bool,
+    swing_running_at_head: bool,
+) -> bool {
+    crystal_item_check(
+        app,
+        MANA_CRYSTAL,
+        try_use_mana_crystal,
+        swing_running_at_head,
+    )
 }
 
 /// The shared Life/Mana Crystal `ItemCheck` machine (`Player.cs:43234-43238`
@@ -249,6 +284,7 @@ fn crystal_item_check(
     app: &mut App,
     kind: u16,
     grant: fn(&mut App, ItemSlot) -> bool,
+    swing_running_at_head: bool,
 ) -> bool {
     let held = app.inventory[app.selected];
     if held.kind != kind {
@@ -266,6 +302,9 @@ fn crystal_item_check(
         // the swing and only TurnsToAir once the animation reaches 0.
         if ticks_of(app.swing) == 0 {
             app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+            // `TurnToAir` → `SetDefaults(0)` clears `favorited`
+            // (`Item.cs:42076-42081`, `:41237`): drop the positional favorite.
+            app.favorite_slots.retain(|&i| i != app.selected);
             app.pending_item_reuse = false;
         }
         return false;
@@ -285,9 +324,17 @@ fn crystal_item_check(
         return false;
     }
     // `:43143`: `controlUseItem && releaseUseItem && itemAnimation == 0 &&
-    // useStyle != 0`; `app.mine_released` is `releaseUseItem = !controlUseItem`
-    // (`:43239`, the previous tick's latch). autoReuse false for 29/109.
-    if app.mine_down && !app.mouse_interface_now() && app.mine_released {
+    // useStyle != 0 && !HasBufferedChange`; `app.mine_released` is
+    // `releaseUseItem = !controlUseItem` (`:43239`, the previous tick's
+    // latch), `swing_running_at_head` is `itemAnimation > 0` sampled before
+    // the head decay (`:43224`), and `!has_buffered_change()` is
+    // `!selectedItemState.HasBufferedChange`. autoReuse false for 29/109.
+    if app.mine_down
+        && !app.mouse_interface_now()
+        && app.mine_released
+        && !swing_running_at_head
+        && !app.selection.has_buffered_change()
+    {
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
         // C# arms `itemAnimation = itemAnimationMax` (`:52404`) then decrements
         // it in the SAME ItemCheck (`:43224`) before OwnerOnlyCode grants the
@@ -847,6 +894,71 @@ mod tests {
         live_tick(&mut app);
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 120);
         assert_eq!(app.inventory[app.selected].count, 2);
+    }
+
+    /// A05 C0744 — `Player.cs:43234-43238`: `item.TurnToAir()` clears the
+    /// slot's `favorited` bit (`Item.cs:42076-42081`), so the port's
+    /// positional `App.favorite_slots` entry must be dropped too.
+    #[test]
+    fn a5_c0744_crystal_turn_to_air_clears_favorite() {
+        let mut app = mana_rig(1, 20);
+        let selected = app.selected;
+        app.favorite_slots.push(selected);
+        press(&mut app);
+        assert!(mana_crystal_item_check(&mut app, true));
+        assert_eq!(app.inventory[app.selected].count, 0);
+        while app.swing > 0.0 {
+            app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+            app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+            mana_crystal_item_check(&mut app, false);
+        }
+        assert_eq!(app.inventory[app.selected].kind, 0, "TurnToAir ran");
+        assert!(
+            !app.favorite_slots.contains(&app.selected),
+            "the emptied slot is no longer favorited"
+        );
+    }
+
+    /// A05 C0745 — `Player.cs:43143`: the start gate includes
+    /// `!HasBufferedChange` and reads `itemAnimation == 0` BEFORE the
+    /// same-tick `itemAnimation--` (`:43224`); a buffered hotbar change or a
+    /// head swing that just expired refuses the start for both crystals.
+    #[test]
+    fn a5_c0745_crystal_start_refuses_buffered_change_and_head_swing() {
+        let mut app = rig(LIFE_CRYSTAL, 3, 100);
+        app.selection.buffered = 0;
+        press(&mut app);
+        assert!(
+            !life_crystal_item_check(&mut app, true),
+            "buffered hotbar change blocks the start"
+        );
+        assert_eq!(app.swing, 0.0);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 100);
+        app.selection.buffered = -1;
+        assert!(
+            !life_crystal_item_check_at_head(&mut app, true, true),
+            "last animation tick sees itemAnimation == 1 before :43224"
+        );
+        assert_eq!(app.swing, 0.0);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 100);
+        assert!(life_crystal_item_check_at_head(&mut app, true, false));
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 120);
+        // Mana crystal twin.
+        let mut app = mana_rig(3, 20);
+        app.selection.buffered = 0;
+        press(&mut app);
+        assert!(!mana_crystal_item_check(&mut app, true));
+        assert_eq!(app.swing, 0.0);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        assert_eq!(app.player.as_ref().unwrap().mana_max_base, 20);
+        app.selection.buffered = -1;
+        assert!(!mana_crystal_item_check_at_head(&mut app, true, true));
+        assert_eq!(app.inventory[app.selected].count, 3);
+        assert_eq!(app.player.as_ref().unwrap().mana_max_base, 20);
+        assert!(mana_crystal_item_check_at_head(&mut app, true, false));
+        assert_eq!(app.player.as_ref().unwrap().mana_max_base, 40);
     }
 }
 

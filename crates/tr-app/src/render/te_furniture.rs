@@ -74,7 +74,7 @@
 
 #![allow(dead_code)] // the doll dye chain keeps its decision ports.
 
-use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use glam::Vec2;
 use tr_core::lighting::{LightMap, LightStyle};
@@ -87,6 +87,7 @@ use crate::player::Player;
 use crate::projectile::{get_lerp_value, proj_frames};
 use crate::projectile_ai_spear::spear_offset;
 use crate::render::entities::{player_draw_layers, push_layers_fx, PlayerAssets};
+use super::BgTex;
 use crate::render::player_layers::{LayerSprite, PlayerPart};
 use crate::render::special_tiles::xna_scale_color;
 
@@ -130,13 +131,18 @@ pub(crate) fn te_anchor(
     }
 }
 
-/// The Part1 collection over the view rect: every furniture cell resolves
-/// its anchor, the per-kind dictionary dedupes (`ContainsKey`,
-/// `GameContent/Drawing/TileDrawing.cs:4197` — a MISS is cached too), and only a
-/// `TileEntityType<T>.Find != -1` hit adds the special legacy point
-/// (`AddSpecialLegacyPoint`, `:4202`). First-seen row-major order is the
-/// dictionary insertion order the `DrawEntities_*` walks iterate. One set per
-/// `te_anchor` kind (the five: item frame, platter, rack, doll, hat rack).
+/// The Part1 collection over the view rect: every furniture TE resolves its
+/// anchor, the per-kind `ContainsKey` dedupe (`GameContent/Drawing/TileDrawing.cs:4197`)
+/// keeps the first-seen row-major point, and only a `TileEntityType<T>.Find != -1`
+/// hit adds the special legacy point (`AddSpecialLegacyPoint`, `:4202`).
+///
+/// AUDIT-5 C0462/C0463/C0464: instead of re-scanning every view cell (≈2000-
+/// 5000 `world.tile` lookups) with five `HashSet`s each frame, walk the
+/// placed tile entities — a furniture TE's position IS its top-left anchor
+/// cell, so the `Find(anchor) != -1` hit is the entity's own `ByPosition`
+/// entry. The tile check keeps the `active && te_anchor == anchor` gate
+/// (`TileDrawing.cs:4184-4318`), and the `(y, x)` sort reproduces the scan's
+/// first-seen row-major insertion order (`_specialPositions` dictionaries).
 pub(crate) fn collect_te_points(
     world: &World,
     x0: i32,
@@ -144,38 +150,33 @@ pub(crate) fn collect_te_points(
     y0: i32,
     y1: i32,
 ) -> Vec<(TeKind, i32, i32)> {
-    let mut seen: [HashSet<(i32, i32)>; 5] = Default::default();
     let mut out = Vec::new();
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
-            let Some(tile) = world.tile(tx, ty).filter(|t| t.active()) else {
-                continue;
-            };
-            let Some((kind, ax, ay)) = te_anchor(tile.kind, tx, ty, tile.frame_x, tile.frame_y)
-            else {
-                continue;
-            };
-            let slot = match kind {
-                TeKind::ItemFrame => 0,
-                TeKind::FoodPlatter => 1,
-                TeKind::WeaponsRack => 2,
-                TeKind::DisplayDoll => 3,
-                TeKind::HatRack => 4,
-                _ => unreachable!(),
-            };
-            if !seen[slot].insert((ax, ay)) {
-                continue;
-            }
-            // `TileEntityType<T>.Find` — the position book hit of THIS type.
-            if world
-                .tile_entities
-                .get_at(ax as i16, ay as i16)
-                .is_some_and(|e| e.kind == kind)
-            {
-                out.push((kind, ax, ay));
-            }
+    for e in world.tile_entities.entities() {
+        if !matches!(
+            e.kind,
+            TeKind::ItemFrame
+                | TeKind::FoodPlatter
+                | TeKind::WeaponsRack
+                | TeKind::DisplayDoll
+                | TeKind::HatRack
+        ) {
+            continue;
         }
+        let (ax, ay) = (i32::from(e.x), i32::from(e.y));
+        if ax < x0 || ax > x1 || ay < y0 || ay > y1 {
+            continue;
+        }
+        let Some(tile) = world.tile(ax, ay).filter(|t| t.active()) else {
+            continue;
+        };
+        if te_anchor(tile.kind, ax, ay, tile.frame_x, tile.frame_y)
+            != Some((e.kind, ax, ay))
+        {
+            continue;
+        }
+        out.push((e.kind, ax, ay));
     }
+    out.sort_by_key(|&(_, ax, ay)| (ay, ax));
     out
 }
 
@@ -1039,6 +1040,10 @@ pub(crate) struct DollProjEnv {
     pub hold_style: u8,
     pub item_type: i32,
     pub item_animation: i32,
+    /// The synthetic doll player's `velocity` (`TEDisplayDoll.Draw` pose:
+    /// Walking `(direction, 0)`, Jumping `(0, 1)`, else zero — `Player.velocity`
+    /// read by the 481 Chain40 link damping, `Main.cs:30154-30178`).
+    pub player_velocity: [f32; 2],
 }
 
 /// The previewed projectile's `SetDefaults` slice the machine reads:
@@ -1204,6 +1209,10 @@ pub(crate) struct DollProjDraw {
     /// `:23313-23314` whip 165 `ai[0] = 12` / `ai[1] = 0.4`); the preview
     /// readers (`DrawProjDirect`, `FillWhipControlPoints`) consume it.
     pub ai: [f32; 4],
+    /// `Projectile.velocity` set by `AI_DisplayDoll_ItemDisplay`
+    /// (`Projectile.cs:22698`) or the aiStyle arm — read by the `DrawProjDirect`
+    /// aiStyle-13 chain branches (`Main.cs:29972-30346`) and 481 damping.
+    pub velocity: [f32; 2],
 }
 
 /// `Utils.RotatedBy` about the origin (`Utils.cs:1675-1684`).
@@ -1655,6 +1664,7 @@ pub(crate) fn ai_display_doll(
             let (c, r, v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, 0.0);
             center = c;
             rotation = r;
+            velocity = v;
             draw_layer = 7;
             if kind == 481 {
                 center = add(center, mul(safe_normalize(v), 56.0));
@@ -1973,7 +1983,7 @@ pub(crate) fn ai_display_doll(
     if !bother {
         return None;
     }
-    Some(DollProjDraw { center, rotation, scale, alpha, sprite_direction: sprite_dir, draw_layer, frame, ai })
+    Some(DollProjDraw { center, rotation, scale, alpha, sprite_direction: sprite_dir, draw_layer, frame, ai, velocity })
 }
 
 // ---------------------------------------------------------------------------
@@ -2347,6 +2357,35 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
     out
 }
 
+/// `Images/Glow_{id}` (`TextureAssets.GlowMask[glowMask]`,
+/// `Initializers/AssetInitializer.cs:657-660`) written straight into a stack
+/// buffer: AUDIT-5 C0464 — no per-icon `format!` heap allocation on the tile
+/// draw path. The largest key is `Glow_-32768` (11 bytes).
+fn glow_mask_name<'a>(mask: i16, buf: &'a mut [u8; 16]) -> Option<&'a str> {
+    let mut digits = [0u8; 5];
+    let mut n = 0usize;
+    let mut v = mask.unsigned_abs() as u32;
+    loop {
+        digits[n] = b'0' + (v % 10) as u8;
+        n += 1;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    let mut len = 5usize;
+    buf[..5].copy_from_slice(b"Glow_");
+    if mask < 0 {
+        buf[len] = b'-';
+        len += 1;
+    }
+    for i in (0..n).rev() {
+        buf[len] = digits[i];
+        len += 1;
+    }
+    std::str::from_utf8(&buf[..len]).ok()
+}
+
 /// `UI/ItemSlot.cs:2898-2954` — the `DrawItemIcon` tails the 395/471 furniture
 /// icons run after the base + `item.color` second pass: the `GlowMask` overlay
 /// (with the per-type colour switch), the `TrapSigned` `Wire` badge and the
@@ -2407,11 +2446,12 @@ fn push_icon_tails(
                     }
                 }
             } else {
-                let name = format!("Glow_{}", def.glow_mask);
+                let mut name_buf = [0u8; 16];
+                let name = glow_mask_name(def.glow_mask, &mut name_buf).unwrap_or_default();
                 let frame = crate::ui::slot::item_anim_frame(kind, ticks).unwrap_or(0);
                 let frame_h = fh + 2.0;
                 let sy = (frame as f32 * frame_h) as i32;
-                if let Some(uv) = cx.lookups.glow_uv(&name, 0, sy, fw as u32, fh as u32) {
+                if let Some(uv) = cx.lookups.glow_uv(name, 0, sy, fw as u32, fh as u32) {
                     let origin = [fw / 2.0, fh / 2.0];
                     let tint = crate::ui::slot::item_glow_tint(kind, shoot, pulse);
                     push_centered(
@@ -2686,10 +2726,139 @@ fn merge_doll_variant(base: &PlayerAssets, v: &PlayerAssets) -> PlayerAssets {
     m
 }
 
-/// Resolve the variant-10 `Players[10, part]` set through the same
-/// draw-time resolver `draw_player` uses (`ui::char_creation::
-/// variant_player_assets`, the `CopyVariant` + alias chain). `hair` is the
-/// doll's style 15 (`TEDisplayDoll.cs:119`).
+/// `TextureAssets.Players[variant, part]` / `PlayerHair[15]` read straight
+/// from the pre-cached `Lookups` tables (the C#
+/// `PlayerDataInitializer.LoadDisplayDollMale`/`Female` statics,
+/// `Initializers/PlayerDataInitializer.cs:23-24,111-141`): no `format!`, no
+/// `HashMap` lookup, and none of the global armor/accessory tables that
+/// [`merge_doll_variant`] discards — the doll keeps the shared base set for
+/// those and takes only the 15 body fields.
+fn doll_variant_assets(lookups: &Lookups, variant: i32, hair: i32) -> PlayerAssets {
+    let part = |part: usize| -> Option<BgTex> {
+        lookups
+            .player_sheets
+            .get(variant.clamp(0, 11) as usize)
+            .and_then(|s| s.get(part).copied().flatten())
+    };
+    let hair_idx = usize::try_from(hair).ok();
+    PlayerAssets {
+        head: part(0),
+        eye_whites: part(1),
+        eyes: part(2),
+        eyelid: part(15),
+        torso: part(3),
+        torso_undershirt: part(4),
+        undershirt: part(5),
+        shirt: part(6),
+        arm: part(7),
+        under_arm: part(8),
+        arm_hand: part(9),
+        legs: part(10),
+        pants: part(11),
+        shoes: part(12),
+        arm_shirt: part(13),
+        hair: hair_idx.and_then(|i| lookups.player_hair_sheets.get(i).copied().flatten()),
+        hair_alt: hair_idx.and_then(|i| {
+            lookups
+                .player_hair_alt_sheets
+                .get(i)
+                .copied()
+                .flatten()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Fingerprint of the atlas-derived handles the cached doll pair was resolved
+/// from: every `Lookups::player_sheets` row plus the doll's `hair` strips. A
+/// lazy world-sheet repack rebuilds the atlas/lookups and moves these UVs,
+/// invalidating the cache once (AUDIT-5 C0092/C0093).
+fn doll_handles_fingerprint(lookups: &Lookups, hair: i32) -> u64 {
+    fn mix(h: &mut u64, v: u64) {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    fn mix_tex(h: &mut u64, t: Option<BgTex>) {
+        match t {
+            None => mix(h, 0),
+            Some(t) => {
+                mix(h, 1);
+                for f in t.uv {
+                    mix(h, u64::from(f.to_bits()));
+                }
+                mix(h, u64::from(t.w.to_bits()));
+                mix(h, u64::from(t.h.to_bits()));
+            }
+        }
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for row in &lookups.player_sheets {
+        for t in row {
+            mix_tex(&mut h, *t);
+        }
+    }
+    mix(&mut h, lookups.player_sheets.len() as u64);
+    if let Ok(i) = usize::try_from(hair) {
+        mix_tex(&mut h, lookups.player_hair_sheets.get(i).copied().flatten());
+        mix_tex(
+            &mut h,
+            lookups.player_hair_alt_sheets.get(i).copied().flatten(),
+        );
+    }
+    h
+}
+
+struct DollAssetsCache {
+    base: usize,
+    fingerprint: u64,
+    pair: Arc<(PlayerAssets, PlayerAssets)>,
+}
+
+/// The display dolls' variant-10/11 pair, resolved like the static
+/// `TextureAssets.Players[10/11, part]` tables (`TEDisplayDoll.cs:118-121`) —
+/// once per base set + atlas handle table, never per frame.
+static DOLL_ASSETS_CACHE: Mutex<Option<DollAssetsCache>> = Mutex::new(None);
+
+/// The display dolls' `(male, female)` [`PlayerAssets`] (variants 10 and 11,
+/// hair style 15), built from the pre-cached `Lookups::player_sheets` /
+/// hair tables and memoized by base-set identity + sheet-handle fingerprint.
+/// `None` when the pre-cached table is absent (fixture `Lookups::default()` /
+/// pre-load): the caller then falls back to [`doll_player_assets`].
+fn cached_doll_assets(
+    lookups: &Lookups,
+    base: &PlayerAssets,
+) -> Option<Arc<(PlayerAssets, PlayerAssets)>> {
+    const DOLL_HAIR: i32 = 15; // `TEDisplayDoll.cs:119`
+    if lookups.player_sheets.len() <= 11 {
+        return None;
+    }
+    let base_key = base as *const PlayerAssets as usize;
+    let fingerprint = doll_handles_fingerprint(lookups, DOLL_HAIR);
+    let mut slot = DOLL_ASSETS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = slot.as_ref() {
+        if c.base == base_key && c.fingerprint == fingerprint {
+            return Some(Arc::clone(&c.pair));
+        }
+    }
+    let pair = Arc::new((
+        merge_doll_variant(base, &doll_variant_assets(lookups, 10, DOLL_HAIR)),
+        merge_doll_variant(base, &doll_variant_assets(lookups, 11, DOLL_HAIR)),
+    ));
+    *slot = Some(DollAssetsCache {
+        base: base_key,
+        fingerprint,
+        pair: Arc::clone(&pair),
+    });
+    Some(pair)
+}
+
+/// Draw-time fallback for [`cached_doll_assets`] when `Lookups::player_sheets`
+/// is absent: resolve the variant through `ui::char_creation::
+/// variant_player_assets` (the `CopyVariant` + alias chain) off the live
+/// renderer. `hair` is the doll's style 15 (`TEDisplayDoll.cs:119`). Not
+/// reached on the live draw path, where `assets.rs` always fills the table.
 fn doll_player_assets(
     r: &SpriteRenderer,
     base: &PlayerAssets,
@@ -2783,15 +2952,27 @@ fn doll_preview_color(
     // A07-0109 / `Projectile.GetAlpha` per-type arms (`Projectile.cs:80603-81529`),
     // in the C# order. `newColor` is the lighting colour (`l`, A = 255) and
     // `alpha` the projectile fade (`255 - d.alpha`).
+    // C0465: `Color.White * Opacity` — every channel, A included, is
+    // 255 * Opacity truncated (XNA `Color * float`).
+    let white_fade = (255.0 * fade) as u8;
     match kind {
-        // `:80761`: `Color.White * Opacity`, Opacity = (255 - alpha)/255.
-        34 => [(255.0 * fade) as u8, (255.0 * fade) as u8, (255.0 * fade) as u8, (255.0 * fade) as u8],
+        // `:80761` / `:80726`: `Color.White * Opacity`.
+        34 | 913 => [white_fade, white_fade, white_fade, white_fade],
         // `:81015`.
         15 | 93 => [200, 200, 200, 25],
         // `:81473`.
         35 | 19 | 44 | 45 => [255, 255, 255, 255],
-        // `:80842`.
+        // `:80842` / `:81397`.
         603 | 633 | 182 => [255, 255, 255, 200],
+        // `:80726,80728` + generic tail `:81513-81528`: 933/1001/1100
+        // overwrite `newColor = Color.White * Opacity` and fall through the
+        // generic `(255 - alpha) / 255` RGB scale (`newColor.R * num13`, i.e.
+        // Opacity applied twice) with `A = clamp(newColor.A - alpha)`.
+        933 | 1001 | 1100 => {
+            let r = (white_fade as f32 * fade) as u8;
+            let a = (i32::from(white_fade) - d.alpha).clamp(0, 255) as u8;
+            [r, r, r, a]
+        }
         // `:80895`: a2 = newColor.A (255), lerp 0.8 to white, A kept, *= a2/255.
         714 => {
             let w = lerp_white(0.8);
@@ -2813,6 +2994,43 @@ fn doll_preview_color(
         491 => [255, 255, 255, 255],
         // `:81091`.
         445 => scale([255, 255, 255, 128], fade),
+        // `:80785`: Lerp(newColor, White, 0.25), alpha kept at newColor.A.
+        833 | 834 | 835 | 912 => {
+            let w = lerp_white(0.25);
+            [w[0], w[1], w[2], l[3]]
+        }
+        // `:80822`: Color.White.
+        948 => [255, 255, 255, 255],
+        // `:80830`: Lerp(newColor, White, 0.75) * Opacity.
+        342 => {
+            let w = lerp_white(0.75);
+            scale([w[0], w[1], w[2], 255], fade)
+        }
+        // `:80834`: (255 - alpha, ..., 64 - alpha / 4) — here C# `alpha` is
+        // the projectile alpha field (`d.alpha`).
+        636 => {
+            let c = alpha as u8;
+            let a = (64 - d.alpha / 4).clamp(0, 255) as u8;
+            [c, c, c, a]
+        }
+        // `:80854`: (255, 255, 255, 200).
+        611 => [255, 255, 255, 200],
+        // `:80874`: (200, 200, 200, 200).
+        554 => [200, 200, 200, 200],
+        // `:80903`: (255 - alpha, ..., 255 - alpha).
+        573 | 578 | 579 | 617 | 641 | 707 | 813 => {
+            let c = alpha as u8;
+            [c, c, c, c]
+        }
+        // `:80920`: (255, 200, 255, 200); `:80924`: (255, 255, 200, 200).
+        546 => [255, 200, 255, 200],
+        553 => [255, 255, 200, 200],
+        // `:80999`: `new Color(255, 255, 255) * Opacity`.
+        1024 => [white_fade, white_fade, white_fade, white_fade],
+        // `:81185`: 431/432 `(250, 250, 250, 255 - alpha)`.
+        431 | 432 => [250, 250, 250, alpha as u8],
+        // `:81393`: (255, 255, 255, 175).
+        130 => [255, 255, 255, 175],
         // `:81268`.
         304 => [alpha as u8, alpha as u8, alpha as u8, (alpha as f32 / 3.0) as u8],
         // `:81256`: the preview dummy writes ai[0] = -1000 (newColor as-is),
@@ -2874,7 +3092,15 @@ fn doll_proj_pose(
     ];
     let in_flag_generic = FLAG_GENERIC.contains(&kind)
         || matches!(kind, 699 | 708 | 938..=945 | 1127);
-    if matches!(kind, 699 | 708) {
+    if ai_style == 19 {
+        // `Main.cs:35480-35484` -> `DrawProj_Spear` (`Main.cs:36168-36243`):
+        // the spear draws from its corner pivot `(Width, 0)` with
+        // FlipHorizontally when the owner faces right, `(0, 0)` otherwise
+        // (`gravDir` is 1 on the doll). The AI_DisplayDoll case-19 rotation
+        // and flip already match `DrawProj_Spear`; only the origin differed.
+        pose.flip = env.direction > 0;
+        pose.origin = if env.direction > 0 { [fw, 0.0] } else { [0.0, 0.0] };
+    } else if matches!(kind, 699 | 708) {
         // `Main.cs:33554-33563`: corner origin (gravDir is 1 on the doll).
         pose.origin = [
             if d.sprite_direction == 1 { fw + 8.0 } else { -8.0 },
@@ -3050,9 +3276,384 @@ fn flail_chain_sheet(kind: u16) -> &'static str {
     }
 }
 
+/// Chain sheet resolver for the `DrawProjDirect` chain arms: `(full uv, w, h)`
+/// from the renderer's atlas (`Chain34` &c. live in the static sheet half,
+/// not in `Lookups::glow_sheets`).
+type ChainSheet<'a> = &'a dyn Fn(&str) -> Option<([f32; 4], f32, f32)>;
+
+fn chain_light(cx: &TeDrawCtx<'_>, p: [f32; 2]) -> [f32; 4] {
+    tint(tile_light_bytes(
+        cx.style,
+        cx.light,
+        cx.anim_time,
+        (p[0] / 16.0) as i32,
+        (p[1] / 16.0) as i32,
+    ))
+}
+
+/// `Main.DrawProjDirect`'s `mountedCenter` (`Main.cs:28645-28649`): `MountedCenter`
+/// plus the mount-52 nudge (`(14 * direction, -10)`).
+fn chain_mounted_center(env: &DollProjEnv) -> [f32; 2] {
+    let mut mc = env.mounted_center;
+    if env.mount_type == 52 {
+        mc = add(mc, [14.0 * env.direction as f32, -10.0]);
+    }
+    mc
+}
+
+/// The `Main.cs:29785-29939` group arm sheet (`Chain33` default).
+fn chain_group_sheet(kind: u16) -> &'static str {
+    match kind {
+        383 => "Chain34",
+        396 => "Chain35",
+        403 => "Chain36",
+        404 | 1058 => "Chain37",
+        446 => "Extra_3",
+        486..=489 => ["Chains_0", "Chains_1", "Chains_2", "Chains_3"][(kind - 486) as usize],
+        646..=649 => {
+            ["Chains_8", "Chains_9", "Chains_10", "Chains_11"][(kind - 646) as usize]
+        }
+        652 => "Chains_16",
+        _ => "Chain33",
+    }
+}
+
+/// `Main.DrawProjDirect`'s chain branches (`Main.cs:29785-30346`) — the
+/// `else if` ladder that runs before the base sprite. Through `AI_DisplayDoll`
+/// these kinds preview at drawLayer 7: Anchor 383 (kind-group arm, `Chain34`,
+/// aiStyle 3), Golem Fist 262 (`Chain22`), Chain Knife 273 (`Chain23`),
+/// Chain Guillotines 481 (`Chain40`), KO Cannon 271 (`Chain18`) and the
+/// remaining `aiStyle == 13` walk (`Chain`). The C# `localAI[1..2]` write-backs
+/// for 383/23 start at zero on the per-frame preview dummy and are carried in
+/// locals here.
+///
+/// Deferred (unreachable through `AI_DisplayDoll`): the 646..=649 glow
+/// overlay, 446's 4-row crop / 488's `Lighting.AddLight`, and the
+/// `aiStyle == 7` hook fallback.
+fn push_doll_chains(
+    kind: u16,
+    ai_style: u8,
+    d: &DollProjDraw,
+    env: &DollProjEnv,
+    cx: &TeDrawCtx<'_>,
+    chain_sheet: ChainSheet<'_>,
+    out: &mut Vec<LayerSprite>,
+) {
+    let mounted = chain_mounted_center(env);
+    // `Main.cs:29785-29939`: the 372/383/396/… group arm.
+    if matches!(
+        kind,
+        372 | 383 | 396 | 403 | 404 | 1058 | 446 | 486..=489 | 646..=649 | 652
+    ) {
+        let Some((uv, w, h)) = chain_sheet(chain_group_sheet(kind)) else {
+            return;
+        };
+        let mut center = d.center;
+        let offset = match kind {
+            383 => 14.0,
+            446 => 20.0,
+            489 => 10.0,
+            487 => 8.0,
+            _ => 0.0,
+        };
+        let mut l1 = 0.0f32;
+        let mut l2 = 0.0f32;
+        if kind == 383 {
+            if d.ai[0] == 0.0 {
+                l1 = (-d.velocity[0] + l1) / 2.0;
+                l2 = (-d.velocity[1] + l2) / 2.0;
+            } else {
+                l1 = (d.velocity[0] + l1 * 4.0) / 5.0;
+                l2 = (d.velocity[1] + l2 * 4.0) / 5.0;
+            }
+        }
+        if offset != 0.0 {
+            let v = rotated([1.0, 0.0], d.rotation - 1.57);
+            center = sub(center, mul(v, offset));
+            let mut v2 = sub(mounted, center);
+            let len = (v2[0] * v2[0] + v2[1] * v2[1]).sqrt();
+            v2 = [v2[0] / len, v2[1] / len]; // XNA Normalize: 0/0 -> NaN
+            center = sub(center, mul(v2, h / 2.0));
+        }
+        let mut v21 = sub(mounted, center);
+        let mut rot = v21[1].atan2(v21[0]) - 1.57;
+        let mut guard = 0;
+        while guard < 128 {
+            guard += 1;
+            let len = (v21[0] * v21[0] + v21[1] * v21[1]).sqrt();
+            if !(len >= h + 1.0) {
+                break; // `< h + 1`, also stops on the NaN propagation
+            }
+            let mut dir = [v21[0] / len, v21[1] / len];
+            if kind == 383 && len > 12.0 {
+                let mut amt = len / 1000.0;
+                if amt > 0.4 {
+                    amt = 0.4;
+                }
+                let mut v23 = sub(mounted, center);
+                let mut v24 = [l1, l2];
+                let l23 = (v23[0] * v23[0] + v23[1] * v23[1]).sqrt();
+                v23 = [v23[0] / l23, v23[1] / l23];
+                let l24 = (v24[0] * v24[0] + v24[1] * v24[1]).sqrt();
+                v24 = [v24[0] / l24, v24[1] / l24];
+                dir = [
+                    v23[0] * (1.0 - amt) + v24[0] * amt,
+                    v23[1] * (1.0 - amt) + v24[1] * amt,
+                ];
+                rot = dir[1].atan2(dir[0]) - 1.57;
+            }
+            center = add(center, mul(dir, h));
+            v21 = sub(mounted, center);
+            let mut color = chain_light(cx, center);
+            if kind == 396 {
+                let f = (255 - d.alpha).clamp(0, 255) as f32 / 255.0;
+                color = [color[0] * f, color[1] * f, color[2] * f, color[3] * f];
+            }
+            if kind == 446 || (646..=649).contains(&kind) {
+                color = tint(doll_preview_color(kind, d, env, cx));
+            }
+            if kind == 488 {
+                color = [1.0, 1.0, 1.0, 1.0];
+            }
+            out.push(doll_proj_layer(center, rot, 1.0, uv, w, h, color, false));
+        }
+        return;
+    }
+    // `Main.cs:29952-29971` aiStyle 7 is not an AI_DisplayDoll preview arm.
+    // Shared start for 262/273/481/271: 4 px along `velocity`, signed by ai[0].
+    let start_offset = |center: [f32; 2]| -> [f32; 2] {
+        let len = (d.velocity[0] * d.velocity[0] + d.velocity[1] * d.velocity[1]).sqrt();
+        let num = 4.0 / len;
+        if d.ai[0] == 0.0 {
+            [center[0] - d.velocity[0] * num, center[1] - d.velocity[1] * num]
+        } else {
+            [center[0] + d.velocity[0] * num, center[1] + d.velocity[1] * num]
+        }
+    };
+    // `Main.cs:29972-30017` (262), `:30198-30244` (271), `:30019-30078` (273):
+    // the fixed-step 12 px link walks (`< 25`, flag-true 273 `< 10`).
+    let simple_walk = |sheet_name: &str,
+                       target: [f32; 2],
+                       min_len: f32,
+                       out: &mut Vec<LayerSprite>| {
+        let Some((uv, w, h)) = chain_sheet(sheet_name) else {
+            return;
+        };
+        let mut pos = start_offset(d.center);
+        let mut dx = target[0] - pos[0];
+        let mut dy = target[1] - pos[1];
+        let rot = dy.atan2(dx) - 1.57;
+        let mut guard = 0;
+        while guard < 256 {
+            guard += 1;
+            let mut len = (dx * dx + dy * dy).sqrt();
+            if !(len >= min_len) {
+                break;
+            }
+            len = 12.0 / len;
+            dx *= len;
+            dy *= len;
+            pos[0] += dx;
+            pos[1] += dy;
+            dx = target[0] - pos[0];
+            dy = target[1] - pos[1];
+            let color = chain_light(cx, pos);
+            out.push(doll_proj_layer(pos, rot, 1.0, uv, w, h, color, false));
+        }
+    };
+    if kind == 262 {
+        simple_walk("Chain22", mounted, 25.0, out);
+        return;
+    }
+    if kind == 273 {
+        // `flag` is true on the preview: target = player.GetArmPosition(), min 10.
+        simple_walk("Chain23", env.arm_position, 10.0, out);
+        return;
+    }
+    if kind == 481 {
+        // `Main.cs:30079-30197`: Chain40, 3 links on the doll (`flag`), 0.85
+        // spacing, damped by the synthetic player's velocity for long spans.
+        let Some((uv, w, h)) = chain_sheet("Chain40") else {
+            return;
+        };
+        let target = env.arm_position;
+        let mut origin = start_offset(d.center);
+        let mut x7 = target[0] - origin[0];
+        let mut y7 = target[1] - origin[1];
+        let rot = y7.atan2(x7) - 1.57;
+        let num132 = h * 1.5;
+        let num133 = 3;
+        let mut num134 = 0;
+        let mut guard = 0;
+        while guard < 128 {
+            guard += 1;
+            num134 += 1;
+            let num135 = 0.85f32;
+            let num136 = ((origin[0] - mounted[0]) * (origin[0] - mounted[0])
+                + (origin[1] - mounted[1]) * (origin[1] - mounted[1]))
+                .sqrt();
+            let num137 = num136;
+            if num133 > 0 && num134 > num133 {
+                break;
+            }
+            if num133 <= 0 && num136 < num132 {
+                break;
+            }
+            if num136.is_nan() || (x7 == 0.0 && y7 == 0.0) {
+                break;
+            }
+            let num136 = h * num135 / num136;
+            x7 *= num136;
+            y7 *= num136;
+            origin[0] += x7;
+            origin[1] += y7;
+            x7 = target[0] - origin[0];
+            y7 = target[1] - origin[1];
+            if num137 > h * 2.0 {
+                for n in 0..2 {
+                    let mut num138 = 0.75f32;
+                    let mut num139 = if n != 0 {
+                        env.player_velocity[1].abs()
+                    } else {
+                        env.player_velocity[0].abs()
+                    };
+                    if num139 > 10.0 {
+                        num139 = 10.0;
+                    }
+                    num139 /= 10.0;
+                    num138 *= num139;
+                    num139 = num137 / 80.0;
+                    if num139 > 1.0 {
+                        num139 = 1.0;
+                    }
+                    num138 *= num139;
+                    if num138 < 0.0 {
+                        num138 = 0.0;
+                    }
+                    if num138.is_nan() {
+                        continue;
+                    }
+                    if n == 0 {
+                        if env.player_velocity[0] < 0.0 && d.center[0] < mounted[0] {
+                            y7 *= 1.0 - num138;
+                        }
+                        if env.player_velocity[0] > 0.0 && d.center[0] > mounted[0] {
+                            y7 *= 1.0 - num138;
+                        }
+                    } else {
+                        if env.player_velocity[1] < 0.0 && d.center[1] < mounted[1] {
+                            x7 *= 1.0 - num138;
+                        }
+                        if env.player_velocity[1] > 0.0 && d.center[1] > mounted[1] {
+                            x7 *= 1.0 - num138;
+                        }
+                    }
+                }
+            }
+            let color = chain_light(cx, origin);
+            out.push(doll_proj_layer(origin, rot, 1.0, uv, w, h, color, false));
+        }
+        return;
+    }
+    if kind == 271 {
+        simple_walk("Chain18", mounted, 25.0, out);
+        return;
+    }
+    if ai_style != 13 {
+        return;
+    }
+    // `Main.cs:30245-30346`: the remaining aiStyle-13 `TextureAssets.Chain`
+    // walk (Harpoon 23 and peers).
+    let Some((uv, w, h)) = chain_sheet("Chain") else {
+        return;
+    };
+    let Some(defs) = doll_preview_defaults(kind) else {
+        return;
+    };
+    let mut mounted = mounted;
+    let mut pos = [
+        d.center[0] - defs.w / 2.0 + 8.0,
+        d.center[1] - defs.h / 2.0 + 2.0,
+    ];
+    let mut vy = d.velocity[1];
+    if d.velocity[0] == 0.0 && vy == 0.0 {
+        vy = 0.0001;
+    }
+    let mut num145 = (d.velocity[0] * d.velocity[0] + vy * vy).sqrt();
+    num145 = if kind != 23 { 20.0 / num145 } else { 40.0 / num145 };
+    if d.ai[0] == 0.0 {
+        pos[0] -= d.velocity[0] * num145;
+        pos[1] -= d.velocity[1] * num145;
+    } else {
+        pos[0] += d.velocity[0] * num145;
+        pos[1] += d.velocity[1] * num145;
+    }
+    let mut l1 = 0.0f32;
+    let mut l2 = 0.0f32;
+    if kind == 23 {
+        if d.ai[0] == 0.0 {
+            l1 = (-d.velocity[0] + l1) / 2.0;
+            l2 = (-d.velocity[1] + l2) / 2.0;
+        } else {
+            l1 = (d.velocity[0] + l1 * 4.0) / 5.0;
+            l2 = (d.velocity[1] + l2 * 4.0) / 5.0;
+        }
+        let mut v32 = sub(pos, mounted);
+        let l = (v32[0] * v32[0] + v32[1] * v32[1]).sqrt();
+        if l > 20.0 {
+            v32 = [v32[0] / l * 20.0, v32[1] / l * 20.0];
+            mounted = add(mounted, v32);
+        }
+        let mut dx = mounted[0] - pos[0];
+        let mut dy = mounted[1] - pos[1];
+        let l2 = (dx * dx + dy * dy).sqrt();
+        let f = 12.0 / l2;
+        dx *= f;
+        dy *= f;
+        pos[0] -= dx / 2.0;
+        pos[1] -= dy / 2.0;
+    }
+    let mut dx = mounted[0] - pos[0];
+    let mut dy = mounted[1] - pos[1];
+    let mut rot = dy.atan2(dx) - 1.57;
+    let mut guard = 0;
+    while guard < 256 {
+        guard += 1;
+        let mut len = (dx * dx + dy * dy).sqrt();
+        if !(len >= 25.0) {
+            break;
+        }
+        let num148 = len;
+        len = 12.0 / len;
+        dx *= len;
+        dy *= len;
+        pos[0] += dx;
+        pos[1] += dy;
+        dx = mounted[0] - pos[0];
+        dy = mounted[1] - pos[1];
+        if kind == 23 && num148 > 12.0 {
+            let mut num149 = num148 / 1000.0;
+            if num149 > 0.5 {
+                num149 = 0.5;
+            }
+            let v33 = sub(mounted, pos);
+            let l33 = (v33[0] * v33[0] + v33[1] * v33[1]).sqrt();
+            let mut v34 = [l1, l2];
+            let l34 = (v34[0] * v34[0] + v34[1] * v34[1]).sqrt();
+            v34 = [v34[0] / l34 * l33, v34[1] / l34 * l33];
+            dx = v33[0] * (1.0 - num149) + v34[0] * num149;
+            dy = v33[1] * (1.0 - num149) + v34[1] * num149;
+            rot = dy.atan2(dx) - 1.57;
+        }
+        let color = chain_light(cx, pos);
+        out.push(doll_proj_layer(pos, rot, 1.0, uv, w, h, color, false));
+    }
+}
+
 /// The preview projectile's `DrawProjDirect` passes for the drawLayer 7/8
 /// override path (`DrawHeldProj`, `PlayerDrawLayers.cs:4345-4357` calls
-/// `DrawProjDirect`, twice for 595/735/927): the flail chains (aiStyle 15,
+/// `DrawProjDirect`, twice for 595/735/927): the aiStyle-13 chains
+/// (`Main.cs:29785-30346`, C0467), the flail chains (aiStyle 15,
 /// `Main.cs:30348-30350`), the special glow/hue/ring family
 /// (`Main.cs:32891-33011`: 439 GlowMask[35], 714 Item[3930] + hue, 615
 /// GlowMask[192], 630 GlowMask[200], 633 four rings), and the base sprite.
@@ -3063,6 +3664,7 @@ fn doll_proj_passes(
     d: &DollProjDraw,
     env: &DollProjEnv,
     cx: &TeDrawCtx<'_>,
+    chain_sheet: ChainSheet<'_>,
 ) -> Vec<LayerSprite> {
     let color = doll_preview_color(kind, d, env, cx);
     let flip = d.sprite_direction == -1;
@@ -3070,6 +3672,9 @@ fn doll_proj_passes(
         return Vec::new();
     };
     let mut out = Vec::new();
+    if ai_style != 15 {
+        push_doll_chains(kind, ai_style, d, env, cx, chain_sheet, &mut out);
+    }
     // aiStyle 15: `DrawProj_FlailChains` (`Main.cs:30348-30350, 36266-36355`).
     if ai_style == 15 {
         if let Some((cuv, cw, ch)) = cx.lookups.glow_frame_uv(flail_chain_sheet(kind)) {
@@ -3305,9 +3910,10 @@ pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
 }
 
 /// The doll/hat player layers plus the display dolls' held-projectile preview
-/// quads (`TEDisplayDoll.cs:462-493`). `r` is the live renderer the variant-10
-/// sheet lookup needs ([`doll_player_assets`]); `None` (the pure `doll_layers`/
-/// `plan_frame` seam, tests) keeps the base `cx.player_assets` set.
+/// quads (`TEDisplayDoll.cs:462-493`). With `r = Some` the doll pair comes
+/// from [`cached_doll_assets`] (memoized; drawn from the C#-style preloaded
+/// `Players[10/11, part]` tables); `None` (the pure `doll_layers`/`plan_frame`
+/// seam, tests) keeps the base `cx.player_assets` set.
 fn doll_layers_at(
     r: Option<&SpriteRenderer>,
     cx: &TeDrawCtx<'_>,
@@ -3324,14 +3930,17 @@ fn doll_layers_at(
     let mut base: Option<Player> = None;
     // `TEDisplayDoll.cs:118-121`: the doll's synthetic player is `skinVariant
     // = 10` (mannequin) / 11 (womannequin, `Male = false` -> AltGenderReference),
-    // resolved once per frame for every doll.
-    let doll_assets = r
+    // read from the preloaded sheet tables and memoized once per atlas
+    // (AUDIT-5 C0092/C0093), not rebuilt every frame.
+    let doll_assets: Option<Arc<(PlayerAssets, PlayerAssets)>> = r
         .filter(|_| points.iter().any(|p| p.0 == TeKind::DisplayDoll))
         .map(|r| {
-            (
-                doll_player_assets(r, cx.player_assets, 15, 10),
-                doll_player_assets(r, cx.player_assets, 15, 11),
-            )
+            cached_doll_assets(cx.lookups, cx.player_assets).unwrap_or_else(|| {
+                Arc::new((
+                    doll_player_assets(r, cx.player_assets, 15, 10),
+                    doll_player_assets(r, cx.player_assets, 15, 11),
+                ))
+            })
         });
     // `TileDrawing.cs:443-444`: two separate passes — every hat rack before
     // every display doll (a doll's sprite always covers an overlapping rack).
@@ -3417,7 +4026,7 @@ fn doll_layers_at(
                 } else {
                     0
                 };
-                let assets = match &doll_assets {
+                let assets: &PlayerAssets = match doll_assets.as_deref() {
                     Some((male, female)) => if doll.male { male } else { female },
                     None => cx.player_assets,
                 };
@@ -3474,6 +4083,7 @@ fn doll_layers_at(
                         hold_style: misc_def.map_or(0, |d| d.hold_style),
                         item_type: slot_kind(misc) as i32,
                         item_animation: doll.item_animation,
+                        player_velocity: [base.vx, base.vy],
                     };
                     // `Player.GetArmPosition` (`Player.cs:51298-51318`): the
                     // flail's anchor is the on-hand point, not MountedCenter.
@@ -3608,7 +4218,17 @@ fn doll_layers_at(
                         // or layer-8 (`DrawPlayer_31_ProjectileOverArm`, `:3891`)
                         // insertion point, rendered by `DrawHeldProj`
                         // (`PlayerDrawLayers.cs:4318-4325`).
-                        let proj_layers = doll_proj_passes(shoot, ai_style, &d, &env, cx);
+                        let chain_lookup = |name: &str| -> Option<([f32; 4], f32, f32)> {
+                            let r = r?;
+                            let uv = *r.sheets.get(name)?;
+                            Some((
+                                uv,
+                                ((uv[2] - uv[0]) * r.atlas_size.0 as f32).round(),
+                                ((uv[3] - uv[1]) * r.atlas_size.1 as f32).round(),
+                            ))
+                        };
+                        let proj_layers =
+                            doll_proj_passes(shoot, ai_style, &d, &env, cx, &chain_lookup);
                         let idx = if d.draw_layer == 7 {
                             layers
                                 .iter()
@@ -3669,6 +4289,75 @@ fn doll_layers_at(
     }
     }
     (out, quads)
+}
+
+/// `TEDisplayDoll.Draw`'s held-item light pass (`TEDisplayDoll.cs:458-460` ->
+/// `Player.ItemCheck_EmitHeldItemLight`, `Player.cs:50429-50889`), AUDIT-5
+/// C0468. For every display doll in the view this rebuilds the same synthetic
+/// `Player` state [`doll_layers_at`] feeds the draw (`p_reset_doll` /
+/// `update_frames`, mount, pose) and runs the ported RNG-free light emitter
+/// (`player_lights::held_item_lights`) for the doll's `_misc[0]` item and its
+/// held-frame width. Returns `(tile_x, tile_y, rgb)` entries for the caller's
+/// `EntityLights` feed (the `app/frame/draw.rs` call is the cross-file
+/// wiring step: `for (x, y, rgb) in doll_held_lights(&cx, zones, &params) {
+/// self.entity_lights.add(x, y, rgb); }`).
+pub(crate) fn doll_held_lights(
+    cx: &TeDrawCtx<'_>,
+    zones: tr_core::scene::Zones,
+    params: &tr_core::lighting::LightParams,
+) -> Vec<(i32, i32, [f32; 3])> {
+    let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
+    let points = collect_te_points(cx.world, x0, x1, y0, y1);
+    let mut out = Vec::new();
+    let mut base: Option<Player> = None;
+    for &(_, ax, ay) in points.iter().filter(|p| p.0 == TeKind::DisplayDoll) {
+        let Some(tile) = cx.world.tile(ax, ay) else {
+            continue;
+        };
+        let Some(entity) = cx.world.tile_entities.get_at(ax as i16, ay as i16) else {
+            continue;
+        };
+        let TeData::DisplayDoll { equip, dye, misc, pose } = &entity.data else {
+            continue;
+        };
+        let misc_def = misc
+            .as_ref()
+            .filter(|i| !i.is_air())
+            .and_then(|i| crate::registry::get(i.kind));
+        let mount = display_doll_mount(equip);
+        let use_style = misc_def.map(|d| d.use_style);
+        let base = base.get_or_insert_with(|| Player::spawn(cx.world));
+        if mount == -1 {
+            if base.mount.is_active() {
+                base.dismount(cx.world, true);
+            }
+        } else if !base.mount.is_active() || base.mount.kind() != mount {
+            base.set_mount(mount, false);
+        }
+        let doll = display_doll_draw(
+            *pose,
+            tile.frame_x,
+            mount,
+            use_style,
+            base.width,
+            base.height,
+            ax,
+            ay,
+        );
+        base.misc_counter = ((cx.anim_time.max(0.0) * 60.0) as u32) % 300;
+        p_reset_doll(base, &doll, misc.as_ref(), equip, dye, cx.world);
+        // `TEDisplayDoll.cs:458-459`: `lastVisualizedSelectedItem = item;
+        // ItemCheck_EmitHeldItemLight(item);`
+        let held_kind = slot_kind(misc);
+        let frame_w = cx
+            .lookups
+            .item_icon(held_kind)
+            .map_or(0.0, |(_, w, _)| w);
+        out.extend(crate::player_lights::held_item_lights(
+            base, held_kind, frame_w, zones, cx.world, params,
+        ));
+    }
+    out
 }
 
 /// The live seam: `app/frame/draw.rs` calls this right after `draw_tiles`.
@@ -4236,6 +4925,7 @@ mod tests {
             hold_style: 0,
             item_type: 0,
             item_animation: 0,
+            player_velocity: [0.0, 0.0],
         };
         env.hand_position = Some(doll_hand_position(&env));
         env
@@ -4243,6 +4933,12 @@ mod tests {
 
     fn use1() -> UsePose {
         UsePose { pose: DollPose::Use1, item_anim_percent: 0.5, item_aim_radians: None }
+    }
+
+    /// No chain sheets (renderer-less pure tests): the `DrawProjDirect`
+    /// chain arms draw nothing unless a test supplies a sheet resolver.
+    fn no_chain_sheets(_: &str) -> Option<([f32; 4], f32, f32)> {
+        None
     }
 
     #[test]
@@ -4696,6 +5392,120 @@ mod tests {
         assert_eq!(m.armor_head, base.armor_head);
     }
 
+    /// Fixture pre-cached variant tables (AUDIT-5 C0092/C0093): only the
+    /// mannequin rows 10/11 are populated, plus the hair-15 strip. `tag`
+    /// shifts every UV so each test gets a distinct handle fingerprint (the
+    /// cache is process-global).
+    fn doll_lookups(tag: f32) -> Lookups {
+        let mut l = Lookups::default();
+        l.atlas_size = (1024, 1024);
+        l.player_sheets = (0..12u8)
+            .map(|v| {
+                std::array::from_fn(|part| {
+                    (v == 10 || v == 11).then(|| {
+                        let u = tag + v as f32 * 0.01 + part as f32 * 0.001;
+                        BgTex {
+                            uv: [u, 0.0, u + 0.0005, 0.1],
+                            w: 400.0,
+                            h: 224.0,
+                        }
+                    })
+                })
+            })
+            .collect();
+        l.player_hair_sheets = vec![None; crate::assets::PLAYER_HAIR_SHEETS];
+        l.player_hair_alt_sheets = vec![None; crate::assets::PLAYER_HAIR_SHEETS];
+        l.player_hair_sheets[15] = Some(BgTex {
+            uv: [tag, 0.5, tag + 0.01, 0.6],
+            w: 60.0,
+            h: 56.0,
+        });
+        l
+    }
+
+    fn doll_base_assets() -> PlayerAssets {
+        let tex = |u: f32| BgTex { uv: [u, 0.0, u + 0.05, 0.1], w: 40.0, h: 56.0 };
+        let mut a = PlayerAssets::default();
+        a.head = Some(tex(0.0));
+        a.legs = Some(tex(0.01));
+        a.armor_head = vec![None, Some(tex(0.5))];
+        a
+    }
+
+    #[test]
+    fn a5_c0092_doll_assets_come_from_precached_lookups_and_cache_hit() {
+        // `TEDisplayDoll.cs:118-121` indexes the preloaded
+        // `TextureAssets.Players[10/11, part]`; the port reads the same
+        // handles from `Lookups::player_sheets` (no `format!`/hash lookups,
+        // no `variant_player_assets` armor-table rebuild) and memoizes the pair.
+        let l = doll_lookups(0.2);
+        let base = doll_base_assets();
+        let first = cached_doll_assets(&l, &base).expect("the pre-cached table is present");
+        let second = cached_doll_assets(&l, &base).expect("the pre-cached table is present");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "a second frame reuses the pair, never rebuilds it"
+        );
+        // Variant 10 = male (mannequin), 11 = female (womannequin).
+        assert_eq!(first.0.head, l.player_sheets[10][0]);
+        assert_eq!(first.1.head, l.player_sheets[11][0]);
+        assert_eq!(first.0.legs, l.player_sheets[10][10]);
+        assert_eq!(first.1.legs, l.player_sheets[11][10]);
+        assert_eq!(
+            first.0.hair, l.player_hair_sheets[15],
+            "hair style 15 (`TEDisplayDoll.cs:119`)"
+        );
+        // The torso is cropped to the two drawn columns (80x224) on the
+        // variant sheet's own uv rect.
+        let src = l.player_sheets[10][3].expect("variant torso sheet");
+        let torso = first.0.torso.expect("the cropped variant torso");
+        assert_eq!((torso.w, torso.h), (80.0, 224.0));
+        let want_uv_w = (src.uv[2] - src.uv[0]) * 80.0 / src.w;
+        assert!((torso.uv[2] - torso.uv[0] - want_uv_w).abs() < 1e-6);
+        // Shared armor/accessory tables stay the base set's.
+        assert_eq!(first.0.armor_head, base.armor_head);
+        // Without the pre-cached table the cache stays out of the way and the
+        // caller uses the fallback resolver.
+        assert!(cached_doll_assets(&Lookups::default(), &base).is_none());
+    }
+
+    #[test]
+    fn a5_c0093_doll_assets_rebuild_on_repack_and_hot_path_has_no_resolver() {
+        // The C# `PlayerDataInitializer` statics follow a repacked atlas; the
+        // memoized pair rebuilds once when the sheet handles (UVs) move.
+        let mut l = doll_lookups(0.3);
+        let base = doll_base_assets();
+        let first = cached_doll_assets(&l, &base).expect("the pre-cached table is present");
+        assert_eq!(first.0.head, l.player_sheets[10][0]);
+        let moved = BgTex { uv: [0.71, 0.2, 0.715, 0.3], w: 40.0, h: 56.0 };
+        l.player_sheets[10][0] = Some(moved);
+        let second = cached_doll_assets(&l, &base).expect("the pre-cached table is present");
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "moved UVs invalidate the cached pair"
+        );
+        assert_eq!(second.0.head, Some(moved));
+        assert_eq!(
+            second.1.head, l.player_sheets[11][0],
+            "the female side rebuilt too"
+        );
+        // The live doll path resolves through the cache: the ~875-lookup
+        // `variant_player_assets` resolver only survives as the empty-lookups
+        // fallback, and the cached pair is resolved once per `plan_frame_with`.
+        let src = include_str!("te_furniture.rs");
+        let code = &src[..src.find("#[cfg(test)]").expect("the test module")];
+        let at = code.find("fn doll_layers_at(").expect("doll_layers_at");
+        let draw = code.find("pub(crate) fn draw(").expect("draw");
+        let body = &code[at..draw];
+        assert!(body.contains("cached_doll_assets(cx.lookups, cx.player_assets)"));
+        assert!(!body.contains("variant_player_assets"));
+        assert_eq!(
+            code.matches("variant_player_assets(").count(),
+            1,
+            "only the fallback resolver calls variant_player_assets"
+        );
+    }
+
     #[test]
     fn the_doll_copies_all_eight_equip_slots_and_the_held_item_kind() {
         // `TEDisplayDoll.cs:342-348`: `for (int i = 0; i < 8; i++) {
@@ -5088,6 +5898,7 @@ mod tests {
             hold_style: 0,
             item_type: 0,
             item_animation: 0,
+            player_velocity: [0.0, 0.0],
         };
         let d = DollProjDraw {
             center: [178.0, 337.0],
@@ -5098,6 +5909,7 @@ mod tests {
             draw_layer: 0,
             frame: 0,
             ai: [0.0; 4],
+            velocity: [0.0, 0.0],
         };
         let fade = 191.0 / 255.0;
         let c = doll_preview_color(5, &d, &env, &cx);
@@ -5147,6 +5959,7 @@ mod tests {
             hold_style: 0,
             item_type: 0,
             item_animation: 0,
+            player_velocity: [0.0, 0.0],
         };
         let d0 = DollProjDraw {
             center: [178.0, 337.0],
@@ -5157,6 +5970,7 @@ mod tests {
             draw_layer: 0,
             frame: 0,
             ai: [0.0; 4],
+            velocity: [0.0, 0.0],
         };
         let d64 = DollProjDraw { alpha: 64, ..d0 };
         let centre_l = tile_light_bytes(cx.style, cx.light, cx.anim_time, 11, 21);
@@ -5265,6 +6079,7 @@ mod tests {
             hold_style: 0,
             item_type: 0,
             item_animation: 0,
+            player_velocity: [0.0, 0.0],
         };
         let d = DollProjDraw {
             center: [100.0, 100.0],
@@ -5275,6 +6090,7 @@ mod tests {
             draw_layer: 7,
             frame: 0,
             ai: [0.0; 4],
+            velocity: [0.0, 0.0],
         };
         let base = ([0.0, 0.0, 0.1, 0.1], 40.0, 28.0);
         let pose = |kind: u16| doll_proj_pose(kind, 0, &d, &env, &l, base);
@@ -5567,7 +6383,7 @@ mod tests {
         // `Projectile.cs:23199-23200`: position = (center.X + 9*dir,
         // bottom.Y - 8); center = position + (16/2, 16/2) = (193, 362).
         assert_eq!(d.center, [193.0, 362.0]);
-        let passes = doll_proj_passes(534, 99, &d, &env, &cx);
+        let passes = doll_proj_passes(534, 99, &d, &env, &cx, &no_chain_sheets);
         let segs = crate::yoyo_string::string_segments(
             (env.mounted_center[0], env.mounted_center[1]),
             (d.center[0] - defs.w * 0.5, d.center[1] - defs.h * 0.5),
@@ -5598,7 +6414,10 @@ mod tests {
         // `ai[0] == -2` (the dropped twin) skips the string (`Main.cs:28650`).
         let mut dropped = d;
         dropped.ai[0] = -2.0;
-        assert_eq!(doll_proj_passes(534, 99, &dropped, &env, &cx).len(), 1);
+        assert_eq!(
+            doll_proj_passes(534, 99, &dropped, &env, &cx, &no_chain_sheets).len(),
+            1
+        );
     }
 
     #[test]
@@ -5634,8 +6453,9 @@ mod tests {
             draw_layer: 7,
             frame: 0,
             ai: [0.0; 4],
+            velocity: [0.0, 0.0],
         };
-        let passes = doll_proj_passes(948, 15, &d, &env, &cx);
+        let passes = doll_proj_passes(948, 15, &d, &env, &cx, &no_chain_sheets);
         // dist 60 → num4 = 56 + 5 = 61 → links at x 100, 90, …, 40 (7) + base.
         assert_eq!(passes.len(), 8, "7 chain links + base sprite");
         let x_uv = |p: &LayerSprite| -> f32 { p.uv[0] * 1024.0 };
@@ -5667,7 +6487,7 @@ mod tests {
         // Within 4 px: vector = 0, yet ONE link still draws at the centre,
         // rotated `ToRotation(0) + PI/2 = PI/2`, white Chain43.
         let near = DollProjDraw { center: [42.0, 40.0], ..d };
-        let passes = doll_proj_passes(948, 15, &near, &env, &cx);
+        let passes = doll_proj_passes(948, 15, &near, &env, &cx, &no_chain_sheets);
         assert_eq!(passes.len(), 2, "one chain link + base sprite within 4 px");
         assert!((passes[0].rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert_eq!(passes[0].size, [8.0, 10.0]);
@@ -5702,8 +6522,9 @@ mod tests {
                 draw_layer: 7,
                 frame,
                 ai: [0.0; 4],
+                velocity: [0.0, 0.0],
             };
-            let passes = doll_proj_passes(kind, 75, &d, &env, &cx);
+            let passes = doll_proj_passes(kind, 75, &d, &env, &cx, &no_chain_sheets);
             assert_eq!(passes.len(), 2, "kind {kind}: base + glow");
             let fh = sheet_h / frames as f32;
             let sy = frame as f32 * fh;
@@ -5719,5 +6540,320 @@ mod tests {
                 );
             }
         }
+    }
+
+    // -- AUDIT-5 C0462..C0468 ------------------------------------------------
+
+    #[test]
+    fn a5_c0462_collect_te_points_walks_entities_in_row_major_order() {
+        // AUDIT-5 C0462/C0463: the Part1 points come from the placed tile
+        // entities (the C# `TileEntityType<T>.Find` book) instead of a second
+        // full view-cell scan with five HashSets. Row-major (y, x) order is
+        // the old first-seen scan order.
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let mut w = World::new("te-order".into(), 60, 60);
+        let place = |w: &mut World, x: i32, y: i32, tile_kind: u16, kind: TeKind, fx: i16, fy: i16| {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile { kind: tile_kind, frame_x: fx, frame_y: fy, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tile_entities.place_unchecked(kind, x as i16, y as i16);
+        };
+        // Deliberately placed out of row-major order.
+        place(&mut w, 20, 10, 470, TeKind::DisplayDoll, 0, 0);
+        place(&mut w, 12, 14, 395, TeKind::ItemFrame, 0, 0);
+        place(&mut w, 5, 14, 520, TeKind::FoodPlatter, 0, 0);
+        place(&mut w, 8, 12, 471, TeKind::WeaponsRack, 0, 0);
+        place(&mut w, 30, 40, 475, TeKind::HatRack, 0, 0); // outside the view rect
+        // A dead-cells jar entity and an entity without an active tile anchor.
+        w.tile_entities.place_unchecked(TeKind::DeadCellsDisplayJar, 3, 10);
+        w.tile_entities.place_unchecked(TeKind::ItemFrame, 40, 12);
+        let got = collect_te_points(&w, 0, 50, 0, 30);
+        assert_eq!(
+            got,
+            vec![
+                (TeKind::DisplayDoll, 20, 10),
+                (TeKind::WeaponsRack, 8, 12),
+                (TeKind::FoodPlatter, 5, 14),
+                (TeKind::ItemFrame, 12, 14),
+            ],
+            "row-major first-seen order over live furniture entities"
+        );
+        // A lower-right frame cell of the item frame resolves onto the same
+        // anchor (the C# `_specialPositions` dictionary dedupe): still one point.
+        let i = w.index(13, 15);
+        w.tiles[i] = Tile { kind: 395, frame_x: 18, frame_y: 18, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert_eq!(collect_te_points(&w, 0, 50, 0, 30), got);
+    }
+
+    #[test]
+    fn a5_c0463_collect_te_points_has_no_per_cell_view_scan() {
+        // Source guard: no `[HashSet; 5]` and no double `for ty` / `for tx`
+        // scan over the view cells in the live Part1 collection.
+        let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/te_furniture.rs"));
+        let code = &src[..src.find("#[cfg(test)]").expect("the test module")];
+        let body = code
+            .split("pub(crate) fn collect_te_points(")
+            .nth(1)
+            .and_then(|s| s.split("\n}").next())
+            .expect("collect_te_points body");
+        assert!(!body.contains("HashSet"), "no per-kind hash sets");
+        assert!(!body.contains("for ty in"), "no view-cell scan");
+        assert!(body.contains("tile_entities.entities()"), "walks the TE book");
+        assert!(!code.contains("use std::collections::HashSet"), "import removed");
+    }
+
+    #[test]
+    fn a5_c0464_glow_mask_name_is_stack_formatted_and_icons_do_not_allocate() {
+        // AUDIT-5 C0464: `Glow_{id}` is written into a stack buffer instead of
+        // `format!` per icon per frame.
+        let mut buf = [0u8; 16];
+        assert_eq!(glow_mask_name(372, &mut buf), Some("Glow_372"));
+        assert_eq!(glow_mask_name(0, &mut buf), Some("Glow_0"));
+        assert_eq!(glow_mask_name(9, &mut buf), Some("Glow_9"));
+        assert_eq!(glow_mask_name(-32768, &mut buf), Some("Glow_-32768"));
+        let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/te_furniture.rs"));
+        let code = &src[..src.find("#[cfg(test)]").expect("the test module")];
+        assert!(!code.contains("format!(\"Glow_"), "no glow name heap String");
+        assert!(code.contains("glow_mask_name(def.glow_mask"), "icon tails use the stack name");
+    }
+
+    #[test]
+    fn a5_c0465_doll_preview_color_has_missing_get_alpha_arms() {
+        // Projectile.GetAlpha arms missing from the preview colour port:
+        // 611 (:80854), 913 (:80761), 933/1001/1100 (:80726+tail), 948
+        // (:80822), 342 (:80830), 636 (:80834), 707 (:80903), 546/553
+        // (:80920/:80924), 554 (:80874), 1024 (:80999), 431/432 (:81185),
+        // 130 (:81393), 912 (:80785).
+        let (w, _) = te_world(470, TeKind::DisplayDoll, 0);
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let cx = draw_ctx(&w, &l, &a, &light, &st);
+        let env = doll_env(1);
+        let d0 = DollProjDraw {
+            center: [178.0, 337.0],
+            rotation: 0.0,
+            scale: 1.0,
+            alpha: 0,
+            sprite_direction: 1,
+            draw_layer: 0,
+            frame: 0,
+            ai: [0.0; 4],
+            velocity: [0.0, 0.0],
+        };
+        let full = DollProjDraw { alpha: 255, ..d0 };
+        // 611 (Solar Eruption): constant (255,255,255,200) even at alpha 255
+        // (SetDefaults alpha = 255 made the generic fade fully transparent).
+        assert_eq!(doll_preview_color(611, &full, &env, &cx), [255, 255, 255, 200]);
+        assert_eq!(doll_preview_color(611, &d0, &env, &cx), [255, 255, 255, 200]);
+        // Self-lit constants.
+        assert_eq!(doll_preview_color(130, &full, &env, &cx), [255, 255, 255, 175]);
+        assert_eq!(doll_preview_color(546, &full, &env, &cx), [255, 200, 255, 200]);
+        assert_eq!(doll_preview_color(553, &full, &env, &cx), [255, 255, 200, 200]);
+        assert_eq!(doll_preview_color(554, &full, &env, &cx), [200, 200, 200, 200]);
+        assert_eq!(doll_preview_color(948, &full, &env, &cx), [255, 255, 255, 255]);
+        let d64 = DollProjDraw { alpha: 64, ..d0 };
+        let fade = 191.0f32 / 255.0;
+        let white = (255.0 * fade) as u8;
+        // Color.White * Opacity (all four channels).
+        assert_eq!(doll_preview_color(913, &d64, &env, &cx), [white, white, white, white]);
+        assert_eq!(doll_preview_color(1024, &d64, &env, &cx), [white, white, white, white]);
+        // 933/1100: White * Opacity assigned to newColor, then the generic
+        // tail multiplies RGB by Opacity again; A = newColor.A - alpha.
+        let r = (white as f32 * fade) as u8;
+        let want_a = (i32::from(white) - 64).clamp(0, 255) as u8;
+        assert_eq!(doll_preview_color(933, &d64, &env, &cx), [r, r, r, want_a]);
+        assert_eq!(doll_preview_color(1100, &d64, &env, &cx), [r, r, r, want_a]);
+        // 707 group: (255 - alpha) grey with A = 255 - alpha.
+        assert_eq!(doll_preview_color(707, &d64, &env, &cx), [191, 191, 191, 191]);
+        // 636: (255 - alpha) RGB, A = 64 - alpha / 4.
+        assert_eq!(doll_preview_color(636, &d64, &env, &cx), [191, 191, 191, 64 - 64 / 4]);
+        // 431/432: (250,250,250,255 - alpha).
+        assert_eq!(doll_preview_color(432, &d64, &env, &cx), [250, 250, 250, 191]);
+        // 342: Lerp(light, White, 0.75) * Opacity.
+        let lc = tile_light_bytes(cx.style, cx.light, cx.anim_time, 11, 21);
+        let lw = [
+            (lc[0] as f32 + (255.0 - lc[0] as f32) * 0.75) as u8,
+            (lc[1] as f32 + (255.0 - lc[1] as f32) * 0.75) as u8,
+            (lc[2] as f32 + (255.0 - lc[2] as f32) * 0.75) as u8,
+        ];
+        assert_eq!(
+            doll_preview_color(342, &d64, &env, &cx),
+            [
+                (lw[0] as f32 * fade) as u8,
+                (lw[1] as f32 * fade) as u8,
+                (lw[2] as f32 * fade) as u8,
+                (255.0 * fade) as u8,
+            ]
+        );
+        // 912: Lerp(newColor, White, 0.25), A = 255.
+        let lw25 = [
+            (lc[0] as f32 + (255.0 - lc[0] as f32) * 0.25) as u8,
+            (lc[1] as f32 + (255.0 - lc[1] as f32) * 0.25) as u8,
+            (lc[2] as f32 + (255.0 - lc[2] as f32) * 0.25) as u8,
+        ];
+        assert_eq!(doll_preview_color(912, &d0, &env, &cx), [lw25[0], lw25[1], lw25[2], 255]);
+    }
+
+    #[test]
+    fn a5_c0466_doll_spear_preview_uses_the_corner_pivot() {
+        // Main.cs:35480-35484 -> DrawProj_Spear (Main.cs:36168-36243):
+        // owner facing right -> FlipHorizontally + origin (Width, 0);
+        // facing left -> no flip + origin (0, 0).
+        let l = Lookups::default();
+        let env_r = doll_env(1);
+        let env_l = doll_env(-1);
+        let defs = doll_preview_defaults(46).expect("Dark Lance 46 defaults");
+        assert_eq!(defs.ai_style, 19);
+        let d_r = ai_display_doll(46, &defs, &env_r, &use1(), 10.0, 1.0).unwrap();
+        let d_l = ai_display_doll(46, &defs, &env_l, &use1(), 10.0, 1.0).unwrap();
+        let base = ([0.0, 0.0, 0.1, 0.1], 40.0, 28.0);
+        let p = doll_proj_pose(46, 19, &d_r, &env_r, &l, base);
+        assert_eq!(p.origin, [40.0, 0.0], "facing right: (Width, 0)");
+        assert!(p.flip, "facing right flips horizontally");
+        assert_eq!(p.center, d_r.center);
+        assert!(
+            (p.rotation - (std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4
+                - std::f32::consts::FRAC_PI_2)).abs() < 1e-5,
+            "rotation stays AI_DisplayDoll case 19's PI/4: {}",
+            p.rotation
+        );
+        let p = doll_proj_pose(46, 19, &d_l, &env_l, &l, base);
+        assert_eq!(p.origin, [0.0, 0.0], "facing left: corner (0, 0)");
+        assert!(!p.flip);
+        assert!(
+            (p.rotation - (std::f32::consts::PI + std::f32::consts::FRAC_PI_2
+                + std::f32::consts::FRAC_PI_4)).abs() < 1e-5,
+            "left-facing spear rotation: {}",
+            p.rotation
+        );
+    }
+
+    #[test]
+    fn a5_c0467_doll_chain_previews_draw_links_before_the_base_sprite() {
+        // Main.cs:29785-30346: Anchor 383 (Chain34), Chain Knife 273 (Chain23),
+        // Chain Guillotines 481 (Chain40, 3 links on the doll), Golem Fist 262
+        // (Chain22), KO Cannon 271 (Chain18) and the aiStyle-13 `Chain` walk.
+        let (w, _) = te_world(470, TeKind::DisplayDoll, 0);
+        let mut l = Lookups::default();
+        l.atlas_size = (1024, 1024);
+        for kind in [383u16, 273, 481, 262, 271, 23] {
+            l.proj_sheets.insert(
+                kind,
+                SheetRect { x: 0, y: 0, width: 20, height: 20, plain_frame: (0, 0) },
+            );
+        }
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let cx = draw_ctx(&w, &l, &a, &light, &st);
+        let mut env = doll_env(1);
+        env.arm_position = [176.0, 341.0];
+        let sheets: Vec<(&str, [f32; 4], f32, f32)> = vec![
+            ("Chain34", [0.5, 0.0, 0.5 + 16.0 / 1024.0, 16.0 / 1024.0], 16.0, 16.0),
+            ("Chain23", [0.4, 0.0, 0.4 + 12.0 / 1024.0, 10.0 / 1024.0], 12.0, 10.0),
+            ("Chain40", [0.3, 0.0, 0.3 + 14.0 / 1024.0, 14.0 / 1024.0], 14.0, 14.0),
+            ("Chain22", [0.2, 0.0, 0.2 + 12.0 / 1024.0, 12.0 / 1024.0], 12.0, 12.0),
+            ("Chain18", [0.1, 0.0, 0.1 + 12.0 / 1024.0, 12.0 / 1024.0], 12.0, 12.0),
+            ("Chain", [0.0, 0.0, 10.0 / 1024.0, 10.0 / 1024.0], 10.0, 10.0),
+        ];
+        let sheet = |name: &str| -> Option<([f32; 4], f32, f32)> {
+            sheets.iter().find(|s| s.0 == name).map(|s| (s.1, s.2, s.3))
+        };
+        let d = DollProjDraw {
+            center: [100.0, 100.0],
+            rotation: 0.0,
+            scale: 1.0,
+            alpha: 0,
+            sprite_direction: 1,
+            draw_layer: 7,
+            frame: 0,
+            ai: [0.0; 4],
+            velocity: [1.0, 0.0],
+        };
+        // 383 Anchor: Chain34 links before the base sprite.
+        let passes = doll_proj_passes(383, 3, &d, &env, &cx, &sheet);
+        assert!(passes.len() > 2, "383 draws chain links + base, got {}", passes.len());
+        assert_eq!(passes.last().unwrap().size, [20.0, 20.0], "base sprite last");
+        for p in &passes[..passes.len() - 1] {
+            assert_eq!(p.size, [16.0, 16.0], "Chain34 link size");
+            assert!((p.uv[0] - 0.5).abs() < 1e-6, "Chain34 uv");
+        }
+        // 273 Chain Knife: Chain23, target GetArmPosition, min 10 px.
+        let passes = doll_proj_passes(273, 13, &d, &env, &cx, &sheet);
+        assert!(passes.len() > 2, "273 draws Chain23 links + base");
+        assert_eq!(passes.last().unwrap().size, [20.0, 20.0]);
+        for p in &passes[..passes.len() - 1] {
+            assert_eq!(p.size, [12.0, 10.0], "Chain23 link size");
+        }
+        // 481 Chain Guillotines: flag limits the Chain40 walk to 3 links.
+        let passes = doll_proj_passes(481, 13, &d, &env, &cx, &sheet);
+        assert_eq!(passes.len(), 4, "481: 3 Chain40 links + base sprite");
+        for p in &passes[..3] {
+            assert_eq!(p.size, [14.0, 14.0], "Chain40 link size");
+        }
+        // 262 / 271 / aiStyle-13 23: each walks its own sheet.
+        let passes = doll_proj_passes(262, 13, &d, &env, &cx, &sheet);
+        assert!(passes.len() > 2);
+        assert!((passes[0].uv[0] - 0.2).abs() < 1e-6, "262 Chain22");
+        let passes = doll_proj_passes(271, 13, &d, &env, &cx, &sheet);
+        assert!(passes.len() > 2);
+        assert!((passes[0].uv[0] - 0.1).abs() < 1e-6, "271 Chain18");
+        let defs23 = doll_preview_defaults(23).expect("Harpoon 23 defaults");
+        assert_eq!(defs23.ai_style, 13);
+        let passes = doll_proj_passes(23, 13, &d, &env, &cx, &sheet);
+        assert!(passes.len() > 2);
+        assert!(passes[0].uv[0].abs() < 1e-6, "aiStyle-13 Chain");
+        // Without a sheet resolver the chain arms add nothing (base only).
+        let passes = doll_proj_passes(383, 3, &d, &env, &cx, &no_chain_sheets);
+        assert_eq!(passes.len(), 1, "no Chain34 sheet -> base sprite only");
+    }
+
+    #[test]
+    fn a5_c0468_doll_held_item_light_matches_item_check_emitter() {
+        // TEDisplayDoll.cs:458-460: `ItemCheck_EmitHeldItemLight(item)` after
+        // the synthetic player reset — a doll holding a torch emits its light.
+        let (mut w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let equip: [Option<TeItem>; 9] = Default::default();
+        let dye: [Option<TeItem>; 9] = Default::default();
+        let Some(e) = w.tile_entities.get_at_mut(10, 20) else {
+            panic!("the placed display doll");
+        };
+        e.data = TeData::DisplayDoll {
+            equip,
+            dye,
+            misc: Some(item(8)), // Torch
+            pose: 0,
+        };
+        let mut l = Lookups::default();
+        l.atlas_size = (1024, 1024);
+        l.item_icons.insert(
+            8,
+            SheetRect { x: 0, y: 0, width: 16, height: 16, plain_frame: (0, 0) },
+        );
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let params = tr_core::lighting::LightParams {
+            sky: [1.0; 3],
+            mouse_text_color: 255,
+            ..Default::default()
+        };
+        let zones = tr_core::scene::Zones::default();
+        {
+            let cx = draw_ctx(&w, &l, &a, &light, &st);
+            let lights = doll_held_lights(&cx, zones, &params);
+            assert!(!lights.is_empty(), "a torch-holding doll emits light");
+            assert!(lights.iter().all(|&(_, _, rgb)| rgb.iter().any(|&c| c > 0.0)));
+        }
+        // An empty-handed doll emits nothing.
+        let Some(e) = w.tile_entities.get_at_mut(10, 20) else {
+            panic!("the placed display doll");
+        };
+        e.data = TeData::DisplayDoll { equip, dye, misc: None, pose: 0 };
+        let cx = draw_ctx(&w, &l, &a, &light, &st);
+        assert!(doll_held_lights(&cx, zones, &params).is_empty());
     }
 }

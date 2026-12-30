@@ -234,11 +234,11 @@ fn sky_dragons_fury(p: &mut Projectile) -> bool {
 
 /// The tile-collide movement — the `HandleMovement` port for the two
 /// aiStyle-1 shots (`Projectile.cs:17602-17915` dry `TileCollision` sweep /
-/// short arm + `SlopeCollision`, then the default arm `:19869-19873`
-/// `position += velocity; Kill();` and the trailing `UpdatePosition`
-/// `:19878`/`:20460-20467`). Both kinds keep `tileCollide = true` and
-/// `correctSlopeCollision = false`; 706 narrows to the 10×10 collision box
-/// (`:19967-19971`), 709 (7×7) keeps its row box.
+/// short arm + `SlopeCollision`, the `:17626-17713` wet arm, then the default
+/// arm `:19869-19873` `position += velocity; Kill();` and the trailing
+/// `UpdatePosition` `:19878`/`:20460-20467`). Both kinds keep
+/// `tileCollide = true` and `correctSlopeCollision = false`; 706 narrows to
+/// the 10×10 collision box (`:19967-19971`), 709 (7×7) keeps its row box.
 fn move_only(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
@@ -256,9 +256,84 @@ fn move_only(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     let mut position = p.pos;
     let mut vector = Vec2::new(position.x + off_x, position.y + off_y);
     let mut velocity = p.vel;
+    let mut flag = false;
+    // C0410 — `:17626-17713`: C# chooses the wet arm from the fresh post-AI
+    // `wet` the wet block (`:16807`/`:16925-16934`) writes BEFORE
+    // `HandleMovement` (`:17025`). The pool's `wet_block` runs after the
+    // fused AI arm, so `p.wet` is the previous tick's probe — consult the
+    // fresh probe instead (same gates as `wet_block`, `fresh_wet_factor`).
+    if let Some(f) = crate::projectile_wet::fresh_wet_factor(p, world) {
+        let before = velocity;
+        // `:17628-17668` — full-velocity `TileCollision` on the probe box,
+        // then `wetVelocity = velocity * f` with the changed-axis restore.
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let mut wet_velocity = velocity * f;
+        if velocity.x != before.x {
+            wet_velocity.x = velocity.x;
+        }
+        if velocity.y != before.y {
+            wet_velocity.y = velocity.y;
+        }
+        // `:17670-17712` — the wet slope post-pass (`!correctSlopeCollision`,
+        // both slice kinds). Re-positions the probe box and rewrites the
+        // post-collision velocity; the slope snap sets `flag`.
+        if !crate::projectile_wet::correct_slope_collision(p.kind) {
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                cw,
+                ch,
+                true,
+            );
+            let offset = position - vector;
+            let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            if new_vector.x != vector.x
+                || new_vector.y != vector.y
+                || new_vel.x != velocity.x
+                || new_vel.y != velocity.y
+            {
+                flag = true;
+            }
+            vector = new_vector;
+            position = vector + offset;
+            velocity = new_vel;
+        }
+        // `:17912-17915`.
+        if velocity != last {
+            flag = true;
+        }
+        p.vel = velocity;
+        if flag {
+            // `:17964` — blocked-move cut roll.
+            let _ = rng.next_range(0, 3);
+            // `:19869-19873` — `position += velocity; Kill();`.
+            position += velocity;
+            p.pos = position;
+            p.kill_time_left = p.time_left;
+            p.active = false;
+            p.time_left = 0;
+            // `:20460-20462` — `if (wet) position += wetVelocity;`.
+            p.pos += wet_velocity;
+        } else {
+            p.pos = position;
+            // `:20460-20462` — wet integrate is `wetVelocity`, not `velocity`.
+            p.pos += wet_velocity;
+        }
+        return;
+    }
     // `:17716-17724` — `num2 = Clamp(Min(colWidth, colHeight), 3, 16)`.
     let num2 = cw.min(ch).clamp(3.0, 16.0);
-    let mut flag = false;
     if velocity.length() > num2 {
         // `:17725-17861` — the hoik sub-step sweep (<= num2 px steps), each
         // step followed by `SlopeCollision` (`:17759-17801`), then the
@@ -403,14 +478,12 @@ fn move_only(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
-        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-        p.pos += wet_disp;
+        // `:20464-20466` — dry `UpdatePosition`: `position += velocity`.
+        p.pos += velocity;
     } else {
         p.pos = position;
-        // `:20460-20467` — `UpdatePosition`: `wet ? position += wetVelocity :
-        // position += velocity`.
-        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-        p.pos += wet_disp;
+        // `:20464-20466` — dry `UpdatePosition`: `position += velocity`.
+        p.pos += velocity;
     }
 }
 
@@ -823,12 +896,14 @@ mod tests {
         assert!(!p.active, "tick 1 reads the spawn wet and kills (`:56724-56727`)");
         assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
         assert_eq!(p.local_ai[1], 0.0, "the play arm never ran (early return)");
-        // `wet` stays true: Update still calls HandleMovement (`:17025`), whose
-        // wet arm (`:17656-17660`) integrates `wetVelocity = velocity * 0.5`.
+        // `wet` stays true in the slot (Update still calls HandleMovement
+        // `:17025`), but the C# wet block runs BEFORE HandleMovement on this
+        // tick (`:16807`/`:16927-16934`): the dry world probe clears the wet
+        // flag, so the dry arm integrates the full `velocity` (`:20464-20466`).
         assert_eq!(
             p.pos,
-            before + p.vel * 0.5,
-            "HandleMovement still integrates the wet drag on the dying tick (`:17025`)"
+            before + p.vel,
+            "fresh dry probe clears wet before HandleMovement; dry integrate adds velocity"
         );
         assert_eq!(p.vel, Vec2::new(8.0, 0.0), "the wet arm keeps the full velocity");
         // A later tick does not re-read the stale spawn flag: the latch owns
@@ -839,5 +914,87 @@ mod tests {
         step(&mut q, &w, &mut rng);
         assert!(q.active, "not the first tick: only the pre-move latch is read");
         assert!(!q.wet_latch, "dry world probe latches false");
+    }
+
+    /// C0410 — `Projectile.cs:17626-17713` + `:16807`/`:16925-16934`:
+    /// `HandleMovement` picks the wet arm from the fresh post-AI probe, not
+    /// the previous tick's `p.wet`. Entry tick (`p.wet == false`, fresh probe
+    /// wet): wet drag ×0.5 integrates `wetVelocity` = 4, p.vel stays 8.
+    /// Stale `p.wet == true` with a dry probe: the dry arm integrates the
+    /// full velocity (`:20464-20466`), no `wet_velocity_mut` re-run.
+    /// While wet with a wall: one `TileCollision` clip (4 px residual), the
+    /// blocked-axis drag restore keeps `wetVelocity.x = 4`, so the death tick
+    /// advances 4 + 4 = 8 px (not the double-pass 4 + 2).
+    #[test]
+    fn a5_c0410_phoenix_uses_fresh_wet_probe_in_handle_movement() {
+        // Entry tick: water covers the 66x66 box (tiles 100..104, 50..54),
+        // p.wet is false (pool wet_block runs after the AI arm).
+        let mut w = world();
+        for tx in 100..=104 {
+            for ty in 50..=54 {
+                let i = w.index(tx, ty);
+                w.tiles[i] = Tile { liquid: 255, ..Default::default() };
+            }
+        }
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let mut p = proj(PHANTOM_PHOENIX);
+        p.wet = false;
+        let before = p.pos;
+        step(&mut p, &w, &mut rng);
+        assert_eq!(
+            p.pos,
+            before + Vec2::new(4.0, 0.0),
+            "entry tick wet arm integrates wetVelocity = 8 * 0.5 (`:17660`)"
+        );
+        assert_eq!(p.vel, Vec2::new(8.0, 0.0), "wet arm keeps the full velocity");
+        assert!(p.wet_latch, "the pre-move probe latched wet");
+
+        // Stale p.wet == true, fresh probe dry: dry UpdatePosition integrates
+        // velocity (8), not a second wet_drag (4).
+        let dry = world();
+        let mut stale = proj(PHANTOM_PHOENIX);
+        stale.wet = true; // stale field, fresh probe dry
+        stale.wet_latch = false;
+        stale.local_ai[1] = 1.0; // past the wet-kill read
+        let before_s = stale.pos;
+        step(&mut stale, &dry, &mut rng);
+        assert_eq!(
+            stale.pos,
+            before_s + stale.vel,
+            "fresh dry probe: dry arm integrates velocity (`:20464-20466`)"
+        );
+
+        // While wet with the c18089 wall: box x 1618..1628, wall at x 1632
+        // clips the 8 px step to a 4 px residual. The wet arm's changed-axis
+        // restore keeps wetVelocity.x = 4, so the blocked death tick advances
+        // 4 (position += velocity) + 4 (wetVelocity) = 8 (old double pass:
+        // 4 + 2). p.wet is stale false here: the fresh probe must select wet.
+        let mut ww = world();
+        for tx in 100..=104 {
+            for ty in 50..=54 {
+                let i = ww.index(tx, ty);
+                ww.tiles[i] = Tile { liquid: 255, ..Default::default() };
+            }
+        }
+        for ty in [51i32, 52] {
+            let i = ww.index(102, ty);
+            ww.tiles[i] = Tile { kind: 1, ..Default::default() };
+            ww.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut walled = proj(PHANTOM_PHOENIX);
+        walled.pos.x = 100.0 * 16.0 - 10.0;
+        let before_w = walled.pos;
+        step(&mut walled, &ww, &mut rng);
+        assert!(!walled.active, "the blocked default arm kills (`:19872`)");
+        assert!(
+            (walled.vel.x - 4.0).abs() < 1e-3,
+            "one TileCollision clip to the 4 px residual: {}",
+            walled.vel.x
+        );
+        assert!(
+            ((walled.pos.x - before_w.x) - 8.0).abs() < 1e-3,
+            "blocked wet death tick: 4 residual + 4 wetVelocity (not 4 + 2): moved {}",
+            walled.pos.x - before_w.x
+        );
     }
 }

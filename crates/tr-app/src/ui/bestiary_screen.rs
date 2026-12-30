@@ -79,7 +79,7 @@ pub struct BestiaryLatch {
 impl BestiaryLatch {
     /// `lastDown.ContainsPoint(MousePosition)` (`UIElement.cs:360-363`).
     pub fn contains(&self, mouse: Vec2) -> bool {
-        super::in_rect(mouse, self.rect)
+        crate::ui::in_rect(mouse, self.rect)
     }
 }
 
@@ -524,16 +524,19 @@ pub fn search_pieces(bar: [f32; 4]) -> (/*button*/ [f32; 4], /*box*/ [f32; 4], /
 
 /// The `UIText` label child of a top-strip sort/filter `UIImageButton`
 /// (`UIBestiaryTest.cs:273-281`/`:293-301`): `Left 34`, `Top 2`, `VAlign 0.5`,
-/// `TextOrigin 0`, scale 0.8. Its width is the text's `MinWidth` clamped to
-/// the button width (`UIElement.cs:321`, `UIText.cs:189`), its height
-/// `MinHeight = 16 * 0.8` (`:190`). `GetElementAt` returns this child over
-/// the label, so the press latches its rect, not the whole button (A08-0281).
+/// `TextOrigin 0`, scale 0.8. Its width is the text's `MinWidth`
+/// (`UIElement.cs:321`, `UIText.cs:189`; `Width = 0`, `MaxWidth = Fill`):
+/// `MathHelper.Clamp` applies the `MinWidth` last, so a text wider than the
+/// button stays at `text_w` and overhangs the 114 px button. Its height
+/// `MinHeight = 16 * 0.8` (`:190`). `GetElementAt` returns this child only
+/// after its parent button contains the point (`UIElement.cs:330-345`), so
+/// the press latches its rect only inside the button (A08-0281, A5-C0108).
 pub fn button_label_rect(button: [f32; 4], text_w: f32) -> [f32; 4] {
     let h = 16.0 * 0.8;
     [
         button[0] + 34.0,
         button[1] + 2.0 + (button[3] - h) * 0.5,
-        text_w.min(button[2]),
+        text_w,
         h,
     ]
 }
@@ -604,7 +607,7 @@ pub fn options_container_rect(screen: Vec2, options: OptionsGrid) -> Option<[f32
 /// is swallowed and nothing happens (`Click_CloseSortingGrid`'s
 /// `evt.Target == this._sortingGrid` fails, `UIBestiaryTest.cs:450-456`). K6-6.
 pub fn options_container_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> bool {
-    options_container_rect(screen, options).is_some_and(|c| super::in_rect(mouse, c))
+    options_container_rect(screen, options).is_some_and(|c| crate::ui::in_rect(mouse, c))
 }
 
 /// The option-grid panel click target — a press anywhere in the bestiary
@@ -618,7 +621,7 @@ pub fn options_panel_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> boo
         return false;
     };
     let space = layout::bestiary_space(&layout::panel_rect(screen));
-    super::in_rect(mouse, space) && !super::in_rect(mouse, container)
+    crate::ui::in_rect(mouse, space) && !crate::ui::in_rect(mouse, container)
 }
 
 /// The sort step under the cursor, as its STEP index (`ClickOption`'s
@@ -626,7 +629,7 @@ pub fn options_panel_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> boo
 pub fn sort_step_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
     let container = sort_grid_rect(screen);
     visible_sort_steps().into_iter().enumerate().find_map(|(n, step)| {
-        super::in_rect(mouse, layout::sort_button_rect(container, n)).then_some(step)
+        crate::ui::in_rect(mouse, layout::sort_button_rect(container, n)).then_some(step)
     })
 }
 
@@ -638,7 +641,7 @@ pub fn sort_step_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
 /// `app/clicks.rs` calls this snapshot helper for filter clicks (c2419).
 pub fn filter_at_cursor_cached(screen: Vec2, mouse: Vec2, ui: &BestiaryUi) -> Option<usize> {
     (0..bf::FILTER_COUNT).find(|&i| {
-        super::in_rect(mouse, filter_button_rect(screen, i)) && ui.filter_available(i)
+        crate::ui::in_rect(mouse, filter_button_rect(screen, i)) && ui.filter_available(i)
     })
 }
 
@@ -648,7 +651,7 @@ pub fn filter_at_cursor_cached(screen: Vec2, mouse: Vec2, ui: &BestiaryUi) -> Op
 /// (`GroupOptionButton.cs:253-257`) — only the available ones carry
 /// `OnLeftClick += ClickOption`. c0600/c0601.
 pub fn filter_button_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
-    (0..bf::FILTER_COUNT).find(|&i| super::in_rect(mouse, filter_button_rect(screen, i)))
+    (0..bf::FILTER_COUNT).find(|&i| crate::ui::in_rect(mouse, filter_button_rect(screen, i)))
 }
 
 /// The sort step button's `UIText` title child (`GroupOptionButton.cs:136-145`
@@ -717,38 +720,41 @@ pub fn left_latch_at(
     // elsewhere in the box.
     let bar = search_bar_rect(screen);
     let (magnifier, box_rect, cancel) = search_pieces(bar);
-    if super::in_rect(mouse, cancel) {
+    if crate::ui::in_rect(mouse, cancel) {
         return latch(BestiaryClick::SearchCancel, cancel);
     }
-    if super::in_rect(mouse, box_rect) {
+    if crate::ui::in_rect(mouse, box_rect) {
         return latch(BestiaryClick::SearchArea, box_rect);
     }
-    if super::in_rect(mouse, magnifier) {
+    if crate::ui::in_rect(mouse, magnifier) {
         return latch(BestiaryClick::SearchArea, magnifier);
     }
     // The sort/filter `UIImageButton`s' label `UIText` children (`:273-301`)
-    // sit on top of their buttons; the sort button is appended after the
-    // filter button, so it wins where an over-long label overhangs.
+    // sit on top of their buttons, but `GetElementAt` descends into a child
+    // only when the parent `ContainsPoint` succeeds (`UIElement.cs:330-345`):
+    // the label is a latch target only inside its own button, so an
+    // over-long label never steals the gap or the neighbouring button
+    // (A5-C0108/C0521). The sort button is appended after the filter button.
     let (sort, filter) = sort_filter_buttons_rects(screen);
     let sort_label = button_label_rect(sort, sort_label_w);
-    if super::in_rect(mouse, sort_label) {
+    if crate::ui::in_rect(mouse, sort) && crate::ui::in_rect(mouse, sort_label) {
         return latch(BestiaryClick::SortButton, sort_label);
     }
-    if super::in_rect(mouse, sort) {
+    if crate::ui::in_rect(mouse, sort) {
         return latch(BestiaryClick::SortButton, sort);
     }
     let filter_label = button_label_rect(filter, filter_label_w);
-    if super::in_rect(mouse, filter_label) {
+    if crate::ui::in_rect(mouse, filter) && crate::ui::in_rect(mouse, filter_label) {
         return latch(BestiaryClick::FilterButton, filter_label);
     }
-    if super::in_rect(mouse, filter) {
+    if crate::ui::in_rect(mouse, filter) {
         return latch(BestiaryClick::FilterButton, filter);
     }
     let (page_back, page_forward) = page_buttons_rects(screen);
-    if super::in_rect(mouse, page_back) {
+    if crate::ui::in_rect(mouse, page_back) {
         return latch(BestiaryClick::PageBack, page_back);
     }
-    if super::in_rect(mouse, page_forward) {
+    if crate::ui::in_rect(mouse, page_forward) {
         return latch(BestiaryClick::PageForward, page_forward);
     }
     // The attached option grid is appended last to the bestiary space, so it
@@ -761,10 +767,10 @@ pub fn left_latch_at(
                 for (n, step) in visible_sort_steps().into_iter().enumerate() {
                     let button = layout::sort_button_rect(container, n);
                     let title = sort_option_title_rect(button);
-                    if super::in_rect(mouse, title) {
+                    if crate::ui::in_rect(mouse, title) {
                         return latch(BestiaryClick::SortOption(step), title);
                     }
-                    if super::in_rect(mouse, button) {
+                    if crate::ui::in_rect(mouse, button) {
                         return latch(BestiaryClick::SortOption(step), button);
                     }
                 }
@@ -778,10 +784,10 @@ pub fn left_latch_at(
                     } else {
                         BestiaryClick::UnavailableFilter
                     };
-                    if super::in_rect(mouse, icon) {
+                    if crate::ui::in_rect(mouse, icon) {
                         return latch(target, icon);
                     }
-                    if super::in_rect(mouse, button) {
+                    if crate::ui::in_rect(mouse, button) {
                         return latch(target, button);
                     }
                 }
@@ -833,10 +839,10 @@ fn grid_slot_rect(screen: Vec2, slot: usize) -> Option<[f32; 4]> {
 pub fn right_latch_at(screen: Vec2, mouse: Vec2) -> Option<BestiaryLatch> {
     let bar = search_bar_rect(screen);
     let (_magnifier, box_rect, cancel) = search_pieces(bar);
-    if super::in_rect(mouse, cancel) {
+    if crate::ui::in_rect(mouse, cancel) {
         return Some(BestiaryLatch { target: BestiaryClick::SearchBox, rect: cancel });
     }
-    if super::in_rect(mouse, box_rect) {
+    if crate::ui::in_rect(mouse, box_rect) {
         return Some(BestiaryLatch { target: BestiaryClick::SearchBox, rect: box_rect });
     }
     None
@@ -851,7 +857,7 @@ pub fn right_latch_at(screen: Vec2, mouse: Vec2) -> Option<BestiaryLatch> {
 #[cfg(test)]
 pub fn filter_at_cursor(screen: Vec2, mouse: Vec2, tracker: &WorldBestiary) -> Option<usize> {
     (0..bf::FILTER_COUNT).find(|&i| {
-        super::in_rect(mouse, filter_button_rect(screen, i)) && bf::filter_available(i, tracker)
+        crate::ui::in_rect(mouse, filter_button_rect(screen, i)) && bf::filter_available(i, tracker)
     })
 }
 
@@ -1189,9 +1195,10 @@ mod tests {
         let (sort, filter) = sort_filter_buttons_rects(SCREEN);
         let label = button_label_rect(sort, 60.0);
         close(label, [sort[0] + 34.0, sort[1] + 9.6, 60.0, 12.8]);
-        // A label wider than the button clamps to the button width
-        // (`MaxWidth = Fill`, `UIElement.cs:321`).
-        assert_eq!(button_label_rect(sort, 200.0)[2], 114.0);
+        // A label wider than the button keeps its full text width: XNA
+        // `MathHelper.Clamp` applies `MinWidth` last when min > max
+        // (`UIElement.cs:321`, `UIText.cs:189`), so it overhangs.
+        assert_eq!(button_label_rect(sort, 200.0)[2], 200.0);
         let lbl_pt = Vec2::new(label[0] + 1.0, label[1] + 1.0);
         let body_pt = Vec2::new(sort[0] + 4.0, sort[1] + 4.0);
         let lbl_latch = left_latch_at(SCREEN, lbl_pt, &ui, 60.0, 0.0).unwrap();
@@ -1260,5 +1267,40 @@ mod tests {
         let ul = left_latch_at(SCREEN, ri_pt, &ui, 0.0, 0.0).unwrap();
         assert_eq!(ul.target, BestiaryClick::UnavailableFilter);
         assert_eq!(ul.rect, rare_icon);
+    }
+
+    /// A5-C0108/A5-C0521: the top-strip sort label is a `GetElementAt`
+    /// target only inside its parent `UIImageButton` (`UIElement.cs:330-345`),
+    /// so an over-long label does not latch SortButton over the 3 px gap or
+    /// the left part of the Filter button.
+    #[test]
+    fn a5_c0108_c0521_overflowing_sort_label_does_not_steal_filter_clicks() {
+        let _lang = lang_ready();
+        let ui = BestiaryUi::default();
+        let (sort, filter) = sort_filter_buttons_rects(SCREEN);
+        let sort_label = button_label_rect(sort, 120.0);
+        assert_eq!(sort_label[2], 120.0, "label width stays at the measured text width");
+        assert!(sort_label[0] + sort_label[2] > filter[0] + 20.0, "label overhangs onto Filter");
+        let y = sort[1] + 14.0;
+        let gap = Vec2::new(filter[0] - 1.0, y);
+        let on_filter = Vec2::new(filter[0] + 5.0, y);
+        assert!(crate::ui::in_rect(gap, sort_label), "gap is under the overflowing label");
+        assert!(crate::ui::in_rect(on_filter, sort_label), "sort label reaches Filter");
+        // The gap hits no element at all.
+        assert_eq!(left_latch_at(SCREEN, gap, &ui, 120.0, 0.0), None);
+        // The left strip of Filter latches the Filter button, not Sort.
+        let hit = left_latch_at(SCREEN, on_filter, &ui, 120.0, 0.0).unwrap();
+        assert_eq!(hit.target, BestiaryClick::FilterButton);
+        assert_eq!(hit.rect, filter);
+        // Inside the sort button the label child is still latched.
+        let in_sort = Vec2::new(sort[0] + 40.0, y);
+        let lbl = left_latch_at(SCREEN, in_sort, &ui, 120.0, 0.0).unwrap();
+        assert_eq!(lbl.target, BestiaryClick::SortButton);
+        assert_eq!(lbl.rect, sort_label);
+        // Filter's own overflowing label is likewise clipped to Filter.
+        let filter_label = button_label_rect(filter, 120.0);
+        let right_overhang = Vec2::new(filter[0] + filter[2] + 5.0, y);
+        assert!(crate::ui::in_rect(right_overhang, filter_label));
+        assert_eq!(left_latch_at(SCREEN, right_overhang, &ui, 0.0, 120.0), None);
     }
 }

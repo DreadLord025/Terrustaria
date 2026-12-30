@@ -97,6 +97,26 @@ fn reserved_elsewhere(
     }
 }
 
+/// C0132 — renumber a slot-keyed net table after the dense `app.items`
+/// compaction: `remap[old_slot]` is the new slot index, `-1` (or a key past
+/// the old pool) means the slot was removed and its entry is dropped.
+fn remap_slot_keys<K>(map: &mut std::collections::HashMap<i16, K>, remap: &[i16]) {
+    if map.is_empty() {
+        return;
+    }
+    let old = std::mem::take(map);
+    for (slot, value) in old {
+        let new_slot = if slot >= 0 {
+            remap.get(slot as usize).copied().unwrap_or(-1)
+        } else {
+            -1
+        };
+        if new_slot >= 0 {
+            map.insert(new_slot, value);
+        }
+    }
+}
+
 /// `PopupText.NewText(context, newItem, Player.Center, stack, noStack: false,
 /// longText: false)` (`PopupText.cs:194-393`) as `Player.GetItem`'s fill arms
 /// call it under `GetItemSettings.PickupItemFromWorld`
@@ -714,12 +734,18 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             }
             // Only the REQUESTED drops hide locally — a delayed/reserved drop
             // stays visible until its lock expires (the C# keeps it in
-            // `Main.item`; the grab gate just refuses it, S1-P-i51). Hide them
-            // IN PLACE as air tombstones: removing from the Vec would shift
-            // every later drop down and renumber the host-slot keys
-            // (`Main.item[400]` keeps fixed slots, `whoAmI == j`).
-            for &(i, _) in &asked {
+            // `Main.item`; the grab gate just refuses it, S1-P-i51). The host
+            // answers `151` with `ignoreClient = whoAmI` (`MessageBuffer.cs:1599`),
+            // so the picker must hide the slot itself; the client's `app.items`
+            // is a projection of `net_items`, so the hidden slot is removed
+            // from both (a later `net_items_dirty` rebuild must not resurrect
+            // the already-claimed drop).
+            for &(i, slot) in &asked {
                 app.items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                app.net_items.remove(&slot);
+                app.net_reserved.remove(&slot);
+                app.net_reserved_age.remove(&slot);
+                app.net_items_dirty = true;
             }
             // A09-0035 — the pull half of `GrabItems` (`Player.cs:35256-35306`)
             // for the drops the direct pass left lying in the world.
@@ -1587,6 +1613,19 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         // slice form per 379 - the C# scan (WorldItem.cs:790-847) runs inside
         // each drop's MoveInWorld on the LIVE velocities; the f47 whole-list
         // pre-pass is superseded).
+        // C0568 — `TryCombiningIntoNearbyItems` reads each drop's
+        // `playerIndexTheItemIsReservedFor` directly (`WorldItem.cs:167,413`);
+        // materialize the slot -> reservation table once per tick instead of
+        // allocating a Vec + n HashMap lookups on every drop. Neither `items`
+        // slots nor `net_reserved` change during this loop (compaction/remap
+        // happens after it).
+        let mut reserved_for: Vec<u8> = Vec::with_capacity(items.len());
+        for idx in 0..items.len() {
+            reserved_for.push(match app.net_reserved.get(&(idx as i16)) {
+                Some((who, _)) if *who != 255 => *who,
+                _ => 255,
+            });
+        }
         let mut i = 0;
         while i < items.len() {
             // `Main.item` visits fixed slots in ascending order; `TurnToAir`
@@ -1806,12 +1845,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // read the pre-move positions/velocities, and a drained source
                 // is air before its own update this tick.
                 items[i] = drop;
-                let reserved_for: Vec<u8> = (0..items.len())
-                    .map(|idx| match app.net_reserved.get(&(idx as i16)) {
-                        Some((who, _)) if *who != 255 => *who,
-                        _ => 255,
-                    })
-                    .collect();
                 let _ = crate::item::ItemDrop::combine_nearby(
                     items,
                     i,
@@ -2444,12 +2477,20 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         // only clears the slot; compact the tombstoned/air drops once here
         // preserving order (a mid-loop `swap_remove` moved the last drop into
         // the freed slot and re-processed it ahead of later drops).
+        //
+        // C0132 — the dense `Vec` index IS the host item slot (`net_reserved`
+        // / `net_reserved_age` / `net_items` / `22 ItemOwner` keys; see
+        // `push_world_drop`), so every compaction renumbers all later drops:
+        // the slot-keyed net tables must be renumbered with them, or a
+        // reservation lands on a foreign drop and the owner loses the item.
         if items.iter().any(|d| d.kind == 0 || d.count == 0) {
+            let old_len = items.len();
+            // A10-0038 — an `instanced` entry is the host's 54000-tick slot
+            // reservation tombstone (`WorldItem.MakeInstanced`): keep it until
+            // `net_tick` clears the hold and turns it into a plain air slot.
+            let keep = |d: &ItemDrop| d.instanced || (d.kind != 0 && d.count != 0);
             if !shimmer_due.is_empty() {
-                let removed: Vec<bool> = items
-                    .iter()
-                    .map(|d| d.kind == 0 || d.count == 0)
-                    .collect();
+                let removed: Vec<bool> = items.iter().map(|d| !keep(d)).collect();
                 for idx in shimmer_due.iter_mut() {
                     let old = *idx as usize;
                     if old < removed.len() {
@@ -2457,10 +2498,70 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     }
                 }
             }
-            // A10-0038 — an `instanced` entry is the host's 54000-tick slot
-            // reservation tombstone (`WorldItem.MakeInstanced`): keep it until
-            // `net_tick` clears the hold and turns it into a plain air slot.
+            // old slot index -> new slot index (-1 = slot removed).
+            let mut remap: Vec<i16> = Vec::with_capacity(old_len);
+            let mut next = 0i16;
+            for d in items.iter() {
+                if keep(d) {
+                    remap.push(next);
+                    next += 1;
+                } else {
+                    remap.push(-1);
+                }
+            }
             items.retain(|d| d.instanced || (d.kind != 0 && d.count != 0));
+            // Slot-keyed tables follow their drops to the new indices; entries
+            // of removed slots are dropped. The host's `net_item_last` is
+            // deliberately NOT remapped: the `21` diff keys on the same dense
+            // indices and sees the moved drops as changed slots (21 for each
+            // new index, 151 ItemDead for the vacated tail).
+            let old_reserved = app.net_reserved.clone();
+            remap_slot_keys(&mut app.net_reserved, &remap);
+            remap_slot_keys(&mut app.net_reserved_age, &remap);
+            remap_slot_keys(&mut app.net_items, &remap);
+            // Keep the clients' `22 ItemOwner` reservations aligned with the
+            // renumbered slots: announce every slot whose owner changed
+            // (`reserved_for = 255` clears a vacated slot).
+            if matches!(app.net, NetRole::Host(_)) {
+                let new_len = items.len();
+                for slot in 0..old_len.max(new_len) {
+                    let slot_i16 = slot as i16;
+                    let old_who = old_reserved
+                        .get(&slot_i16)
+                        .map(|&(who, _)| who)
+                        .unwrap_or(255);
+                    let new_entry = app.net_reserved.get(&slot_i16).copied();
+                    let new_who = new_entry.map(|(who, _)| who).unwrap_or(255);
+                    if old_who == new_who {
+                        continue;
+                    }
+                    let live = items
+                        .get(slot)
+                        .filter(|it| it.kind != 0 && it.count != 0);
+                    let (grab_delay_player, grab_delay, x, y) = match live {
+                        Some(it) => (
+                            it.grab_delay_player,
+                            it.grab_delay_time.max(0) as u32,
+                            it.pos.x,
+                            it.pos.y,
+                        ),
+                        None => (0, 0, 0.0, 0.0),
+                    };
+                    if let NetRole::Host(server) = &app.net {
+                        server.broadcast(&crate::net::S2c::ItemOwner(Box::new(
+                            crate::net::ItemOwner {
+                                slot: slot_i16,
+                                reserved_for: new_who,
+                                hold: new_entry.map(|(_, h)| h).unwrap_or(0),
+                                grab_delay_player,
+                                grab_delay,
+                                x,
+                                y,
+                            },
+                        )));
+                    }
+                }
+            }
         }
     });
     app.item_step.cap_backlog();
@@ -3581,10 +3682,45 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
     } else {
         app.inventory[app.selected]
     };
-    // The favorited guard: the hotbar arm's `:5142` gate already refused a
-    // favorited selected slot; the cursor stack cannot carry the flag (the
-    // port's slot-positional favourites, `App::favorite_slots`), so the
-    // `GetItem`-return half (`:5175-5183`) folds to "nothing to do".
+    // `Player.cs:5168-5179`: a favorited dropped stack is first handed to
+    // `GetItem(theItemWeDrop, ReturnItemFromSlot)` (it fills existing stacks
+    // and empty slots, carrying the favourite bit); for slot 58 the leftover
+    // goes back on the cursor and only a zero leftover sets `flag = true` to
+    // skip the world drop.
+    if cursor && app.mouse_favorited {
+        let favorite_slots = app.favorite_slots.clone();
+        let audio = &mut app.audio;
+        let rngs = &mut app.rngs;
+        let pending = crate::item::fill_pickup_with_sound(
+            &mut app.inventory,
+            &mut app.equip.coins,
+            &mut app.equip.ammo,
+            item.kind,
+            item.prefix,
+            item.count,
+            true,
+            |i| favorite_slots.contains(&i),
+            Some(&mut app.favorite_slots),
+            |is_coin| {
+                audio.play_pickup_sound(is_coin, rngs.stream(crate::app::RngKey::UpdatePlayers));
+            },
+        );
+        if pending == 0 {
+            // `:5171-5178`: the cursor takes the now-air return item and
+            // `flag = true` skips both the drop and the swing.
+            app.mouse_item = crate::item::EMPTY_SLOT;
+            app.mouse_favorited = false;
+            return;
+        }
+        // `:5173`: the leftover goes back on the cursor (`Main.mouseItem`)
+        // and is the stack that falls through to the drop below.
+        item.count = pending;
+        app.mouse_item = item;
+    }
+    // The hotbar arm's `:5142` gate already refused a favorited selected slot
+    // (`!inventory[selectedItem].favorited`), so the non-cursor guard keeps
+    // its old no-op shape; the cursor's favourite is `mouse_favorited`
+    // (handled above).
     if !cursor && app.is_favorite(slot) {
         return;
     }
@@ -3639,6 +3775,7 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
     // `:5200-5204` — the dropped slot airs out.
     if cursor {
         app.mouse_item = crate::item::EMPTY_SLOT;
+        app.mouse_favorited = false;
     } else {
         app.inventory[app.selected] = crate::item::EMPTY_SLOT;
     }
@@ -7984,5 +8121,254 @@ mod drop_witness_tests {
             expect,
             "the guide return chimes per accepted slot too"
         );
+    }
+
+    /// C0568 — `update_items` materializes the slot -> `reserved_for` table
+    /// once per tick before the physics loop (no per-drop Vec + n HashMap
+    /// lookups); `combine_nearby` reads the cached slice.
+    #[test]
+    fn a5_c0568_reserved_for_is_built_once_before_the_physics_loop() {
+        let src = include_str!("items.rs").replace("\r\n", "\n");
+        let start = src
+            .find("pub(crate) fn update_items(app: &mut App, dt: f32) {")
+            .expect("update_items");
+        let end = src[start..]
+            .find("app.item_step.cap_backlog();")
+            .expect("end")
+            + start;
+        let body = &src[start..end];
+        assert_eq!(
+            body.matches("let mut reserved_for: Vec<u8> = Vec::with_capacity(items.len());")
+                .count(),
+            1,
+            "one reservation table per tick"
+        );
+        let physics = body
+            .find("WorldItem.UpdateItem`'s physics half")
+            .expect("physics section");
+        let build = body[physics..]
+            .find("let mut reserved_for: Vec<u8> =")
+            .expect("cached table build")
+            + physics;
+        let loop_at = body[physics..]
+            .find("while i < items.len() {")
+            .expect("physics loop")
+            + physics;
+        let combine = body[physics..]
+            .find("ItemDrop::combine_nearby(")
+            .expect("combine call")
+            + physics;
+        assert!(build < loop_at, "table is built ahead of the physics loop");
+        assert!(loop_at < combine, "combine runs inside the physics loop");
+        assert!(
+            !body[loop_at..combine].contains("let mut reserved_for"),
+            "no per-drop rebuild inside the loop"
+        );
+        assert!(
+            !body[loop_at..combine].contains("net_reserved.get"),
+            "no per-drop HashMap lookups inside the loop"
+        );
+        assert!(
+            body[combine..combine + 200].contains("&reserved_for"),
+            "combine_nearby reads the cached slice"
+        );
+    }
+
+    /// C0569 — a favorited cursor stack is first returned to the inventory
+    /// (`Player.cs:5168-5179` `GetItem(ReturnItemFromSlot)`), not thrown into
+    /// the world: it lands with its favourite bit, the cursor clears, and the
+    /// fill plays the Grab chime.
+    #[test]
+    fn a5_c0569_favorited_cursor_stack_returns_to_inventory() {
+        let mut app = drop_app();
+        app.inventory_open = true;
+        app.mouse_item = slot(3, 9);
+        app.mouse_favorited = true;
+        let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let _ = expect.next_range(-10, 11); // the Grab chime's one pitch draw
+        drop_item_check(&mut app, true); // right-click drop with open inventory
+        assert!(app.items.is_empty(), "favorited cursor stack is not dropped");
+        assert_eq!(app.mouse_item.count, 0, "the cursor aired out");
+        assert!(!app.mouse_favorited, "the cursor favourite cleared");
+        let dest = app
+            .inventory
+            .iter()
+            .position(|s| s.kind == 3 && s.count == 9)
+            .expect("the returned stack landed in the inventory");
+        assert!(app.is_favorite(dest), "the favourite bit followed the stack");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "the return plays one Grab chime pitch"
+        );
+    }
+
+    /// C0569 — when the inventory cannot take the whole favorited cursor
+    /// stack, `GetItem` fills what fits and only the leftover falls to the
+    /// world; the cursor clears its item and favourite bit.
+    #[test]
+    fn a5_c0569_favorited_cursor_overflow_drops_only_the_leftover() {
+        let mut app = drop_app();
+        let max3 = crate::registry::max_stack(3);
+        let max2 = crate::registry::max_stack(2);
+        for s in app.inventory.iter_mut() {
+            *s = slot(2, max2);
+        }
+        app.inventory[10] = slot(3, max3 - 2);
+        app.inventory_open = true;
+        app.mouse_item = slot(3, 9);
+        app.mouse_favorited = true;
+        drop_item_check(&mut app, true);
+        assert_eq!(app.inventory[10].count, max3, "the partial stack took what fit");
+        assert_eq!(app.items.len(), 1, "only the leftover dropped");
+        assert_eq!(app.items[0].kind, 3);
+        assert_eq!(app.items[0].count, 7, "9 - 2 that fit");
+        assert_eq!(app.mouse_item.count, 0, "the cursor aired out");
+        assert!(!app.mouse_favorited, "the cursor favourite cleared");
+        assert!(
+            !app.is_favorite(10),
+            "an occupied merge does not mark the destination favorite"
+        );
+    }
+}
+
+#[cfg(test)]
+mod compaction_remap_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::item::EMPTY_SLOT;
+    use crate::player::Player;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+    use tr_core::world::World;
+
+    /// Grounded 100x100 world with the host at the centre (same fixture shape
+    /// as `pickup_tests::pickup_world`).
+    fn host_pickup_world() -> App {
+        let mut w = World::new("c0132".into(), 100, 100);
+        for x in 0..100 {
+            for y in 60..100 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.x = 50.0 * TILE_PX;
+        player.y = 58.0 * TILE_PX;
+        app.player = Some(player);
+        app.inventory = std::array::from_fn(|_| EMPTY_SLOT);
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        app
+    }
+
+    fn ground_drop(kind: u16, count: u32, x: f32, y: f32) -> ItemDrop {
+        let mut d = ItemDrop::new(kind, count, 0, x, y, 0.0, 0.0, 0.0);
+        d.age = 1.0;
+        d
+    }
+
+    /// C0132 — on a host, compaction of `app.items` (slot 0 picked up) must
+    /// renumber the slot-keyed `net_reserved`, `net_reserved_age` and
+    /// `net_items` tables with the drops: former slot 1 keeps its owner at
+    /// key 0, former slot 2 at key 1, and the removed slot's entries vanish.
+    #[test]
+    fn a5_c0132_host_compaction_remaps_net_slots() {
+        let mut app = host_pickup_world();
+        let me = app.local_id as u8;
+        let pc = app.player.as_ref().unwrap().center();
+        // Slot 0: local host pickup (reserved for the host).
+        app.items
+            .push(ground_drop(3, 1, pc.0 - 4.0, pc.1 - 4.0));
+        // Slot 1/2: remote-reserved resting drops far from the host.
+        app.items
+            .push(ground_drop(3, 1, 30.0 * TILE_PX, 59.0 * TILE_PX));
+        app.items
+            .push(ground_drop(4, 2, 35.0 * TILE_PX, 59.0 * TILE_PX));
+        app.net_reserved.insert(0, (me, 15));
+        app.net_reserved.insert(1, (3, 15));
+        app.net_reserved.insert(2, (4, 15));
+        app.net_reserved_age.insert(0, 11);
+        app.net_reserved_age.insert(1, 77);
+        app.net_reserved_age.insert(2, 88);
+        let n1 = app.items[1].clone();
+        let n2 = app.items[2].clone();
+        app.net_items.insert(1, n1);
+        app.net_items.insert(2, n2);
+
+        update_items(&mut app, 1.0 / 60.0);
+
+        assert_eq!(app.items.len(), 2, "slot 0 compacted away");
+        assert_eq!(app.items[0].kind, 3, "former slot 1 moved to slot 0");
+        assert_eq!(app.items[0].count, 1);
+        assert_eq!(app.items[1].kind, 4, "former slot 2 moved to slot 1");
+        assert_eq!(app.items[1].count, 2);
+        assert_eq!(
+            app.net_reserved.get(&0),
+            Some(&(3u8, 15u32)),
+            "former slot 1's reservation followed it to slot 0"
+        );
+        assert_eq!(
+            app.net_reserved.get(&1),
+            Some(&(4u8, 15u32)),
+            "former slot 2's reservation followed it to slot 1"
+        );
+        assert_eq!(
+            app.net_reserved.get(&2),
+            None,
+            "the picked-up slot's stale reservation was dropped"
+        );
+        assert_eq!(app.net_reserved.len(), 2, "no remapped key collisions");
+        assert_eq!(app.net_reserved_age.get(&0), Some(&77));
+        assert_eq!(app.net_reserved_age.get(&1), Some(&88));
+        assert_eq!(app.net_reserved_age.get(&2), None);
+        let mut keys: Vec<i16> = app.net_items.keys().copied().collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec![0, 1], "net_items keys renumbered with the Vec");
+    }
+
+    /// C0132 — the `instanced` 54000-tick host tombstone is retained by the
+    /// compaction (A10-0038), but plain air before it is removed: the
+    /// tombstone and its live drop shift down and their reservation keys must
+    /// follow (`WorldItem` keeps `timeItemSlotCannotBeReusedFor` per slot).
+    #[test]
+    fn a5_c0132_instanced_tombstone_remaps_with_its_hold() {
+        let mut app = host_pickup_world();
+        let me = app.local_id as u8;
+        // Slot 0: plain non-instanced air; slot 1: instanced host placeholder;
+        // slot 2: live drop reserved for remote peer 3.
+        app.items
+            .push(ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        let mut tomb = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        tomb.instanced = true;
+        app.items.push(tomb);
+        app.items
+            .push(ground_drop(3, 1, 30.0 * TILE_PX, 59.0 * TILE_PX));
+        app.net_reserved.insert(1, (me, 54000));
+        app.net_reserved.insert(2, (3, 15));
+        app.net_reserved_age.insert(1, 123);
+        app.net_reserved_age.insert(2, 456);
+
+        update_items(&mut app, 1.0 / 60.0);
+
+        assert_eq!(app.items.len(), 2, "plain air removed, instanced tombstone kept");
+        assert!(app.items[0].instanced, "the instanced placeholder moved to slot 0");
+        assert_eq!(app.items[1].kind, 3, "the live drop moved to slot 1");
+        assert_eq!(
+            app.net_reserved.get(&0),
+            Some(&(me, 54000)),
+            "the instanced 54000-tick hold follows its tombstone"
+        );
+        assert_eq!(app.net_reserved.get(&1), Some(&(3u8, 15u32)));
+        assert_eq!(app.net_reserved.get(&2), None);
+        assert_eq!(app.net_reserved_age.get(&0), Some(&123));
+        assert_eq!(app.net_reserved_age.get(&1), Some(&456));
+        assert_eq!(app.net_reserved_age.get(&2), None);
     }
 }

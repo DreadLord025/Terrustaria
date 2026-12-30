@@ -1560,6 +1560,14 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
         // consumption must not depend on the killer's luck.
         if info.rng.next_range(0, self.chance_denominator) < 1 {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
+            // C1088 / `CommonCode.cs:25-33`: `DropItemLocalPerClientAndSetNPCMoneyTo0`
+            // ignores an out-of-range item id and does not zero `npc.value`
+            // (the gate and stack draws above still happen in C#).
+            if self.item <= 0 || self.item >= ITEM_COUNT {
+                return DropAttemptResult {
+                    state: DropResultState::Success,
+                };
+            }
             out.push(
                 DropRequest {
                     item: self.item,
@@ -2592,6 +2600,14 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // `Next(chanceDenominator)` roll regardless of `ActivePlayersCount`
         // (so `active_players == 0` still rolls once), dropped at the NPC.
         let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
+        // C1088 / `CommonCode.cs:37-40`: an out-of-range item id returns
+        // before the per-player gate rolls and before `npc.value = 0f`; the
+        // stack call argument above was already evaluated (C# argument order).
+        if self.item <= 0 || self.item >= ITEM_COUNT {
+            return DropAttemptResult {
+                state: DropResultState::Success,
+            };
+        }
         let denominator = self.chance_denominator.max(1);
         let mut any_hit = false;
         if info.net_mode == 2 {
@@ -5413,5 +5429,69 @@ mod s1_e_14_tests {
             false,
             0.0
         ));
+    }
+
+    /// C1088 / `CommonCode.cs:37-40`: an out-of-range item id returns before
+    /// the per-player chance gate and before `npc.value = 0f`; only the stack
+    /// call argument is evaluated. `DropItemLocalPerClientAndSetNPCMoneyTo0`
+    /// (`CommonCode.cs:25-33`) likewise emits neither the drop nor the money
+    /// reset for an invalid item id (its own gate + stack draws stay).
+    #[test]
+    fn a5_c1088_invalid_item_skips_gate_and_money_reset() {
+        for item in [0, -1, ITEM_COUNT, ITEM_COUNT + 10] {
+            // netMode != 2: stack draw only, no gate, no reset request.
+            let rule = DropPerPlayerOnThePlayer::new(item, 1, 1, 1, None);
+            let mut rng = ScriptRng::new(&[], &[1]);
+            let mut i = info_npc(&mut rng, LootNpc::default());
+            let mut out = Vec::new();
+            let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+            assert_eq!(r.state, DropResultState::Success, "item {item}");
+            assert!(out.is_empty(), "item {item}: no drop / no reset request");
+            drop(i);
+            assert_eq!(rng.ranges, [(1, 2)], "item {item}: only the stack draw");
+
+            // Server arm with an interacting player: still nothing.
+            let players = [LootPlayer {
+                slot: 1,
+                center_x: 0.0,
+                center_y: 0.0,
+                interacted: true,
+            }];
+            let mut rng = ScriptRng::new(&[], &[1]);
+            let mut i = DropAttemptInfo {
+                net_mode: 2,
+                players: &players,
+                ..info_npc(&mut rng, LootNpc::default())
+            };
+            let mut out = Vec::new();
+            let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+            assert_eq!(r.state, DropResultState::Success, "item {item} server");
+            assert!(out.is_empty(), "item {item} server: no request");
+            drop(i);
+            assert_eq!(rng.ranges, [(1, 2)], "item {item} server: only stack draw");
+
+            // Boss-bag rule: its own gate + stack still draw, but no request.
+            let bag = DropLocalPerClientAndResetsMoney::new(item, 1, 1, 1);
+            let mut rng = ScriptRng::new(&[], &[0, 1]);
+            let mut i = info_npc(&mut rng, LootNpc::default());
+            let mut out = Vec::new();
+            let r = resolve_rule(bag.as_ref(), &mut i, &mut out);
+            assert_eq!(r.state, DropResultState::Success, "bag item {item}");
+            assert!(out.is_empty(), "bag item {item}: no reset request");
+            drop(i);
+            assert_eq!(rng.ranges, [(0, 1), (1, 2)], "bag item {item}: gate + stack");
+        }
+        // The upper valid boundary (ITEM_COUNT - 1) still rolls and drops.
+        let rule = DropPerPlayerOnThePlayer::new(ITEM_COUNT - 1, 1, 1, 1, None);
+        let mut rng = ScriptRng::new(&[], &[1, 0]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].item, ITEM_COUNT - 1);
+        assert!(out[0].resets_money);
+        drop(i);
+        assert_eq!(rng.ranges, [(1, 2), (0, 1)]);
     }
 }

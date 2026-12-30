@@ -1190,17 +1190,22 @@ fn place_pot_bubble(
                 ok = false;
             }
         }
-        let below = world.tile(i, y + 1);
         // `:54632` — the C# reads `nactive()` (active AND NOT the
-        // actuated-inactive bit) on the seat row, not the bare active bit.
-        if below.is_none_or(|t| {
-            !t.active()
-                || (t.flags & crate::tile::FLAG_INACTIVE) != 0
-                || t.half_brick()
-                || t.slope() != 0
-                || !TILE_SOLID.has(t.kind)
-                || (!bubble_solid && t.kind == 379)
-        }) {
+        // actuated-inactive bit) on the seat row, not the bare active bit,
+        // and `Main.tileSolid[type]` is the LIVE table (`A06-0015`): the
+        // live-false kinds (162/232/481-483/484/659/56/...) refuse the seat
+        // before the `Next(3)` variant draw; 379 rides `bubble_solid`.
+        let seat_solid = match world.tile(i, y + 1) {
+            Some(t) => {
+                t.active()
+                    && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+                    && !t.half_brick()
+                    && t.slope() == 0
+                    && tile_kind_solid(world, t.kind, bubble_solid)
+            }
+            None => false,
+        };
+        if !seat_solid {
             ok = false;
         }
     }
@@ -4182,5 +4187,43 @@ mod tests {
             Some((15, 4, 467, 939, Some(false))),
             "argument 15 kept; resolved style 4; preset main 939"
         );
+    }
+
+    /// A5 C0666 — `WorldGen.PlacePot`'s seat gate (`WorldGen.cs:54632`)
+    /// reads the live `Main.tileSolid[type]`: a live-false floor
+    /// (484/481-483/659/162/232/56/...) refuses the pot and consumes no
+    /// `Next(3)` variant draw; 379 stays behind the pass-local `bubble_solid`.
+    #[test]
+    fn a5_c0666_place_pot_seat_reads_live_tile_solid() {
+        let mut w = flat_world(300, 200, 40);
+        carve_pocket(&mut w, 100, 100, 40, 20);
+        for x in [110, 111] {
+            let i = w.index(x, 120);
+            w.tiles[i].kind = 484; // boot-solid RollingCactus
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        assert!(TILE_SOLID.has(484), "boot table keeps 484 solid");
+        let mut rng = Rng(3);
+        let mut replay = Rng(3);
+        w.tile_solid_484 = false;
+        assert!(!place_pot(&mut w, &mut rng, 110, 119, 19));
+        assert!(!w.tile(110, 119).unwrap().active(), "no pot written");
+        assert_eq!(rng.0, replay.0, "refused seat consumes no Next(3) draw");
+        w.tile_solid_484 = true;
+        assert!(place_pot(&mut w, &mut rng, 110, 119, 19));
+        assert_eq!(w.tile(110, 119).unwrap().kind, TILE_POT);
+        // 379: the live slot is true here; the Spider Caves pass-local
+        // window (`bubble_solid = false`) is what refuses the bubble seat.
+        let mut w2 = flat_world(300, 200, 40);
+        carve_pocket(&mut w2, 100, 100, 40, 20);
+        for x in [110, 111] {
+            let i = w2.index(x, 120);
+            w2.tiles[i].kind = 379;
+            w2.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        assert!(w2.tile_solid_379);
+        let mut rng2 = Rng(3);
+        assert!(!place_pot_bubble(&mut w2, &mut rng2, 110, 119, 19, false));
+        assert!(place_pot_bubble(&mut w2, &mut rng2, 110, 119, 19, true));
     }
 }

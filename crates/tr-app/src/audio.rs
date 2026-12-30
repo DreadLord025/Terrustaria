@@ -1685,6 +1685,18 @@ fn npc_death_int_cue(style_num: i32) -> Option<&'static str> {
     kill_npc_cue("NPC_Killed_", style)
 }
 
+/// The `PlaySound(3, x, y, Style)` int-overload style -> cue table
+/// (`LegacySoundPlayer.cs:360`, case 3 `:646-672`): any `Style` in
+/// `1..SoundID.NPCHitCount-1` resolves its `NPC_Hit_<Style>` bank row
+/// (`LoadAll` `:242-246`); a missing row stays a bank gap. A5 C0717.
+fn npc_hit_int_cue(style_num: i32) -> Option<&'static str> {
+    let style = u16::try_from(style_num).ok()?;
+    if style == 0 {
+        return None;
+    }
+    kill_npc_cue("NPC_Hit_", style)
+}
+
 fn sound_type(cue: &str) -> u32 {
     SFX_CUES
         .iter()
@@ -3430,9 +3442,12 @@ impl Audio {
     /// (`SoundEngine.cs:102-108`: `PlaySound(int type, int x, int y,
     /// int Style)` calls the legacy player DIRECTLY — NO `GetRandomPitch`
     /// NextFloat). The wave-G call sites: the EoC's phase hand-off
-    /// `PlaySound(3, pos)` (`NPC.cs:20431`, the default Style 1) and the
-    /// Brain of Cthulhu's retreat entry (`NPC.cs:32693`). Only the styles
-    /// the wired sites name resolve; anything else is a caller bug.
+    /// `PlaySound(3, pos)` (`NPC.cs:20431`, the default Style 1), the
+    /// Tumbleweed's hop (`NPC.cs:63317`, Style 11), the pillar dissolve
+    /// (`NPC.cs:39472`, Style 1..18) and the SpiderBoulder (`:76395`,
+    /// Style 29). A5 C0717: any `Style` with a loaded `NPC_Hit_<Style>`
+    /// bank row resolves, as in C#'s `SoundNpcHit[num]`; a missing row is
+    /// `None` (draw-free).
     pub fn play_npc_hit_int(
         &mut self,
         style_num: i32,
@@ -3442,27 +3457,7 @@ impl Audio {
     ) -> Option<&'static str> {
         // The C# sites pass `(int)base.position.X/Y` — truncate here.
         let (x, y) = (x.trunc(), y.trunc());
-        let cue = match style_num {
-            1 => "NPC_Hit_1",
-            // W4-d41 — the Tumbleweed's hop cue (`NPC.cs:63317`:
-            // `PlaySound(3, base.Center, 11)`).
-            11 => "NPC_Hit_11",
-            // AUDIT-19 `a19-xref-legacy-npc-6`: the pillar dissolve's int play
-            // rolls the style with `Utils.SelectRandom(Main.rand, 1, 18)`
-            // (`NPC.cs:39472`), so style 18 IS an int-overload style — the
-            // `NPC_Hit_18` asset ships and has a row (`soundid.rs`'s NPCHit18).
-            18 => "NPC_Hit_18",
-            // S1-E-21h f1 final phase — the 1054 SpiderBoulder's Kill
-            // play (`Projectile.cs:76395`, `PlaySound(SoundID.NPCHit29,
-            // x, y)`) is the STYLE overload, so its one GetRandomPitch
-            // NextFloat rides the façade (`play_npc_hit_sound`); AUDIT-19
-            // `a19-audio-npc-hit-death-4`/`a19-xref-legacy-npc-1` route the
-            // live sites there. This int-overload arm stays for the int
-            // dispatch (`npcs.rs`): case 3's 20..54 ×0.5 volume arm + one
-            // `Next(-10, 11)` pitch, `:646-672`, NO NextFloat.
-            29 => "NPC_Hit_29",
-            _ => return None,
-        };
+        let cue = npc_hit_int_cue(style_num)?;
         let style = npc_sound_style(cue, "NPC_Hit_", 3)?;
         self.npc_hit_play(cue, style, 0.0, 1.0, x, y, None, rng)
     }
@@ -3482,10 +3477,7 @@ impl Audio {
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         let (x, y) = (x.trunc(), y.trunc());
-        let cue = match style_num {
-            1 => "NPC_Hit_1",
-            _ => return None,
-        };
+        let cue = npc_hit_int_cue(style_num)?;
         let style = npc_sound_style(cue, "NPC_Hit_", 3)?;
         self.npc_hit_play(cue, style, 0.0, 1.0, x, y, Some(pitch_roll), rng)
     }
@@ -9685,6 +9677,48 @@ mod tests {
         assert_eq!(audio.play_npc_death_int(6, 0.0, 0.0, &mut rng), None);
         assert_eq!(audio.play_npc_death_style(13, 0.0, 0.0, &mut rng), None);
         assert_eq!(rng.peek(), peek, "the muted plays are draw-free");
+    }
+
+    /// A5 C0717 (`LegacySoundPlayer.cs:646-672`): the int-overload
+    /// `PlaySound(3, x, y, Style)` resolves every `NPC_Hit_<Style>` bank row,
+    /// not just the 1/11/18/29 the first wired sites named; each play keeps
+    /// case 3's one `Next(-10, 11)` pitch draw and no `NextFloat`. Unrowed
+    /// styles (0, 59+, out of range) stay draw-free `None`.
+    #[test]
+    fn a5_c0717_npc_hit_int_resolves_any_banked_style() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        for (style, cue) in [
+            (1i32, "NPC_Hit_1"),
+            (2, "NPC_Hit_2"),
+            (25, "NPC_Hit_25"),
+            (34, "NPC_Hit_34"),
+            (58, "NPC_Hit_58"),
+        ] {
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let _ = witness.next_range(-10, 11);
+            let style_before = audio.sound_style_random.clone();
+            assert_eq!(
+                audio.play_npc_hit_int(style, 0.0, 0.0, &mut rng),
+                Some(cue),
+                "style {style} resolves its bank row"
+            );
+            assert_eq!(rng.peek(), witness.peek(), "style {style}: one case-3 pitch draw");
+            assert_eq!(
+                audio.sound_style_random, style_before,
+                "style {style}: no NextFloat"
+            );
+        }
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        for bad in [0i32, -1, 59, 999] {
+            assert_eq!(audio.play_npc_hit_int(bad, 0.0, 0.0, &mut rng), None);
+        }
+        assert_eq!(rng.peek(), peek, "unrowed styles are draw-free");
+        assert_eq!(npc_hit_int_cue(0), None);
+        assert_eq!(npc_hit_int_cue(59), None);
+        assert_eq!(npc_hit_int_cue(25), Some("NPC_Hit_25"));
     }
 
     /// S1-D-3 W-1d — the WoF roar's style-10 int play (`NPC.cs:25890`/

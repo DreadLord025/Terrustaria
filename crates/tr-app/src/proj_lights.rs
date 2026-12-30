@@ -33,8 +33,9 @@
 //! right after `HandleMovement` and the `if (!active) return;` re-check into
 //! the pool's `pending_proj_lights`, and `world_sim/projectiles.rs::step`
 //! drains those entries into `EntityLights` (`drain_proj_lights`); `draw.rs`
-//! no longer feeds `proj_light` once per frame. This module stays the pure
-//! per-call function (`:17041` call payload).
+//! no longer feeds `proj_light` once per frame. This module stays the
+//! per-call function (`:17041` call payload); [`proj_light_rng`] takes the
+//! update RNG and `LightParams::mouse_text_color` for the 867/1000 arms.
 //!
 //! **Absent arms** (of the 107 `Projectile.cs` call sites, this chain's
 //! `:16659` is the one ported — see ANALYSIS "Entity lights (S1-E-5)" for
@@ -42,10 +43,13 @@
 //!
 //! * `:16655` — the Jack 'O Lantern (870)'s `FloodFillTile` + `AddLight`
 //!   pair: the kind has no `proj_data` row, and the flood fill has no port.
-//! * The RNG arms 867 (`:16237`) and 1000 (`:16245`) draw
-//!   `Main.rand.Next(28, 42)` inside the chain — neither kind has a
-//!   `proj_data` row, so no slot can carry their light; the arms are not
-//!   ported and the stream is untouched.
+//! * The RNG arms 867 (`:16237-16244`) and 1000 (`:16245-16252`) ARE ported
+//!   in [`proj_light_rng`]: each draws `Main.rand.Next(28, 42)` once per
+//!   call from the shared update stream and adds
+//!   `(270 - Main.mouseTextColor) / 500f` (`p.mouse_text_color`), then sets
+//!   `(0.1, 0.3 + num4/2, 0.6 + num4)` for the Shroomerang 867 and
+//!   `(0.3 + num5*0.25, 0.35 + num5*0.75, 0.5 + num5)` for the Trimarang
+//!   1000 (both are lit rows since a10-0003: `light = 0.6`). C0055.
 //! * The eight arms 876 (`:16231`), 1114 (`:16312`), 257 (`:16329`), 9
 //!   (`:16334`), 92 (`:16345`), 19 (`:16389`), 22 (`:16399`) and 209
 //!   (`:16639`, the `(255-alpha)/255` fade) ARE ported in the chain below
@@ -89,6 +93,7 @@
 
 use glam::Vec2;
 use tr_core::lighting::LightParams;
+use tr_core::loot::DropRng;
 
 use crate::projectile::{
     ANTI_GRAVITY_HOOK, BALL_OF_FIRE, BALL_OF_FROST, BLUE_FAIRY, BULLET_SNOWMAN, CHRISTMAS_HOOK,
@@ -111,25 +116,11 @@ use crate::projectile::{
     EIGHTH_NOTE, MUSHROOM_SPORE, QUARTER_NOTE, TIED_EIGHTH_NOTE, WISP,
 };
 
-/// `Projectile.ProjLight` (`Projectile.cs:16175-16686`): the `AddLight`
-/// source this projectile contributes for one movement sub-step, or `None`.
-/// `projectile.rs` calls it once per sub-step (the c1574 capture).
-///
-/// `light` is the slot's current amount (`SetDefaults` at spawn, rewritten
-/// per tick by the aiStyle-24 arm); `pos`/`width`/`height` are the slot's
-/// post-movement box; `good_world` is `Main.getGoodWorld` (the 259 blackout);
-/// `alpha` is the slot's `alpha` (the 209 fade); `p` carries
-/// `Main.DiscoR/G/B` for the disco arms (79/251/993/1089). Pure — no arm draws RNG
-/// (the rand-bearing 867/1000 arms have no ported rows and are absent), so
-/// the feed's placement cannot move any stream.
-///
-/// The tail (`:16659`) positions the light at
-/// `(int)((position.X + (float)(width / 2)) / 16f)` — the C# halves the
-/// **integer** width/height *before* the float cast. The tail below repeats
-/// that integer half verbatim (`(width as i32 / 2) as f32`): an odd side
-/// (the F455 post-scale 5x5/7x7 bullets) keeps the C#'s truncated 2/3 px
-/// instead of `XAnchor::Center`'s 2.5/3.5 px. `proj_center_halves_the_
-/// integer_box_like_the_csharp_tail` pins it for every lit row.
+/// The 8-argument compatibility wrapper for the not-yet-wired callsites
+/// (`projectile.rs:73559` still calls this form; C0055 cross-file follow-up):
+/// runs [`proj_light_rng`] with [`NominalLightRng`] so the shared update
+/// stream is left untouched. Switch that live sub-step feed to
+/// [`proj_light_rng`] with the pool's `rng` to match C#.
 pub(crate) fn proj_light(
     kind: u16,
     light: f32,
@@ -139,6 +130,67 @@ pub(crate) fn proj_light(
     good_world: bool,
     alpha: i32,
     p: &LightParams,
+) -> Option<(i32, i32, [f32; 3])> {
+    proj_light_rng(
+        kind,
+        light,
+        pos,
+        width,
+        height,
+        good_world,
+        alpha,
+        p,
+        &mut NominalLightRng,
+    )
+}
+
+/// The compatibility wrapper's stand-in stream: the mid-band
+/// `Next(28, 42)` value (35), so the 867/1000 arms keep the C# formula shape
+/// without consuming the live `Main.rand` stream. Unused once the callsite
+/// passes its real `rng` to [`proj_light_rng`].
+struct NominalLightRng;
+
+impl DropRng for NominalLightRng {
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        min + (max - min) / 2
+    }
+
+    fn next_float(&mut self) -> f32 {
+        0.5
+    }
+}
+
+/// `Projectile.ProjLight` (`Projectile.cs:16175-16686`): the `AddLight`
+/// source this projectile contributes for one movement sub-step, or `None`.
+/// `projectile.rs` calls it once per sub-step (the c1574 capture).
+///
+/// `light` is the slot's current amount (`SetDefaults` at spawn, rewritten
+/// per tick by the aiStyle-24 arm); `pos`/`width`/`height` are the slot's
+/// post-movement box; `good_world` is `Main.getGoodWorld` (the 259 blackout);
+/// `alpha` is the slot's `alpha` (the 209 fade); `p` carries
+/// `Main.DiscoR/G/B` for the disco arms (79/251/993/1089) and
+/// `Main.mouseTextColor` (`p.mouse_text_color`, the 867/1000 arms).
+/// `rng` is the shared `UpdateProjectiles` stream (`Main.rand`): the 867 and
+/// 1000 arms draw `Main.rand.Next(28, 42)` once per call (`:16239`/`:16247`,
+/// C0055); every other arm is RNG-free and never touches the stream.
+///
+/// The tail (`:16659`) positions the light at
+/// `(int)((position.X + (float)(width / 2)) / 16f)` — the C# halves the
+/// **integer** width/height *before* the float cast. The tail below repeats
+/// that integer half verbatim (`(width as i32 / 2) as f32`): an odd side
+/// (the F455 post-scale 5x5/7x7 bullets) keeps the C#'s truncated 2/3 px
+/// instead of `XAnchor::Center`'s 2.5/3.5 px. `proj_center_halves_the_
+/// integer_box_like_the_csharp_tail` pins it for every lit row.
+pub(crate) fn proj_light_rng(
+    kind: u16,
+    light: f32,
+    pos: Vec2,
+    width: f32,
+    height: f32,
+    good_world: bool,
+    alpha: i32,
+    p: &LightParams,
+    rng: &mut dyn DropRng,
 ) -> Option<(i32, i32, [f32; 3])> {
     // `:16155-16158` — `if (!(this.light > 0f)) return;`.
     if !(light > 0.0) {
@@ -203,6 +255,24 @@ pub(crate) fn proj_light(
         r *= 0.1;
         g *= 0.7;
         b *= 1.0;
+    } else if kind == 867 {
+        // `:16237-16244` — 867 Shroomerang (light 0.6, `:8384`): one
+        // `Main.rand.Next(28, 42)` draw per call; `num4` adds the
+        // mouse-text fade; R/G/B are absolute.
+        let num4 = rng.next_range(28, 42) as f32 * 0.005
+            + (270 - p.mouse_text_color as i32) as f32 / 500.0;
+        r = 0.1;
+        g = 0.3 + num4 / 2.0;
+        b = 0.6 + num4;
+    } else if kind == 1000 {
+        // `:16245-16252` — 1000 Trimarang (light 0.6, `:9553`): one
+        // `Main.rand.Next(28, 42)` draw per call; all three channels scale
+        // `num5`, absolute values.
+        let num5 = rng.next_range(28, 42) as f32 * 0.005
+            + (270 - p.mouse_text_color as i32) as f32 / 500.0;
+        r = 0.3 + num5 * 0.25;
+        g = 0.35 + num5 * 0.75;
+        b = 0.5 + num5;
     } else if kind == FLAMING_SCYTHE {
         // `:16268-16271` — 329: `num3 *= 0.1f; num2 *= 0.9f;`.
         b *= 0.1;
@@ -952,5 +1022,149 @@ mod tests {
         .unwrap();
         let f = (255.0f32 - 102.0) / 255.0;
         assert_eq!(faded.2, [0.5 * 0.3 * f, 0.5 * 0.4 * f, 0.5 * 1.75 * f]);
+    }
+
+    /// Scripted `DropRng` for the C0055 arms: records every `(min, max)`
+    /// range draw and returns the scripted value clamped into the band.
+    struct ScriptRng {
+        value: i32,
+        draws: Vec<(i32, i32)>,
+    }
+
+    impl tr_core::loot::DropRng for ScriptRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push((min, max));
+            self.value.clamp(min, max - 1)
+        }
+
+        fn next_float(&mut self) -> f32 {
+            0.5
+        }
+    }
+
+    fn at_rng(
+        kind: u16,
+        light: f32,
+        p: &LightParams,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) -> Option<(i32, i32, [f32; 3])> {
+        proj_light_rng(
+            kind,
+            light,
+            Vec2::new(160.0, 176.0),
+            16.0,
+            16.0,
+            false,
+            0,
+            p,
+            rng,
+        )
+    }
+
+    /// `:16239-16240` / `:16247-16248` in f32: `(float)Next(28, 42) * 0.005f`
+    /// then `+= (float)(270 - Main.mouseTextColor) / 500f`.
+    fn num_tail(draw: i32, mouse_text_color: u8) -> f32 {
+        draw as f32 * 0.005 + (270 - mouse_text_color as i32) as f32 / 500.0
+    }
+
+    #[test]
+    fn a5_c0055_867_1000_light_arms_draw_next_28_42_and_colour() {
+        // C0055 — `Projectile.cs:16237-16252`: 867/1000 are lit rows
+        // (`light = 0.6` from `:8384`/`:9553`, a10-0003), each arm draws
+        // `Main.rand.Next(28, 42)` once per ProjLight call and replaces the
+        // amount with the mouseTextColor-modulated colour.
+        assert_eq!(crate::projectile::set_defaults_light(867), 0.6);
+        assert_eq!(crate::projectile::set_defaults_light(1000), 0.6);
+
+        for (kind, draw, mtc) in [
+            (867u16, 28, 225u8),
+            (867, 41, 190),
+            (1000, 28, 255),
+            (1000, 41, 200),
+        ] {
+            let p = LightParams {
+                mouse_text_color: mtc,
+                ..Default::default()
+            };
+            let mut rng = ScriptRng {
+                value: draw,
+                draws: Vec::new(),
+            };
+            let lit = at_rng(kind, 0.6, &p, &mut rng).expect("867/1000 light");
+            // Exactly one `Next(28, 42)` draw per call.
+            assert_eq!(rng.draws, vec![(28, 42)], "kind {kind}: one Next(28, 42)");
+            let n = num_tail(draw, mtc);
+            let want = if kind == 867 {
+                [0.1f32, 0.3 + n / 2.0, 0.6 + n]
+            } else {
+                [0.3 + n * 0.25, 0.35 + n * 0.75, 0.5 + n]
+            };
+            assert_eq!(lit.2, want, "kind {kind} draw {draw} mtc {mtc}");
+            // The box (160, 176, 16x16) centres on (168, 184) -> tile (10, 11).
+            assert_eq!((lit.0, lit.1), (10, 11));
+        }
+    }
+
+    #[test]
+    fn a5_c0055_867_1000_advance_the_shared_stream_once_per_call() {
+        // The live `UpdateProjectiles` stream: each 867/1000 call consumes
+        // exactly one `Next(28, 42)`, so a following AI/dust draw lands on
+        // the C# stream position.
+        let p = LightParams::default();
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut reference = tr_core::tile_light::FastRandom::new(7);
+        for kind in [867u16, 1000, 867, 1000] {
+            let _ = at_rng(kind, 0.6, &p, &mut rng).expect("lit");
+            let _ = reference.next_range(28, 42);
+        }
+        assert_eq!(rng.next_range(0, 1000), reference.next_range(0, 1000));
+
+        // The `light > 0f` gate precedes the chain: a dark 867 draws nothing.
+        let mut probe = ScriptRng {
+            value: 35,
+            draws: Vec::new(),
+        };
+        assert!(at_rng(867, 0.0, &p, &mut probe).is_none());
+        assert!(probe.draws.is_empty(), "zero light must not draw");
+
+        // Every other arm stays RNG-free.
+        for kind in [876u16, 446, 329, 999] {
+            let mut probe = ScriptRng {
+                value: 35,
+                draws: Vec::new(),
+            };
+            assert!(at_rng(kind, 0.6, &p, &mut probe).is_some());
+            assert!(probe.draws.is_empty(), "kind {kind} must not draw");
+        }
+    }
+
+    #[test]
+    fn a5_c0055_proj_light_wrapper_keeps_the_colour_formula_without_stream() {
+        // The 8-arg compatibility wrapper (un-wired callsites/tests) keeps
+        // the C# formula with the nominal mid-band draw 35 and the stock
+        // mouseTextColor 225; `p.mouse_text_color` drives the fade term.
+        let l = 0.6f32;
+        let p = LightParams::default();
+        assert_eq!(p.mouse_text_color, 225, "the stock mouseTextColor");
+        let n = num_tail(35, 225);
+        assert_eq!(at(867, l).unwrap().2, [0.1f32, 0.3 + n / 2.0, 0.6 + n]);
+        assert_eq!(
+            at(1000, l).unwrap().2,
+            [0.3 + n * 0.25, 0.35 + n * 0.75, 0.5 + n]
+        );
+        // `(270 - mtc) / 500f`: a brighter cursor dims both arms.
+        let bright = LightParams {
+            mouse_text_color: 255,
+            ..Default::default()
+        };
+        let mut rng = ScriptRng {
+            value: 35,
+            draws: Vec::new(),
+        };
+        let got = at_rng(867, l, &bright, &mut rng).unwrap();
+        let nb = num_tail(35, 255);
+        assert_eq!(got.2, [0.1f32, 0.3 + nb / 2.0, 0.6 + nb]);
+        assert!(got.2[2] < at(867, l).unwrap().2[2]);
+        assert_eq!(rng.draws, vec![(28, 42)]);
     }
 }

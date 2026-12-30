@@ -358,6 +358,43 @@ fn force_fullscreen() -> bool {
     std::env::var("TR_FORCE_FULLSCREEN").as_deref() == Ok("1")
 }
 
+/// C0197 — the inputs that determine [`App::sync_surface_size`]'s target
+/// backbuffer: the frame path (`RedrawRequested`) re-runs it every frame as a
+/// missed-resize guard, so the expensive `primary_monitor()` enumeration,
+/// graphics-profile pick and clamp are cached against these cheap-to-read
+/// values and only redone when one of them changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SurfaceCacheKey {
+    window: usize,
+    width: u32,
+    height: u32,
+    fullscreen: bool,
+    exclusive: bool,
+    maximized: bool,
+    borderless: bool,
+    support_4k: bool,
+    display_width: i32,
+    display_height: i32,
+    hidef: bool,
+}
+
+thread_local! {
+    static SURFACE_SIZE_CACHE: std::cell::Cell<Option<(SurfaceCacheKey, (u32, u32))>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn surface_cache_get(key: SurfaceCacheKey) -> Option<(u32, u32)> {
+    SURFACE_SIZE_CACHE.with(|c| c.get().and_then(|(k, t)| (k == key).then_some(t)))
+}
+
+fn surface_cache_put(key: SurfaceCacheKey, target: (u32, u32)) {
+    SURFACE_SIZE_CACHE.with(|c| c.set(Some((key, target))));
+}
+
+fn surface_cache_clear() {
+    SURFACE_SIZE_CACHE.with(|c| c.set(None));
+}
+
 /// The boot window state `resumed` derives from the persisted display block
 /// (`Main.LoadSettings`, `Main.cs:4520-4585`) before any window exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -831,6 +868,7 @@ impl ApplicationHandler for App {
                 attrs = attrs.with_window_icon(Some(icon));
             }
         }
+        surface_cache_clear();
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
 
         let gpu = pollster::block_on(Gpu::new(window.clone())).expect("gpu init");
@@ -2975,8 +3013,9 @@ impl App {
         // chosen internal resolution (`SetDisplayMode`'s `IsFullScreen`
         // branch, `Main.cs:68117-68281`). Borderless sizes its backbuffer to
         // the monitor (proportional cap, `Main.cs:68139`).
+        let fullscreen = window.fullscreen().is_some();
         let exclusive_fullscreen = exclusive_fullscreen_state(
-            window.fullscreen().is_some(),
+            fullscreen,
             self.settings.fullscreen,
             force_fullscreen(),
         );
@@ -2996,65 +3035,88 @@ impl App {
         // (`Main.cs:11118`) is the primary display, not the monitor the
         // window currently sits on (same source as `ingame_options::
         // max_screen_size`).
-        let monitor = window
-            .primary_monitor()
-            .or_else(|| window.current_monitor())
-            .map(|m| {
-                let s = m.size();
-                (s.width, s.height)
-            })
-            .unwrap_or((0, 0));
         let adapter_supports_hidef = self
             .gpu
             .as_ref()
             .is_some_and(|g| g.adapter.limits().max_texture_dimension_2d >= 4096);
-        let max_screen = selected_graphics_profile(
-            self.settings.support_4k(),
-            adapter_supports_hidef,
-            monitor,
-        )
-        .max_screen();
-        // `Main.SetDisplayMode` (`Main.cs:68160-68171`): BOTH axes are masked
-        // even (`width &= 0x7FFFFFFE`, `height &= 0x7FFFFFFE`) around the max
-        // clamp (`maxScreenW/H`), the proportional over-cap pre-clamp and the
-        // min floor. L3-17.
-        let internal = clamped_display_size(
-            self.settings.display_width,
-            self.settings.display_height,
-            max_screen,
-        );
-        // c2028 — `Main.SetDisplayMode` (`Main.cs:68139-68171` vs `:68200-68201`):
-        // a decorated MAXIMIZED window enters the proportional arm with the
-        // saved `DisplayWidth/Height` read by `LoadSettings` (`Main.cs:4572-4583`),
-        // not the live client rect — the form is maximized separately
-        // (`:4561-4565`) and `SetDisplayModeAsBorderless` is a no-op when
-        // `screenBorderless` is false. Borderless and plain windowed keep the
-        // client rect.
-        let maximized_decorated = window.is_maximized()
-            && !self.settings.window_borderless
-            && !exclusive_fullscreen;
-        let proportional = window.fullscreen().is_some()
-            || window.is_maximized()
-            || self.settings.window_borderless;
-        let source = if maximized_decorated {
-            PhysicalSize::new(internal.0, internal.1)
-        } else {
-            size
+        let maximized = window.is_maximized();
+        // C0197 — `RedrawRequested` calls this every frame as a guard; reuse
+        // the last target while the window state and display settings are
+        // unchanged instead of re-enumerating monitors and re-deriving it.
+        let cache_key = SurfaceCacheKey {
+            window: Arc::as_ptr(window) as usize,
+            width: size.width,
+            height: size.height,
+            fullscreen,
+            exclusive: exclusive_fullscreen,
+            maximized,
+            borderless: self.settings.window_borderless,
+            support_4k: self.settings.support_4k(),
+            display_width: self.settings.display_width,
+            display_height: self.settings.display_height,
+            hidef: adapter_supports_hidef,
         };
-        let target = surface_size_for(
-            exclusive_fullscreen,
-            internal,
-            source,
-            // The proportional over-cap clamp belongs to the
-            // borderless/maximized/fullscreen arm (`Main.cs:68139`,
-            // `:68160-68171`); a plain resizable window uses per-axis
-            // `Math.Min` (`:68200`). The borderless form is a windowed
-            // borderless window in the port (no winit fullscreen state), so
-            // `screenBorderless` (`settings.window_borderless`) selects this
-            // arm directly.
-            proportional,
-            max_screen,
-        );
+        let target = if let Some((w, h)) = surface_cache_get(cache_key) {
+            PhysicalSize::new(w, h)
+        } else {
+            let monitor = window
+                .primary_monitor()
+                .or_else(|| window.current_monitor())
+                .map(|m| {
+                    let s = m.size();
+                    (s.width, s.height)
+                })
+                .unwrap_or((0, 0));
+            let max_screen = selected_graphics_profile(
+                self.settings.support_4k(),
+                adapter_supports_hidef,
+                monitor,
+            )
+            .max_screen();
+            // `Main.SetDisplayMode` (`Main.cs:68160-68171`): BOTH axes are masked
+            // even (`width &= 0x7FFFFFFE`, `height &= 0x7FFFFFFE`) around the max
+            // clamp (`maxScreenW/H`), the proportional over-cap pre-clamp and the
+            // min floor. L3-17.
+            let internal = clamped_display_size(
+                self.settings.display_width,
+                self.settings.display_height,
+                max_screen,
+            );
+            // c2028 — `Main.SetDisplayMode` (`Main.cs:68139-68171` vs `:68200-68201`):
+            // a decorated MAXIMIZED window enters the proportional arm with the
+            // saved `DisplayWidth/Height` read by `LoadSettings` (`Main.cs:4572-4583`),
+            // not the live client rect — the form is maximized separately
+            // (`:4561-4565`) and `SetDisplayModeAsBorderless` is a no-op when
+            // `screenBorderless` is false. Borderless and plain windowed keep the
+            // client rect.
+            let maximized_decorated = maximized
+                && !self.settings.window_borderless
+                && !exclusive_fullscreen;
+            let proportional = fullscreen
+                || maximized
+                || self.settings.window_borderless;
+            let source = if maximized_decorated {
+                PhysicalSize::new(internal.0, internal.1)
+            } else {
+                size
+            };
+            let target = surface_size_for(
+                exclusive_fullscreen,
+                internal,
+                source,
+                // The proportional over-cap clamp belongs to the
+                // borderless/maximized/fullscreen arm (`Main.cs:68139`,
+                // `:68160-68171`); a plain resizable window uses per-axis
+                // `Math.Min` (`:68200`). The borderless form is a windowed
+                // borderless window in the port (no winit fullscreen state), so
+                // `screenBorderless` (`settings.window_borderless`) selects this
+                // arm directly.
+                proportional,
+                max_screen,
+            );
+            surface_cache_put(cache_key, (target.width, target.height));
+            target
+        };
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
@@ -8296,6 +8358,51 @@ mod display_surface_tests {
         assert!(
             slice.contains(".or_else(|| window.current_monitor())"),
             "A09-0230: fall back to the current monitor only when none is primary"
+        );
+    }
+
+    /// C0197 — the per-frame `RedrawRequested` guard reuses the cached surface
+    /// target while the window state/display settings key is unchanged; the
+    /// monitor enumeration sits behind the cache miss.
+    #[test]
+    fn a5_c0197_surface_size_cache_skips_monitor_query() {
+        let key = SurfaceCacheKey {
+            window: 0x1000,
+            width: 1280,
+            height: 720,
+            fullscreen: false,
+            exclusive: false,
+            maximized: false,
+            borderless: false,
+            support_4k: true,
+            display_width: 1280,
+            display_height: 720,
+            hidef: true,
+        };
+        surface_cache_clear();
+        assert_eq!(surface_cache_get(key), None);
+        surface_cache_put(key, (1280, 720));
+        assert_eq!(surface_cache_get(key), Some((1280, 720)));
+        let mut resized = key;
+        resized.width = 1600;
+        assert_eq!(surface_cache_get(resized), None);
+        let mut fullscreen = key;
+        fullscreen.fullscreen = true;
+        assert_eq!(surface_cache_get(fullscreen), None);
+        surface_cache_clear();
+        assert_eq!(surface_cache_get(key), None);
+        let src = include_str!("loop.rs");
+        let start = src
+            .find("pub(crate) fn sync_surface_size")
+            .expect("sync_surface_size");
+        let body = &src[start..];
+        let hit = body
+            .find("surface_cache_get(cache_key)")
+            .expect("surface cache lookup");
+        let monitor = body.find(".primary_monitor()").expect("primary monitor");
+        assert!(
+            hit < monitor,
+            "monitor enumeration sits behind the cache lookup"
         );
     }
 

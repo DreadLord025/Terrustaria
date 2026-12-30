@@ -656,7 +656,9 @@ pub(crate) fn pack_wof_key(clock: i32, top: i32, bottom: i32, tongue: bool) -> u
 }
 
 /// W4-g34: mix the critter-cage animator key into the tile-anim key with one
-/// FNV-1a round per byte.
+/// FNV-1a round per byte. Retained as the documented key-mix helper; the world
+/// range now samples the cage animator on the RenderToTargets refresh phase.
+#[allow(dead_code)]
 pub(crate) fn mix_cage_anim_key(base: u64, cage_key: u64) -> u64 {
     let mut h = base;
     for b in cage_key.to_le_bytes() {
@@ -669,7 +671,10 @@ pub(crate) fn mix_cage_anim_key(base: u64, cage_key: u64) -> u64 {
 /// A07-0255: fold the wall-animation tick count (`DrawScratch::wall_anim_ticks`,
 /// `Main.DoUpdate_AnimateWalls`, `Main.cs:19611-19823`) into the `tile_anim`
 /// key slot with one FNV-1a round per byte, so a cached world-range hit does
-/// not freeze the source rows of the animated wall types.
+/// not freeze the source rows of the animated wall types. Retained as the
+/// documented key-mix helper; the world range now samples the tick count on the
+/// RenderToTargets refresh phase.
+#[allow(dead_code)]
 pub(crate) fn mix_wall_anim_key(base: u64, ticks: i32) -> u64 {
     let mut h = base;
     for b in ticks.to_le_bytes() {
@@ -681,6 +686,9 @@ pub(crate) fn mix_wall_anim_key(base: u64, ticks: i32) -> u64 {
 
 /// W4-g80: the herb-83 maturity sheet-swap weather/clock gates (`cloudAlpha`,
 /// deathweed moon gate, fireblossom time) — 0 when no herb 83 is in view.
+/// Retained as the documented gate helper; the world range now samples the
+/// herb weather on the RenderToTargets refresh phase.
+#[allow(dead_code)]
 pub(crate) fn herb_weather_key(
     any_herb: bool,
     is_raining: bool,
@@ -703,6 +711,9 @@ pub(crate) fn herb_weather_key(
 /// drawn inside the cached tile pass tints by `Filters.Scene["Noir"].Opacity`;
 /// the opacity rides the key only while a lit 725 (`frame_y >= 54`) is in view
 /// (zero otherwise — monolith-free views keep the pre-wiring key bit-for-bit).
+/// Retained as the documented gate helper; the world range now samples the live
+/// filter opacity on the RenderToTargets refresh phase (AUDIT-5 C0001/C0014).
+#[allow(dead_code)]
 pub(crate) fn noir_opacity_key(any_lit_noir: bool, opacity: f32) -> u32 {
     if any_lit_noir {
         opacity.to_bits()
@@ -813,6 +824,39 @@ pub(crate) fn brightness_key(brightness: f32) -> u32 {
     brightness.to_bits()
 }
 
+/// AUDIT-5 C0001: the structural half of `LightParams` for the G6 world-range
+/// key. C# `RenderToTargets` re-rasterises the tile/wall targets once per
+/// 4-state `LightingEngine.ProcessArea` cycle (`renderNow || renderCount == 3`,
+/// `Main.cs:58892-58907`), never per draw on per-draw clocks. The world range
+/// mirrors that cadence: `light_present` forces the rebuild on the Blur phase
+/// (which recomputes the light map, tracked by `light_generation`), so the
+/// per-draw clocks (`mouse_text_color`, `disco`, `global_time`,
+/// `time_for_visuals`, `time`, `sky`, `hell_glow`, `demon_torch`, `cage_mode`,
+/// `rng_seed`, the dial cooldowns and the decay/shimmer ramps) are sampled on
+/// that refresh instead of invalidating the cache every frame. Keying them via
+/// `params.identity()` made G6 impossible to hit in normal play.
+pub(crate) fn world_key_light_params(params: &LightParams) -> u64 {
+    let mut p = *params;
+    p.sky = [0.0; 3];
+    p.hell_glow = 0.0;
+    p.mouse_text_color = 0;
+    p.demon_torch = 0.0;
+    p.disco = [0; 3];
+    p.master_color = 0.0;
+    p.global_time = 0.0;
+    p.time_for_visuals = 0.0;
+    p.time = 0.0;
+    p.shimmer_darken = 0.0;
+    p.shimmer_alpha = 0.0;
+    p.sundial_cooldown = 0;
+    p.moondial_cooldown = 0;
+    p.cage_mode = [[0; tr_core::tile_light::CAGE_FRAMES]; 3];
+    p.rng_seed = 0;
+    p.air_light_decay = 0.0;
+    p.solid_light_decay = 0.0;
+    p.identity()
+}
+
 /// c0135 — the cached tile pass's `GetTileDrawData` per-frame environment
 /// inputs the G6 `WorldFrameKey` omitted (`drawdata_cases_b.rs`):
 /// `PressurePlateHelper.PressurePlatesPressed` (case 428,
@@ -824,6 +868,9 @@ pub(crate) fn brightness_key(brightness: f32) -> u32 {
 /// keeps the pre-wiring key bit-for-bit. The hash is FNV-1a over each
 /// relevant cell (kind, coords, pressed/party bit), so the value changes
 /// whenever a visible plate shifts frame or the party gate flips.
+/// Retained as the documented wiring-gate helper; the world range now samples
+/// plate/party state on the RenderToTargets refresh phase (AUDIT-5 C0013/C0014).
+#[allow(dead_code)]
 fn tile_wiring_key(
     world: &tr_core::World,
     vx0: i32,
@@ -1069,9 +1116,9 @@ pub(super) fn screen_draw_area_tiles(
 /// A07-0153 — the inclusive tile rect the live `draw_tiles` pass walks:
 /// `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6672-6696`, called with
 /// `!drawToScreen` and `Main.offScreenRange = 192`) plus the `Draw` loop's
-/// own padding (`:509-511`, `tile_pass::draw_loop_bounds`). The cache-key
-/// gates scan this rect, not a `screen/zoom ± 1` probe, so animated tiles in
-/// the 192 px offscreen strip still arm their key slots.
+/// own padding (`:509-511`, `tile_pass::draw_loop_bounds`). AUDIT-5 C0013/
+/// C0014: the ten per-frame gate scans are gone; the only caller left is the
+/// rare temporary-animation gate (`self.temporary_animations.anim_key() != 0`).
 fn key_gate_tile_rect(
     light_mode: tr_core::lighting::LightMode,
     camera_center: Vec2,
@@ -1116,6 +1163,17 @@ fn key_gate_tile_rect(
 /// inside the raw value (`c0143`).
 fn minimap_scaled_pos(raw: [f32; 2], map_scale: f32) -> [f32; 2] {
     [raw[0] * map_scale, raw[1] * map_scale]
+}
+
+fn live_render_player(player: Option<&crate::player::Player>) -> Option<&crate::player::Player> {
+    player.filter(|p| !p.dead)
+}
+
+/// `Main.cs:47342-47358`: remote health bars key on the synced
+/// `stat_life_max2` (Lifeforce/equipment bonuses), floored at the base
+/// `max_hp` like `PlayerNet::paladin_shield` (`net.rs:2190`).
+fn remote_life_max(rp: &crate::net::PlayerNet) -> i32 {
+    rp.stat_life_max2.max(rp.max_hp)
 }
 
 /// `Main.Difficulty` (`Main.cs:2905-2925`): `GameDifficultyLevel.Classic` 1,
@@ -1170,7 +1228,8 @@ fn remote_player_health_bar(
         width: crate::player::WIDTH,
         height: crate::player::HEIGHT,
     };
-    let bar = crate::combat_text::health_bar_rect(hitbox, rp.hp, rp.max_hp)?;
+    let life_max = remote_life_max(rp);
+    let bar = crate::combat_text::health_bar_rect(hitbox, rp.hp, life_max)?;
     let x = rp.x + rp.off_x + crate::player::WIDTH * 0.5;
     let y = rp.y + rp.off_y + crate::player::HEIGHT + offset_y;
     Some((x, y, bar.width as i32))
@@ -1271,7 +1330,7 @@ fn draw_remote_player_health_bars(
         let Some((wx, wy, bar_w)) = remote_player_health_bar(rp, settings) else {
             continue;
         };
-        let ratio = rp.hp as f32 / rp.max_hp as f32;
+        let ratio = rp.hp as f32 / remote_life_max(rp) as f32;
         let rgb = crate::combat_text::bar_color(ratio);
         // `Lighting.Brightness((int)((position.X + width/2)/16f),
         // (int)((position.Y + height/2 + gfxOffY)/16f))` — the remote
@@ -1701,13 +1760,13 @@ impl App {
             if let Some(p) = self.player.as_mut().filter(|p| !p.ghost) {
                 p.step_shadow_dodge_draw_counter();
             }
-            let render_player = self.player.as_ref().filter(|p| !p.dead).map(|p| {
-                // `PlayerDrawSet.cs:262,270-277`: `SelectedDrawnProjectile =
-                // Main.projectile[player.heldProj]` (read by the 5462
-                // charged-shot block, `PlayerDrawLayers.cs:3259-3266`,
-                // `:3511-3539`).
-                let mut p = p.clone();
-                p.selected_drawn_projectile = if p.held_proj >= 0 {
+            // A5 C0179/C0180: set the draw-set transient directly on the live
+            // `Player` instead of deep-cloning it every drawn frame. C# hands
+            // `Main.player[]` references to the renderer
+            // (`LegacyPlayerRenderer.cs:34-40`, `Main.cs:22725`); the field is
+            // draw-only and not part of `Player::render_key`.
+            if let Some(p) = self.player.as_mut() {
+                p.selected_drawn_projectile = if !p.dead && p.held_proj >= 0 {
                     self.projectiles
                         .slots()
                         .get(p.held_proj as usize)
@@ -1719,11 +1778,10 @@ impl App {
                 } else {
                     None
                 };
-                p
-            });
+            }
             // The body rows — the item-use rows included — are all computed by
             // `Player::update_frames` (`PlayerFrame()`) inside the fixed step.
-            let player_key = render_player.as_ref().map_or(0, |p| {
+            let player_key = self.player.as_ref().filter(|p| !p.dead).map_or(0, |p| {
                 let mut k = p.render_key();
                 // W4-d115 wiring round: while the shadow-dodge ghosts
                 // draw, their two `Next(-10,11)` alpha rolls are pinned
@@ -1744,7 +1802,9 @@ impl App {
             // `npc_hunter_tint::hunter_key` while it is armed).
             let npc_key = npc::render_key(
                 &self.npcs,
-                render_player.as_ref().is_some_and(|p| p.detect_creature),
+                self.player
+                    .as_ref()
+                    .is_some_and(|p| !p.dead && p.detect_creature),
             );
             let mut stats = tr_render::sprite::RenderStats::default();
             let mut tile_stats = self.tile_stats;
@@ -1856,6 +1916,24 @@ impl App {
             // grey-out (`UIWorldSelect.cs:179`) — snapshotted before the disjoint
             // borrow below (it reads the active character's difficulty).
             let active_difficulty = self.active_player_difficulty();
+            // A5 C0181 / `Main.cs:42800-42806`: the frame-head snapshots of the
+            // `Recipe.UpdateRecipeList` gates needed before the field
+            // destructure, so the draw-side rebuild can skip the states where
+            // C# does not call it (reforge/anchor/CreativeMenu).
+            let tile_entity_anchor_in_use_pre =
+                self.net_te_anchors.contains_key(&(self.local_id as u8));
+            let journey_menu_enabled_pre = active_difficulty == 3
+                && !ui::journey::blocked(
+                    self.talk_npc.is_some(),
+                    tile_entity_anchor_in_use_pre
+                        || self
+                            .player
+                            .as_ref()
+                            .map_or(crate::bank::CHEST_CLOSED, |p| p.chest)
+                            != crate::bank::CHEST_CLOSED,
+                    self.crafting_open,
+                )
+                && self.journey.enabled;
             // `NewCraftingUI.cs:486-489`'s toggle-shift gate — snapshotted here
             // for the same reason as `active_difficulty` (a whole-`self` call
             // inside the field destructure below is E0502).
@@ -1936,25 +2014,28 @@ impl App {
             // method call inside the destructure block would conflict with the
             // live `&mut` field bindings (E0502). The owned results are used
             // inside the block (W4-f23 closeout).
-            let (craft_raw_pre, craft_owned_pre, craft_env_pre) = if self.inventory_open
+            let craft_refresh_gate = self.inventory_open
                 && self.menu.is_none()
                 && self.front.is_none()
                 && !crate::env::no_hud()
                 && !(self.settings.map_enabled && self.map.as_ref().is_some_and(|m| m.open))
-            {
+                && (self.crafting_open
+                    || (!self.in_reforge_menu
+                        && !tile_entity_anchor_in_use_pre
+                        && !journey_menu_enabled_pre));
+            let (craft_raw_pre, craft_owned_pre, craft_env_pre) = if craft_refresh_gate {
                 self.craft_raw_and_owned()
             } else {
                 (Vec::new(), std::collections::HashMap::new(), None)
             };
             // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): keep
             // the persistent `_recipes` / `_filteredRecipes` grid cache current
-            // while the panel is visible (the click path syncs it too).
-            let craft_shown_pre = if self.inventory_open && self.crafting_open {
+            // while the panel is visible (the click path syncs it too). The
+            // persistent `craft_grid_shown` list is borrowed directly in the
+            // draw block instead of being cloned in (A5 C0189).
+            if self.inventory_open && self.crafting_open {
                 self.craft_grid_sync(&craft_raw_pre);
-                self.craft_grid_shown.clone()
-            } else {
-                Vec::new()
-            };
+            }
             let worldgen_debug_pre = self.worldgen_debug_feed();
             // `Main.cs:47166-47176`: the Destroyer bar's nearest-segment scan
             // reads `player[myPlayer].Center` — captured before the field
@@ -3206,9 +3287,10 @@ impl App {
                             let (mx, my) = pl.mounted_center();
                             pl.rotated_relative_point(Vec2::new(mx, my), 0)
                         });
-                        for (x, y, rgb) in crate::proj_ai_lights::proj_ai_lights(
+                        for (x, y, rgb) in crate::proj_ai_lights::proj_ai_lights_vel(
                             p.kind,
                             p.old_position,
+                            p.vel,
                             p.w,
                             p.h,
                             p.alpha,
@@ -3874,19 +3956,45 @@ impl App {
                                 self.liquid_clock.waterfall_frame_state as i32,
                             )
                         };
-                    // The body frame can be NEGATIVE (a west wind below
-                    // -0.24 — the C# single +16 wrap keeps the remainder's
-                    // sign); the low byte of the two's-complement cast keeps
-                    // -15..15 injective, the waterfall frame rides byte 1.
                     // a13-mod-06-3: no "world has liquid" gate — the C# has no
                     // such static and animates the liquid frames whenever
                     // gameplay is active (`LiquidRenderer.cs:826-843`); the boot
-                    // `O(maxTiles)`
-                    // scan that fed the old gate also went stale for
-                    // later-placed liquid.
-                    let liquid_anim = (liquid_anim_frame as u32 & 0xFF)
-                        | ((liquid_waterfall_frame as u32 & 0xFF) << 8);
+                    // `O(maxTiles)` scan that fed the old gate also went stale
+                    // for later-placed liquid. (The frames reach the tile pass
+                    // directly; they are no longer folded into the G6 key —
+                    // AUDIT-5 C0001.)
 
+                    // A07-0251 / AUDIT-5 C0013/C0014: temporary animations
+                    // (349/441/468/593/594) are rare. `anim_key()` is 0 while no
+                    // registry entry is live, so the common path stays scan-free;
+                    // only a world with a live temp animation pays the one
+                    // viewport gate (the old `tile_anim` contribution).
+                    let temp_anim_key = if self.temporary_animations.anim_key() != 0 {
+                        let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                            *light_mode,
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                            world.width,
+                            world.height,
+                        );
+                        let any_temp_anim = (vy0..=vy1).any(|ty| {
+                            (vx0..=vx1).any(|tx| {
+                                world.tile(tx, ty).is_some_and(|t| {
+                                    t.active()
+                                        && matches!(t.kind, 349 | 441 | 468 | 593 | 594)
+                                })
+                            })
+                        });
+                        if any_temp_anim {
+                            let temp = self.temporary_animations.anim_key();
+                            temp
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
                     // G6: the whole world range (sky strips, tiles, walls, dark rects)
                     // depends on exactly these values. A hit reuses last frame's uploaded
                     // instance range and only rebuilds the UI.
@@ -3900,152 +4008,35 @@ impl App {
                         // world range's pixels depend on.
                         zoom: world_zoom.to_bits(),
                         screen: [screen.x.to_bits(), screen.y.to_bits()],
-                        sky_light: [
-                            params.sky[0].to_bits(),
-                            params.sky[1].to_bits(),
-                            params.sky[2].to_bits(),
-                        ],
-                        hell_glow: params.hell_glow.to_bits(),
-                        // NOTE (audit #186 B6): this identity includes the
-                        // per-draw clocks (`time`/`global_time`/
-                        // `mouse_text_color`), so the G6 range cannot hit in
-                        // normal play. It cannot be narrowed here without an
-                        // A/B: every field can reach a tile pixel through the
-                        // light map, and `light_generation` below is only an
-                        // equality guard, not a proof that the other fields
-                        // never matter. Tracked as a performance-only issue.
-                        light_params: params.identity(),
+                        // AUDIT-5 C0001 + C# `Main.cs:58892-58907`: the tile/wall
+                        // targets are re-rasterised only on the
+                        // `renderNow || renderCount == 3` phase — once per 4-state
+                        // `LightingEngine.ProcessArea` cycle — and otherwise reused
+                        // untouched. `sky_light`/`hell_glow` (day ramps, sin of
+                        // `GlobalTimeWrappedHourly`) and `LightParams::identity()`
+                        // (per-draw clocks) change every draw; keying them made G6
+                        // impossible to hit in normal play. They are sampled on the
+                        // phase refresh (`!light_present` below forces the rebuild on
+                        // the Blur step, and the stored key takes the post-compute
+                        // `light_generation`), so the key carries only structural
+                        // light inputs here.
+                        sky_light: [0; 3],
+                        hell_glow: 0,
+                        light_params: world_key_light_params(&params),
                         light_mode: *light_mode as u32,
-                        // a13-mod-02-2: three per-draw animation clocks the cached
-                        // pass consumes are not in the key's named slots
-                        // (`ess_scale` → NPC/te-furniture tints, `martian_light` →
-                        // `_martianGlow`, `liquid_alpha[0..13]` → the water tints);
-                        // all three step in this same draw just before the pass, so
-                        // they fold into the `anim` slot (the wind-counter
-                        // convention) or the range serves stale pixels.
-                        anim: (if style.perturb > 0.0 || legacy_active {
-                            // S1-E-19: the legacy engine advances its blue
-                            // wave / swipe RNG every frame and re-publishes
-                            // its presented values, so the world range must
-                            // rebuild per frame in the legacy modes — the
-                            // G6 key's contents are unchanged, only this
-                            // legacy-mode input rides the existing `anim`
-                            // slot.
+                        // S1-E-19: the legacy engines advance their blue wave /
+                        // swipe RNG every frame and re-publish their presented light
+                        // values, so the world range must rebuild every draw there.
+                        // Modern per-draw animation clocks (liquid frame, wind sway,
+                        // vine push, essScale/martian/master pulses, liquid alphas,
+                        // Noir opacity, hideWater, tile/cage/wall/chest/wiring/herb
+                        // gates) are sampled on the RenderToTargets phase refresh
+                        // instead of being keyed per frame (AUDIT-5 C0001/C0013/C0014).
+                        anim: if style.perturb > 0.0 || legacy_active {
                             anim_time.to_bits()
                         } else {
-                            // `TileDrawing.GetWindCycle`: the sway is zero below
-                            // |wind| 0.08 (`Utils.GetLerpValue(0.08, 0.18, ...)`),
-                            // so a calm world keeps the world range cacheable; a
-                            // windy one animates the sway tiles every frame.
-                            liquid_anim
-                                ^ (if wind.sway_enabled && wind.speed_current.abs() > 0.08 {
-                                    // A07-0150 / `Main.cs:3033` (`WindForVisuals =>
-                                    // windSpeedCurrent`): `GetWindCycle` reads the
-                                    // speed directly (`num += WindForVisuals` plus
-                                    // the 0.08..0.18 amplitude lerp), so the live
-                                    // speed itself rides the anim slot beside the
-                                    // counters — a speed change without a counter
-                                    // tick (DrawBG's `speed_current = speed_target`,
-                                    // `TR_WIND_FORCE`) must rebuild the sway.
-                                    (grass_wind_counter.to_bits() as u32)
-                                        ^ (tree_wind_counter.to_bits() as u32)
-                                        ^ (sunflower_wind_counter.to_bits() as u32)
-                                        ^ (vine_wind_counter.to_bits() as u32)
-                                        ^ wind.speed_current.to_bits()
-                                } else {
-                                    0
-                                })
-                                // S1-G-1: the vine strips' `GetWindGridPush`
-                                // (`TileDrawing.cs:9076-9078`) decays on the
-                                // grid clock even in calm air — a player's
-                                // stamp keeps moving pixels for 20 ticks with
-                                // no other key input changing. The clock
-                                // rides the key only when a vine thread is
-                                // in the view rect (the pass's only grid
-                                // consumer), so vine-free worlds keep the
-                                // old cache behaviour bit-for-bit.
-                                ^ (if wind.sway_enabled && {
-                                    // A07-0153: scan the real draw-loop rect
-                                    // (`GetScreenDrawArea` + `draw_loop_bounds`,
-                                    // 192 px offscreen pad), not screen±1.
-                                    let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
-                                        *light_mode,
-                                        draw_cam,
-                                        world_zoom,
-                                        screen,
-                                        world.width,
-                                        world.height,
-                                    );
-                                    (vy0..=vy1).any(|ty| {
-                                        (vx0..=vx1).any(|tx| {
-                                            world.tile(tx, ty).is_some_and(|t| {
-                                                t.active()
-                                                    && crate::render::vines::is_vine_thread(t.kind)
-                                            })
-                                        })
-                                    })
-                                } {
-                                    wind.wind_grid.key()
-                                } else {
-                                    0
-                                })}) ^ {
-                                    // a13-mod-02-2: the three per-draw clocks the
-                                    // cached pass consumes — `to_bits` keeps them
-                                    // injective; the liquid alphas hash in slot
-                                    // order (`[13]` is the shimmer slice, already
-                                    // covered by `light_params`).
-                                    // A07-0151 / `TileDrawing.cs:9746-9757`: the 698
-                                    // jar lid's `jar_rarity_color` reads
-                                    // `params.master_color` (omitted from
-                                    // `LightParams::key`), so the live master pulse
-                                    // rides this anim slot too.
-                                    let mut lq: u32 = 0xcbf2_9ce4;
-                                    for a in &liquid_alpha[..13] {
-                                        lq = (lq ^ a.to_bits()).wrapping_mul(0x0100_0193);
-                                    }
-                                    // A07-0157 / `TileDrawing.cs:1297-1303`: the
-                                    // 725 Noir monolith overlay (drawn inside
-                                    // this cached pass) tints by
-                                    // `Filters.Scene["Noir"].Opacity`; gate on
-                                    // a visible lit 725 (`frame_y >= 54`) so
-                                    // monolith-free views keep the key
-                                    // bit-for-bit (A07-0153 draw-loop rect).
-                                    let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
-                                        *light_mode,
-                                        draw_cam,
-                                        world_zoom,
-                                        screen,
-                                        world.width,
-                                        world.height,
-                                    );
-                                    let any_lit_noir = (vy0..=vy1).any(|ty| {
-                                        (vx0..=vx1).any(|tx| {
-                                            world.tile(tx, ty).is_some_and(|t| {
-                                                t.active()
-                                                    && t.kind == 725
-                                                    && t.frame_y >= 54
-                                            })
-                                        })
-                                    });
-                                    let noir = noir_opacity_key(
-                                        any_lit_noir,
-                                        filter_driver
-                                            .board
-                                            .state_opacity(tr_core::scene::FilterId::Noir),
-                                    );
-                                    self.ess_scale.to_bits().rotate_left(3)
-                                        ^ self.martian_light.to_bits().rotate_left(9)
-                                        ^ self.master_color.to_bits().rotate_left(17)
-                                        ^ lq
-                                        ^ noir
-                                }
-                                // A07-0205 / `Main.cs:59076-59079` (+
-                                // `TileDrawing.cs:3890`): `DebugOptions.hideWater`
-                                // gates the liquid passes and masks inside the
-                                // cached world range, so the toggle must ride
-                                // the G6 key — folded into the anim slot (XOR 1;
-                                // 0 when shown keeps the default key unchanged).
-                                ^ (crate::debug_options::hide_water() as u32),
+                            (temp_anim_key ^ (temp_anim_key >> 32)) as u32
+                        },
                             // W4-f41 + a13-mod-02-1: the EFFECTIVE armor trio
                             // (`PlayerFrame`'s `GetEffectiveArmor`, `Player.cs:
                             // 35765-35767` → `visible_armor_kinds`,
@@ -4089,7 +4080,7 @@ impl App {
                                             .rotate_left(9 * i as u32);
                                     }
                                 }
-                                if let Some(p) = render_player.as_ref() {
+                                if let Some(p) = live_render_player(player.as_ref()) {
                                     if p.wings_logic != 0 {
                                         k ^= (p.wings_logic as u32).wrapping_mul(0x85EB_CA77)
                                             ^ (p.wing_frame as u32).rotate_left(11);
@@ -4181,7 +4172,14 @@ impl App {
                                 k
                             },
                         npc_key,
-                        items_key: item::render_key(items, ((anim_time * 8.0) as u32) & 15, anim_time),
+                        // AUDIT-5 C0001: the ground-bob `anim_step`
+                        // (`(anim_time * 8) & 15`) was a pure clock that changed
+                        // 8×/s even with zero drops, so no item-free frame could
+                        // ever reuse the range. The droplist identity (and the
+                        // aura/gFade `anim_time` term when such a drop is
+                        // present) stays; bob animation refreshes on the
+                        // RenderToTargets phase.
+                        items_key: item::render_key(items, 0, anim_time),
                         hand_key: {
                             let slot = inventory.get(*selected).filter(|s| s.count > 0);
                             let held = slot.map_or(0, |s| s.kind as u32);
@@ -4204,211 +4202,17 @@ impl App {
                         // 1.2 → 1.0 (`Lighting.cs:108-116`) — the input must ride the
                         // key or a blind gain/loss keeps the previous frame's tints.
                         brightness: brightness_key(style.brightness),
-                        waterfall: waterfall.anim_key(),
-                        // S1-G-1f: the wired tile animator feeds
-                        // `Main.tileFrame`/`tileFrameCounter` rows into the
-                        // tile draw (`draw_tiles` → `draw_data` /
-                        // `case_draw_data`) — clock-dependent pixels inside
-                        // the cached range, so the state must ride the key.
-                        // Gated on an animated kind being active in the
-                        // view rect (the vine-grid key's convention): an
-                        // animator-free view keeps the pre-wiring cache
-                        // behaviour bit-for-bit.
-                        tile_anim: {
-                            // A07-0153: the real draw-loop rect (192 px
-                            // offscreen pad included), not screen±1.
-                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
-                                *light_mode,
-                                draw_cam,
-                                world_zoom,
-                                screen,
-                                world.width,
-                                world.height,
-                            );
-                            let any_animated = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world.tile(tx, ty).is_some_and(|t| {
-                                        t.active()
-                                            && tr_core::drawdata_anim::TileAnimator::is_animated_kind(
-                                                t.kind,
-                                            )
-                                    })
-                                })
-                            });
-                            let base = if any_animated {
-                                self.tile_anim.anim_key()
-                            } else {
-                                0
-                            };
-                            // W4-g34 union (research/197 §2.4): ALL 92
-                            // critter-cage ids animate through the SEPARATE
-                            // cage tables (`AnimateTiles_CritterCages`), not
-                            // `tileFrame`, and none is in `is_animated_kind`'s
-                            // gate set — so they need their own contribution.
-                            // Gated on ANY cage kind being active in the view
-                            // rect (the same convention); a cage-free view
-                            // keeps the pre-wiring key bit-for-bit. A
-                            // lane-2-only gate would leave the g33-half cages
-                            // (bunny 275, penguin, owl, ...) animating with a
-                            // stale key under the union wiring.
-                            let any_cage = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world.tile(tx, ty).is_some_and(|t| {
-                                        t.active()
-                                            && tr_core::drawdata_furniture::is_cage_kind(
-                                                t.kind,
-                                            )
-                                    })
-                                })
-                            });
-                            let mut out = if any_cage {
-                                // Mix the cage key into the tile-animator key
-                                // with one more FNV round so the two inputs
-                                // cannot collide with a tile-only state.
-                                mix_cage_anim_key(base, self.cages.anim_key())
-                            } else {
-                                base
-                            };
-                            // c0135: `draw_tiles` also feeds `CaseEnv`'s
-                            // per-frame wiring/party inputs (`&self.wiring`,
-                            // `party_is_up`) into `drawdata_cases_b` — plates
-                            // 428 and monolith 455 (echo sight 541 already
-                            // rides `light_params`). Fold their gated hash into
-                            // this same u64 slot (no `WorldFrameKey` field
-                            // addition: `app/mod.rs` is outside this bin); a
-                            // gated-off view keeps the pre-wiring key
-                            // bit-for-bit.
-                            let wiring = tile_wiring_key(
-                                world,
-                                vx0,
-                                vx1,
-                                vy0,
-                                vy1,
-                                &self.wiring,
-                                crate::world_events::party_is_up(&self.world_events),
-                            );
-                            if wiring != 0 {
-                                for b in wiring.to_le_bytes() {
-                                    out ^= b as u64;
-                                    out = out.wrapping_mul(0x0000_0100_0000_01b3);
-                                }
-                            }
-                            // A07-0251 / `TileDrawing.cs:5428-5446`: the
-                            // 349/441/468/593/594 cases read
-                            // `Animation.GetTemporaryFrame` (ticked every world
-                            // step via `temporary_animations.update_all`), so
-                            // the registry's frame data must ride the cached
-                            // world range. Gated on one of those kinds being
-                            // active in the view rect (the tile_anim
-                            // convention): a registry-free view keeps the
-                            // pre-wiring key bit-for-bit.
-                            let any_temp_anim = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world.tile(tx, ty).is_some_and(|t| {
-                                        t.active()
-                                            && matches!(t.kind, 349 | 441 | 468 | 593 | 594)
-                                    })
-                                })
-                            });
-                            if any_temp_anim {
-                                let temp = self.temporary_animations.anim_key();
-                                if temp != 0 {
-                                    for b in temp.to_le_bytes() {
-                                        out ^= b as u64;
-                                        out = out.wrapping_mul(0x0000_0100_0000_01b3);
-                                    }
-                                }
-                            }
-                            // A07-0255: the wall pass's `Main.DoUpdate_AnimateWalls`
-                            // counter (`DrawScratch::wall_anim_ticks`) picks the
-                            // source row of the 14 animated wall types
-                            // (`render/tiles.rs::wall_anim_frame`), so the cached
-                            // world range must key it (the `tile_anim` convention)
-                            // whenever one of them is in the draw-loop rect; a
-                            // wall-anim-free view keeps the pre-wiring key
-                            // bit-for-bit.
-                            let any_wall_anim = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world.tile(tx, ty).is_some_and(|t| {
-                                        crate::render::tiles::wall_is_animated(t.wall)
-                                    })
-                                })
-                            });
-                            if any_wall_anim {
-                                out = mix_wall_anim_key(out, scratch.wall_anim_ticks);
-                            }
-                            out
-                        },
-                        // W4-d58: the chest lid frames feed the chest
-                        // rewrite's source rects inside the cached range
-                        // (`CacheSpecialDraws_Part2`,
-                        // `TileDrawing.cs:4309-4320`). Gated on a
-                        // BasicChest tile (21/467) being active in the
-                        // view rect (the tile_anim convention): a
-                        // chest-free view keeps the pre-wiring cache
-                        // behaviour bit-for-bit. The hash covers every
-                        // live chest's anchor + frame — the lid animator
-                        // ticks on the world step, so an opening chest
-                        // rebuilds the range with the camera still.
-                        chest_frames: {
-                            // A07-0153: the real draw-loop rect (192 px
-                            // offscreen pad included), not screen±1.
-                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
-                                *light_mode,
-                                draw_cam,
-                                world_zoom,
-                                screen,
-                                world.width,
-                                world.height,
-                            );
-                            let any_chest = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world.tile(tx, ty).is_some_and(|t| {
-                                        t.active()
-                                            && tr_core::drawdata_furniture::is_basic_chest(
-                                                t.kind,
-                                            )
-                                    })
-                                })
-                            });
-                            if any_chest {
-                                crate::chest::chest_frame_key(&self.world_chests)
-                            } else {
-                                0
-                            }
-                        },
-                        // W4-f14: the drawn cage animator's (`self.cages`,
-                        // `drawdata_cages`) frame tables feed the cage arms'
-                        // addFrY rewrites inside the cached range — that is
-                        // the state that must ride the key, gated on a cage
-                        // kind being active in the view rect (the tile_anim
-                        // key's convention): a cage-free view keeps the
-                        // pre-wiring cache behaviour bit-for-bit.
-                        cage_anim: {
-                            // A07-0153: the real draw-loop rect (192 px
-                            // offscreen pad included), not screen±1.
-                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
-                                *light_mode,
-                                draw_cam,
-                                world_zoom,
-                                screen,
-                                world.width,
-                                world.height,
-                            );
-                            let any_cage = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world.tile(tx, ty).is_some_and(|t| {
-                                        t.active()
-                                            && tr_core::drawdata_furniture::is_cage_kind(t.kind)
-                                    })
-                                })
-                            });
-                            if any_cage {
-                                self.cages.anim_key()
-                            } else {
-                                0
-                            }
-                        },
+                        // AUDIT-5 C0001/C0013/C0014: the waterfall frame, the
+                        // tile/cage/wall/chest/temp-animation animators, the 428/455
+                        // wiring state and the herb-maturity weather gates are all
+                        // tile-target pixels. C# only re-rasterises that target on
+                        // the `renderCount == 3` phase (`Main.cs:58902-58907`); the
+                        // phase refresh samples them here without any per-frame
+                        // viewport scan.
+                        waterfall: 0,
+                        tile_anim: 0,
+                        chest_frames: 0,
+                        cage_anim: 0,
                         net_key: {
                             // FNV-1a over the peers' smoothed state and the NPC
                             // smoothing accumulators (`npc_key` covers the base
@@ -4432,44 +4236,10 @@ impl App {
                             }
                             h
                         },
-                        herb_weather: {
-                            // W4-g80: the 83 herb-maturity sheet swap
-                            // (`TileDrawing.cs:1471` → `WorldGen.
-                            // IsAlchemyPlantHarvestable`, `WorldGen.cs:
-                            // 66779-66811`) reads weather the light key does
-                            // not carry: waterleaf's `raining || cloudAlpha > 0`
-                            // gate, the deathweed moon gate, the fireblossom
-                            // `time > 40500` gate and its `!raining` dry gate
-                            // (`(!Main.raining | flag) && time > 40500`).
-                            // Gated on an herb 83 in the view rect (the
-                            // vine-grid key's convention) — herb-free views
-                            // keep the pre-wiring cache behaviour bit-for-bit.
-                            // A07-0153: the real draw-loop rect (192 px
-                            // offscreen pad included), not screen±1.
-                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
-                                *light_mode,
-                                draw_cam,
-                                world_zoom,
-                                screen,
-                                world.width,
-                                world.height,
-                            );
-                            let any_herb = (vy0..=vy1).any(|ty| {
-                                (vx0..=vx1).any(|tx| {
-                                    world
-                                        .tile(tx, ty)
-                                        .is_some_and(|t| t.active() && t.kind == 83)
-                                })
-                            });
-                            herb_weather_key(
-                                any_herb,
-                                rain.is_raining(),
-                                rain.visual_alpha(),
-                                world.blood_moon,
-                                world.moon_phase,
-                                world.time,
-                            )
-                        },
+                        // W4-g80 herb-83 maturity weather gates: sampled on the
+                        // RenderToTargets phase refresh like the other tile-target
+                        // animation clocks (comment above `waterfall: 0`).
+                        herb_weather: 0,
                         // W4-g12: `DrawGoreBehind`'s drip quads draw inside
                         // the cached range — 0 while no drip slot draws
                         // (the waterfall convention).
@@ -4568,6 +4338,13 @@ impl App {
                         && map.as_ref().is_some_and(|m| m.open);
                     let reuse_world = !is_front
                         && !fullscreen_map_frame
+                        // AUDIT-5 C0001: C# re-rasterises the tile/wall targets on
+                        // the `renderNow || renderCount == 3` phase
+                        // (`Main.cs:58902-58907`) — here the modern engine's Blur
+                        // step (`light_present`). Force the rebuild there so the
+                        // per-draw clocks/animations the key no longer carries are
+                        // sampled on the same 4-phase cadence instead of freezing.
+                        && !light_present
                         && !crate::env::no_cache()
                         && *world_key == Some(key);
                     if reuse_world {
@@ -4906,7 +4683,7 @@ impl App {
                     if game_menu {
                         let map_fullscreen =
                             settings.map_enabled && map.as_ref().is_some_and(|m| m.open);
-                        crate::render::screen_fx::draw_lens_flare(
+                        crate::render::screen_fx::draw_lens_flare_with_visibility(
                             renderer,
                             lookups,
                             world,
@@ -4922,6 +4699,8 @@ impl App {
                             true,
                             // A06-0040: `Main.netMode == 2` (`NetRole::Host`).
                             matches!(self.net, crate::app::NetRole::Host(_)),
+                            generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
+                            1.0,
                         );
                     }
                     // The LanternSky is f40's `render/lantern_sky.rs`
@@ -5116,7 +4895,7 @@ impl App {
                             anim_time,
                             (liquid_anim_frame, liquid_waterfall_frame),
                             waterfall,
-                            render_player.as_ref(),
+                            live_render_player(player.as_ref()),
                             player_assets,
                             // `DrawPlayer_27_HeldItem`'s gate
                             // (`PlayerDrawLayers.cs:3084-3086`): the item rides the
@@ -5124,7 +4903,7 @@ impl App {
                             // itemAnimation > 0 && useStyle != 0`) OR when its
                             // `holdStyle` keeps it in the hand at rest (`flag2 =
                             // holdStyle != 0`) — torches.
-                            match render_player.as_ref() {
+                            match live_render_player(player.as_ref()) {
                                 Some(_)
                                     if *swing > 0.0
                                         || inventory.get(*selected).is_some_and(|s| {
@@ -5317,6 +5096,15 @@ impl App {
                             // while dead, `TileDrawing.cs:5194`).
                             player.as_ref().map(|p| p.center().0),
                         );
+                        // AUDIT-5 C0001: the key was built BEFORE `draw_tiles`,
+                        // which may have just incremented `light.generation()` (the
+                        // Blur-phase light recompute). Re-key with the post-compute
+                        // generation so the next non-Blur frames compare equal and
+                        // reuse for the rest of the 4-phase cycle.
+                        let key = WorldFrameKey {
+                            light_generation: light.generation(),
+                            ..key
+                        };
                         *world_key = Some(key);
                     }
                     // `Main.essScale`'s drift (`Main.cs:63969-63982`) now runs
@@ -5635,13 +5423,21 @@ impl App {
                     // c1651 — `Main.CacheProjDraws` (`Main.cs:39181-39216`) +
                     // `DrawProjectiles` (`:22618`: active, type > 0, !hide,
                     // drawLayer == 0): the live pass walks the layer buckets
-                    // in the C# call order (1, 2, then 6 FirstFractals / 3
-                    // BehindProjectiles / 0 DrawProjectiles / 4 OverPlayers),
-                    // each in ascending slot order; the 7/8 held-item kinds
-                    // stay in the effect range until the player layers own
-                    // them. Layer 5 (Wire Kite 651) is drawn by the over-wire
-                    // pass below; `hide` comes from `set_defaults_hide`.
-                    for layer in [1u8, 2, 6, 3, 0, 4, 7, 8] {
+                    // in the C# call order (6 FirstFractals / 3 BehindProjectiles
+                    // / 0 DrawProjectiles), each in ascending slot order; layer 4
+                    // (OverPlayers) draws AFTER `DrawPlayers_AfterProjectiles`
+                    // in the fused tail below (`:63961-63962`, A5 C0186). Layers
+                    // 1/2 (`DrawCacheProjsBehindNPCsAndTiles`/`BehindNPCs`,
+                    // `:65104`/`:65120`) need the tile/NPC seams inside
+                    // `render/tiles.rs::draw_tiles` (deadline: CROSS_FILE note
+                    // in the A5 report); layers 7/8 held-item kinds stay in the
+                    // effect range until the player layers own them (documented
+                    // deviation, ANALYSIS "drawLayer 7"). Layer 5 (Wire Kite
+                    // 651) is drawn by the over-wire pass below; `hide` comes
+                    // from `set_defaults_hide`.
+                    macro_rules! draw_proj_layers {
+                        ($layers:expr) => {
+                    for layer in $layers {
                     for (pi, p) in projectiles.slots().iter().enumerate().filter(|(_, p)| {
                         p.active && p.kind != 0 && !p.hide && p.draw_layer == layer
                     }) {
@@ -5692,8 +5488,7 @@ impl App {
                         // adds the mount-52 `(direction * 14, -10)` nudge and
                         // `:28752`/`:28039` take the owner's stringColor.
                         let owner_data = if p.owner == local_owner {
-                            render_player
-                                .as_ref()
+                            live_render_player(player.as_ref())
                                 .map(|pl| proj_owner_string_anchor(pl, p.kind))
                         } else {
                             // A07-0160 / `Main.cs:28618-28769`: a remote owner
@@ -5748,7 +5543,7 @@ impl App {
                         // not reconstructed by `remote_draw_player` → 0).
                         let proj_dye = if p.owner == local_owner {
                             crate::player::Player::projectile_desired_shader(
-                                render_player.as_ref(),
+                                live_render_player(player.as_ref()),
                                 p,
                             )
                         } else {
@@ -5773,8 +5568,10 @@ impl App {
                             self.mouse_text_color,
                             self.rngs.global(),
                             p.owner == local_owner
-                                && render_player.as_ref().is_some_and(|pl| pl.slow_magic_use),
-                            (p.owner == local_owner && render_player.is_some())
+                                && live_render_player(player.as_ref())
+                                    .is_some_and(|pl| pl.slow_magic_use),
+                            (p.owner == local_owner
+                                && live_render_player(player.as_ref()).is_some())
                                 .then_some(self.player_name.as_str()),
                             // `Main.LocalPlayer.miscCounter` for the 1101/1102
                             // phase glow (`Item.cs:41286-41296`, p00535 c15297-c15301).
@@ -5782,6 +5579,19 @@ impl App {
                             proj_dye,
                         );
                     }
+                    }
+                        };
+                    }
+                    // A5 C0186: the generic `DrawProjectiles` slot carries
+                    // FirstFractals (6) → BehindProjectiles (3) → DrawProjectiles
+                    // (0), then layers 1/2 (cross-file seam) and the documented
+                    // 7/8 held-item deviation. Layer 4 is deferred until after
+                    // the players in the fused tail; the layer-target path keeps
+                    // it in this prefix because its split renders the prefix at
+                    // `LayerPass::Projectiles`.
+                    draw_proj_layers!([1u8, 2, 6, 3, 0, 7, 8]);
+                    if layer_targets_on {
+                        draw_proj_layers!([4u8]);
                     }
                     // The re-tag above: move this pass's UI-range quads into
                     // the world-effect range, preserving their push order (and
@@ -5809,7 +5619,7 @@ impl App {
                     // projectiles (before rain/gore/dust).
                     if !layer_targets_on {
                         let tail_start = renderer.world.len();
-                        let tail_held = match render_player.as_ref() {
+                        let tail_held = match live_render_player(player.as_ref()) {
                             Some(_)
                                 if *swing > 0.0
                                     || inventory.get(*selected).is_some_and(|s| {
@@ -5872,8 +5682,7 @@ impl App {
                             // `render_player` is None) rides the LocalPlayer
                             // slot of `DrawPlayers_AfterProjectiles`
                             // (`Main.cs:63961`, `LegacyPlayerRenderer.cs:274-283`).
-                            render_player
-                                .as_ref()
+                            live_render_player(player.as_ref())
                                 .or_else(|| player.as_ref().filter(|p| p.ghost)),
                             tail_held,
                             tail_armor,
@@ -5899,6 +5708,23 @@ impl App {
                             // A07-0274 — `Main.netMode` for Team Dye (1969).
                             crate::bug_net::role_net_mode(&self.net),
                         );
+                        // A5 C0186 / `Main.cs:63961-63962`: the players and the
+                        // over-player NPCs above pushed into the world range;
+                        // re-tag them into `fx` now, then draw the layer-4
+                        // OverPlayers cache so it composites OVER the players
+                        // (`DrawCachedProjs(DrawCacheProjsOverPlayers)`) and
+                        // UNDER `DrawItems` (pushed into world below and
+                        // re-tagged at the end of this block).
+                        retag_world_range_to_fx(
+                            renderer, tail_start, draw_cam, world_zoom, screen,
+                        );
+                        let over_player_ui_start = renderer.ui.len();
+                        draw_proj_layers!([4u8]);
+                        if renderer.ui.len() > over_player_ui_start {
+                            let moved: Vec<_> =
+                                renderer.ui.drain(over_player_ui_start..).collect();
+                            renderer.fx.extend(moved);
+                        }
                         // `LegacyPlayerRenderer.cs:176` — `DrawPlayer_07_LeinforsHairShampoo`
                         // runs inside EVERY drawn player's legacy draw, between
                         // `06_WebbedDebuffBack` and `08_Backpacks` (`PlayerDrawLayers.cs:398-433`).
@@ -5909,7 +5735,7 @@ impl App {
                         for rp in &tail_peers {
                             let (pl, held, armor) =
                                 crate::render::tiles::remote_draw_player(rp, world);
-                            crate::main_dust::leinfors_hair_feed(
+                            crate::main_dust::leinfors_hair_feed_with_emit(
                                 &pl,
                                 held,
                                 armor,
@@ -5920,10 +5746,11 @@ impl App {
                                 self.rngs.global(),
                                 dust,
                                 &draw_spawn_ctx,
+                                !self.stepper.drawn_this_update,
                             );
                         }
-                        if let Some(pl) = render_player.as_ref() {
-                            crate::main_dust::leinfors_hair_feed(
+                        if let Some(pl) = live_render_player(player.as_ref()) {
+                            crate::main_dust::leinfors_hair_feed_with_emit(
                                 pl,
                                 tail_held,
                                 tail_armor,
@@ -5934,6 +5761,7 @@ impl App {
                                 self.rngs.global(),
                                 dust,
                                 &draw_spawn_ctx,
+                                !self.stepper.drawn_this_update,
                             );
                         }
                         // `Main.cs:63969-63982`: the `essScale` drift sits
@@ -6204,7 +6032,7 @@ impl App {
                             liquid_alpha,
                             &self.scene_metrics,
                             self.bg_style,
-                            render_player.as_ref(),
+                            live_render_player(player.as_ref()),
                             self.time_for_visuals,
                             &*waterfall,
                             // A07-0250 / `Main.cs:59099-59105`: the per-frame
@@ -6455,7 +6283,7 @@ impl App {
                         let map_fullscreen =
                             settings.map_enabled && map.as_ref().is_some_and(|m| m.open);
                         let should_draw_surface_bg = !remix && !(remix && drunk) && !map_fullscreen;
-                        crate::render::screen_fx::draw_lens_flare(
+                        crate::render::screen_fx::draw_lens_flare_with_visibility(
                             renderer,
                             lookups,
                             world,
@@ -6481,6 +6309,8 @@ impl App {
                             // `sceneArea.bgTopY` to 0 for `LastCelestialBodyPosition`
                             // (`Main.cs:63746-63749`).
                             matches!(self.net, crate::app::NetRole::Host(_)),
+                            generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
+                            1.0,
                         );
                     }
                     // `Main.cs:62322-62324`: `ScreenDarkness.DrawFront`,
@@ -6506,8 +6336,7 @@ impl App {
                         ui::bars::main_screen_position(*camera, screen)[1] as i32;
                     let translation_y =
                         (screen.y * 0.5 - screen.y * 0.5 / world_zoom).round_ties_even();
-                    let player_rect = render_player
-                        .as_ref()
+                    let player_rect = live_render_player(player.as_ref())
                         .or(player.as_ref())
                         .map(|p| {
                             let sx = (p.x - draw_cam.x) * world_zoom + screen.x * 0.5;
@@ -6835,6 +6664,14 @@ impl App {
                         // world range on the next normal frame (C# runs no
                         // world pass while `mapFullscreen`, `Main.cs:63852-63886`).
                         if fullscreen_map_frame {
+                            *world_key = None;
+                        }
+                        // AUDIT-5 C0001: a front-screen frame ran
+                        // `begin_frame()` (the world range is empty), so the
+                        // cached key must go too — otherwise the first frame back
+                        // in the world could take a key-equal reuse hit against
+                        // an empty world range.
+                        if is_front {
                             *world_key = None;
                         }
                     }
@@ -8652,14 +8489,23 @@ impl App {
                                     old_recipe,
                                     self.focus_recipe,
                                 );
-                                self.craft_last_available = craft_available.to_vec();
+                                // A5 C0189: reuse the persistent snapshot buffer
+                                // (clear + refill in place) instead of allocating
+                                // a fresh Vec every drawn frame; skip entirely
+                                // when the raw list is unchanged.
+                                if self.craft_last_available.as_slice() != craft_available.as_slice() {
+                                    self.craft_last_available.clear();
+                                    self.craft_last_available.extend_from_slice(&craft_available);
+                                }
                             }
                         }
                         // `NewCraftingUI.UpdateContents` (`:596-617`): the
                         // persistent `_filteredRecipes` list (synced before the
                         // field destructure, includes lapsed unavailable rows);
                         // the raw list above stays the focus/available index space.
-                        let craft_shown = craft_shown_pre.clone();
+                        // A5 C0189: borrow the persistent list directly (no
+                        // per-frame clone).
+                        let craft_shown: &[usize] = &self.craft_grid_shown;
                         // S1-W4-g81 residuals — `DrawInterface_31_BuilderAccToggles`
                         // (`Main.cs:46702-46705` → `DrawBuilderAccToggles(10, 77)`,
                         // `:48665-48916`): the wire-channel cycle column + the
@@ -9112,7 +8958,7 @@ impl App {
                             settings.mouse_border_color,
                             smart_cursor,
                             &craft_available,
-                            &craft_shown,
+                            craft_shown,
                             &craft_owned_pre,
                             // `Main.guideItem` (`NewCraftingUI.cs:441-448`).
                             &self.guide_item,
@@ -10448,10 +10294,15 @@ impl App {
                                         // not already claimed this frame, and
                                         // the pylon hover did not cancel the
                                         // wormhole.
+                                        // A5 C0177 / `Main.cs:57491`: Host &
+                                        // Play is `NetRole::Host` (net_mode 2)
+                                        // but runs the C# `netMode == 1`
+                                        // client arm; only `NetRole::Off`
+                                        // (net_mode 0) is excluded.
                                         let unity_eligible = slot != fs_pin_local_slot
                                             && local_team > 0
                                             && local_team == rp.team
-                                            && net_mode == 1
+                                            && net_mode != 0
                                             && unity_potion_pre
                                             && !unity_flag3
                                             && !map.cancel_wormhole;
@@ -10981,7 +10832,7 @@ impl App {
                             let mut remote_vec: Vec<_> =
                                 remote_players.values().cloned().collect();
                             remote_vec.sort_by_key(|rp| rp.id);
-                            let held = match render_player.as_ref() {
+                            let held = match live_render_player(player.as_ref()) {
                                 Some(_)
                                     if *swing > 0.0
                                         || inventory.get(*selected).is_some_and(|s| {
@@ -11108,8 +10959,7 @@ impl App {
                                 // A07-0158: the split `Screen` layer tail also
                                 // draws the hardcore ghost in the LocalPlayer
                                 // slot (`draw_post_projectile_players_and_npcs`).
-                                player: render_player
-                                    .as_ref()
+                                player: live_render_player(player.as_ref())
                                     .or_else(|| player.as_ref().filter(|p| p.ghost)),
                                 player_assets,
                                 held,
@@ -11576,7 +11426,10 @@ impl App {
             .unwrap_or(0);
         self.focus_recipe =
             craft::try_refocusing_recipe(craft_available, old_recipe, self.focus_recipe);
-        self.craft_last_available = craft_available.to_vec();
+        if self.craft_last_available.as_slice() != craft_available {
+            self.craft_last_available.clear();
+            self.craft_last_available.extend_from_slice(craft_available);
+        }
     }
 
     /// [`Self::craft_raw_list`] plus the folded `Recipe._ownedItems` map
@@ -11679,21 +11532,43 @@ impl App {
             self.player.as_ref().map_or(&no_banks, |p| &p.banks),
             &in_range,
         );
-        let available = craft::available_with_gates(
-            &self.inventory,
-            &self.equip,
-            &self.world_chests,
-            self.player.as_ref().map_or(&no_banks, |p| &p.banks),
-            &in_range,
-            &env.adj,
-            &env.zones,
-            None,
-            // `Recipe.cs:235-241`: a non-air `Main.guideItem` replaces the
-            // whole list (`collect_guide_recipes`); `Some(0)` is air and
-            // falls through to the normal scan.
-            Some(self.guide_item.kind),
-            &env.gates,
-        );
+        // A5 C0181: reuse the `owned` map collected above for the available
+        // filter instead of calling `craft::available_with_gates`, which ran a
+        // second `collect_owned` scan over the same inventory/chests. The guide
+        // arm (`Recipe.cs:235-241`) is the only branch that discards `owned`,
+        // and `available_with_gates` returns `collect_guide_recipes` before
+        // its own scan, so it stays delegated.
+        let available = if self.guide_item.kind != 0 {
+            craft::available_with_gates(
+                &self.inventory,
+                &self.equip,
+                &self.world_chests,
+                self.player.as_ref().map_or(&no_banks, |p| &p.banks),
+                &in_range,
+                &env.adj,
+                &env.zones,
+                None,
+                // `Recipe.cs:235-241`: a non-air `Main.guideItem` replaces the
+                // whole list (`collect_guide_recipes`); `Some(0)` is air and
+                // falls through to the normal scan.
+                Some(self.guide_item.kind),
+                &env.gates,
+            )
+        } else {
+            // `Recipe.cs:230-259`: `filter` is `None` here, so this mirrors
+            // `available_with_gates`'s normal arm exactly (`craftable` then
+            // the two world/player gates, `Recipe.cs:349-356`).
+            craft::RECIPES
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    craft::craftable(r, &owned, &env.adj, &env.zones)
+                        && !(r.need_mechdusa && !env.gates.mechdusa)
+                        && !(r.need_torch_gods_favor && !env.gates.unlocked_biome_torches)
+                })
+                .map(|(i, _)| i)
+                .collect()
+        };
         (available, owned, Some(env))
     }
 }
@@ -13992,32 +13867,46 @@ mod a07_m293_tests {
         );
     }
 
-    /// A07-0153 — the G6 key gates scan the real `draw_tiles` rect
-    /// (`TileDrawing.GetScreenDrawArea` + `draw_loop_bounds`, `TileDrawing.cs:
-    /// 6676-6678`/`:509-511`), not the old `screen/zoom ± 1` probe.
+    /// A07-0153 / AUDIT-5 C0013-C0014 — the G6 key no longer walks the
+    /// viewport to arm animation gates: C# checks those inputs per cell inside
+    /// the single `TileDrawing.Draw` pass on the `renderCount == 3` phase
+    /// (`TileDrawing.cs:509-511`, `Main.cs:58892-58907`), and the world range
+    /// now refreshes on that same phase (`!light_present` + post-compute
+    /// `light_generation`).
     #[test]
-    fn a07_0153_key_gates_scan_the_draw_loop_rect() {
-        use tr_core::lighting::LightMode;
-        let screen = Vec2::new(1600.0, 800.0);
-        let camera = Vec2::new(1600.0, 800.0);
-        let rect = key_gate_tile_rect(LightMode::Color, camera, 1.0, screen, 4200, 1200);
-        assert_eq!(rect, (35, 165, 12, 95));
-        // The old probe spanned x 49..=151 / y 24..=76; a tile in the 192 px
-        // offscreen strip (e.g. 40,50) lies outside it and inside the draw loop.
-        assert!(rect.0 <= 40 && 40 <= rect.1 && rect.2 <= 50 && 50 <= rect.3);
-        // Retro/Trippy draw to screen: `!drawToScreen` false drops the pad.
-        let retro = key_gate_tile_rect(LightMode::Retro, camera, 1.0, screen, 4200, 1200);
-        assert_eq!(retro, (47, 153, 24, 83));
+    fn a07_0153_world_key_no_longer_scans_the_viewport() {
         let src = include_str!("draw.rs").replace("\r\n", "\n");
         let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let key_at = code
+            .find("let key = WorldFrameKey {")
+            .expect("the WorldFrameKey literal");
+        let key_end = key_at
+            + code[key_at..]
+                .find("\n                    };")
+                .expect("the WorldFrameKey literal end");
+        let key_src = &code[key_at..key_end];
+        for banned in ["world.tile(", "key_gate_tile_rect(", "tile_wiring_key("] {
+            assert!(
+                !key_src.contains(banned),
+                "WorldFrameKey construction must not scan tiles: {banned}"
+            );
+        }
+        // The only viewport scan left is the rare temporary-animation gate:
+        // its registry is empty in ordinary worlds (`anim_key() == 0`), so the
+        // common path performs zero tile probes.
+        assert_eq!(
+            code.matches("(vy0..=vy1).any(").count(),
+            1,
+            "only the registered-temp-animation gate scans the viewport"
+        );
         assert!(
-            !code.contains("screen * 0.5 / *zoom"),
-            "the screen±1 gate probe is gone"
+            code.contains("if self.temporary_animations.anim_key() != 0 {"),
+            "the single remaining scan is gated on a live temp animation"
         );
         assert_eq!(
             code.matches("key_gate_tile_rect(").count(),
-            7,
-            "six key gates (incl. A07-0157 noir opacity) + the helper definition"
+            2,
+            "helper definition + the one gated temporary-animation call"
         );
     }
 
@@ -15063,82 +14952,97 @@ mod a07_m292_draw_tests {
         assert!(code.contains(stored_write.as_str()), "the DrawWaters write stays");
     }
 
-    /// A07-0150 — `Main.cs:3033` (`WindForVisuals => windSpeedCurrent`): the
-    /// sway reads `wind.speed_current` directly (additive term + the
-    /// 0.08..0.18 amplitude lerp), so the live speed must ride the G6 key's
-    /// anim slot beside the sway counters.
+    /// A07-0150 / AUDIT-5 C0001 — `Main.cs:3033` (`WindForVisuals =>
+    /// windSpeedCurrent`) made the sway read the per-draw wind speed; keying it
+    /// in the G6 `anim` slot forced a world-range rebuild on every windy draw.
+    /// The world range now samples wind state on the C# `renderCount == 3`
+    /// refresh phase (`Main.cs:58902-58907`), so the key carries no wind clock.
     #[test]
-    fn a07_0150_world_key_anim_slot_hashes_wind_speed_current() {
+    fn a07_0150_wind_clock_is_sampled_on_the_render_phase_not_keyed() {
         let src = include_str!("draw.rs").replace("\r\n", "\n");
         let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
-        let anim = anim_slot_src(code);
-        let needle = ["^ wind.", "speed_current.to_bits()"].concat();
+        let at = code
+            .find("anim: if style.perturb > 0.0 || legacy_active {")
+            .expect("the WorldFrameKey anim slot");
+        let end = at + code[at..].find("player_key: {").expect("the anim slot tail");
+        let anim = &code[at..end];
         assert!(
-            anim.contains(needle.as_str()),
-            "the anim slot must hash wind.speed_current.to_bits()"
+            !anim.contains("wind."),
+            "the per-draw wind clock must not ride the G6 anim slot"
         );
-        let sway = ["wind.sway_enabled", " && wind.speed_current.abs() > 0.08"].concat();
-        let sway_at = anim.find(sway.as_str()).expect("the sway-counter branch");
-        let needle_at = anim.find(needle.as_str()).expect("the speed hash");
         assert!(
-            sway_at < needle_at,
-            "the speed hash sits inside/after the sway branch"
+            anim.contains("anim_time.to_bits()"),
+            "the legacy per-draw rebuild arm stays"
         );
     }
 
-    /// A07-0151 — `TileDrawing.cs:9746-9757`: the 698 jar lid's
-    /// `jar_rarity_color` reads `params.master_color`, which is deliberately
-    /// omitted from `LightParams::key`, so `self.master_color` must ride the
-    /// G6 key's anim slot (beside `ess_scale`/`martian_light`/`liquid_alpha`).
+    /// A07-0151 / AUDIT-5 C0001 — `TileDrawing.cs:9746-9757`: `masterColor` is
+    /// a per-tick pulse; keying it (and `LightParams::identity()`'s
+    /// `mouse_text_color`/`disco`/etc.) made the G6 range impossible to hit.
+    /// `world_key_light_params` keeps only the structural light inputs.
     #[test]
-    fn a07_0151_world_key_anim_slot_hashes_master_color() {
+    fn a07_0151_per_draw_master_color_is_not_keyed() {
+        use super::world_key_light_params;
+        use tr_core::lighting::LightParams;
+        let base = LightParams::default();
+        let k0 = world_key_light_params(&base);
+        let mut p = base;
+        p.master_color = 0.0;
+        assert_eq!(
+            k0,
+            world_key_light_params(&p),
+            "master pulse must not invalidate G6"
+        );
+        let mut p = base;
+        p.mouse_text_color = 190;
+        p.disco = [1, 2, 3];
+        p.global_time = 9.0;
+        p.time_for_visuals = 1234.0;
+        assert_eq!(
+            k0,
+            world_key_light_params(&p),
+            "per-draw clocks must not invalidate G6"
+        );
+        let mut p = base;
+        p.draw_invisible_walls = !base.draw_invisible_walls;
+        assert_ne!(
+            k0,
+            world_key_light_params(&p),
+            "structural light inputs still key"
+        );
         let src = include_str!("draw.rs").replace("\r\n", "\n");
         let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
-        let anim = anim_slot_src(code);
-        let needle = ["self.master_color.", "to_bits().rotate_left(17)"].concat();
         assert!(
-            anim.contains(needle.as_str()),
-            "the anim slot must hash self.master_color.to_bits()"
+            code.contains("light_params: world_key_light_params(&params),"),
+            "the G6 key uses the structural identity"
         );
-        // The light key intentionally omits master_color (params.rs doc); the
-        // world-range identity (`params.identity()`) therefore rides `anim`.
-        let identity = ["light_params: ", "params.identity(),"].concat();
-        assert!(code.contains(identity.as_str()), "G6 key uses params.identity()");
+        assert!(
+            !code.contains("light_params: params.identity(),"),
+            "the full per-draw identity is gone from the key"
+        );
     }
 
-    /// A07-0205 — `Main.cs:59076-59079` + `TileDrawing.cs:3890`: the
-    /// `DebugOptions.hideWater` toggle switches the liquid passes and the
-    /// behind-tile masks inside the cached world range, so it must ride the
-    /// G6 `WorldFrameKey`'s anim slot (XOR 1; 0 when shown keeps the default
-    /// key bit-for-bit).
+    /// A07-0205 / AUDIT-5 C0001 — `DebugOptions.hideWater` gates the liquid
+    /// passes inside the tile target; the tile target now refreshes on the C#
+    /// `renderCount == 3` phase, so the toggle is sampled there instead of
+    /// riding the per-frame key. The consumers stay gated on the flag.
     #[test]
-    fn a07_0205_world_key_anim_slot_carries_hide_water() {
+    fn a07_0205_hide_water_is_sampled_on_the_render_phase_not_keyed() {
         let src = include_str!("draw.rs").replace("\r\n", "\n");
         let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
-        let anim = anim_slot_src(code);
+        let at = code
+            .find("let key = WorldFrameKey {")
+            .expect("the WorldFrameKey literal");
+        let end = at + code[at..].find("\n                    };").expect("key end");
         assert!(
-            anim.contains("^ (crate::debug_options::hide_water() as u32),"),
-            "the anim slot must fold DebugOptions.hideWater into the key"
+            !code[at..end].contains("hide_water()"),
+            "the anim slot must not carry the per-frame hideWater toggle"
         );
-        // The two consumers inside the cached range stay gated on the flag.
         let liquids = include_str!("../../render/liquids.rs").replace("\r\n", "\n");
         assert!(liquids.contains("if crate::debug_options::hide_water() {"));
         assert!(liquids.contains(
             "crate::env::no_liqbehind() || crate::debug_options::hide_water()"
         ));
-    }
-
-    /// The `anim` field expression of the `WorldFrameKey` literal, up to the
-    /// next named field (`player_key`).
-    fn anim_slot_src(code: &str) -> &str {
-        let at = code
-            .find("anim: (if style.perturb > 0.0 || legacy_active {")
-            .expect("the WorldFrameKey anim slot");
-        let end = at
-            + code[at..]
-                .find("// W4-f41 + a13-mod-02-1")
-                .expect("the anim slot tail");
-        &code[at..end]
     }
 }
 
@@ -15315,12 +15219,14 @@ mod a07_m294_tests {
         src[..end].to_string()
     }
 
-    /// A07-0157 — `TileDrawing.cs:1297-1303`: the 725 Noir monolith overlay
-    /// inside the cached tile pass tints by `Filters.Scene["Noir"].Opacity`,
-    /// so the opacity is gated into the G6 key while a lit 725 (`frame_y >= 54`)
-    /// is in view; monolith-free views keep the key bit-for-bit.
+    /// A07-0157 / AUDIT-5 C0001/C0014 — `TileDrawing.cs:1297-1303`: the 725
+    /// Noir monolith overlay inside the tile target tints by
+    /// `Filters.Scene["Noir"].Opacity`. Keying it with a per-frame viewport
+    /// scan made G6 impossible to hit while the filter faded; the tile target
+    /// now refreshes on the C# `renderCount == 3` phase (`Main.cs:58902-58907`),
+    /// which samples the live opacity without a key scan.
     #[test]
-    fn a07_0157_noir_opacity_rides_the_world_frame_key() {
+    fn a07_0157_noir_opacity_is_sampled_on_the_render_phase_not_keyed() {
         assert_eq!(noir_opacity_key(false, 0.75), 0, "no lit 725 → no key bits");
         assert_eq!(noir_opacity_key(true, 0.0), 0.0f32.to_bits());
         assert_ne!(
@@ -15329,11 +15235,16 @@ mod a07_m294_tests {
             "the fade value must change the key"
         );
         let code = draw_code();
-        assert!(code.contains("let noir = noir_opacity_key("));
+        assert!(
+            !code.contains("let noir = noir_opacity_key("),
+            "the per-frame noir key scan is gone"
+        );
+        assert!(
+            code.contains("noir_opacity: filter_driver"),
+            "the tile pass keeps receiving the live filter opacity"
+        );
         assert!(code.contains(".state_opacity(tr_core::scene::FilterId::Noir),"));
-        assert!(code.contains("t.kind == 725"));
-        assert!(code.contains("t.frame_y >= 54"));
-        assert!(code.contains("^ noir"), "the gated opacity rides the anim slot");
+        assert!(!code.contains("^ noir"), "the opacity no longer rides the anim slot");
         let tiles = tiles_code();
         assert!(
             tiles.contains("noir_opacity,"),
@@ -15873,7 +15784,7 @@ mod a07_m291_tests {
             "self.send_player_teleport_65(x, y, 3, 2, None);",
             "self.take_unity_potion();",
             "let unity_eligible = slot != fs_pin_local_slot",
-            "&& net_mode == 1",
+            "&& net_mode != 0",
             "&& unity_potion_pre",
             "unity_map_hover_tick",
         ] {
@@ -15906,15 +15817,18 @@ mod a07_m291_tests {
 mod a07_m347_tests {
     use super::*;
 
-    /// A07-0255 — `Main.DoUpdate_AnimateWalls` (`Main.cs:19611-19823`) ticks
-    /// the source rows of the 14 animated wall ids (`render/tiles.rs::
-    /// wall_anim_frame`); the cached world-range key must change with
-    /// `DrawScratch::wall_anim_ticks` whenever one is in the draw-loop rect.
+    /// A07-0255 / AUDIT-5 C0001/C0013 — `Main.DoUpdate_AnimateWalls`
+    /// (`Main.cs:19611-19823`) ticks the source rows of the 14 animated wall
+    /// ids (`render/tiles.rs::wall_anim_frame`); the ticks were folded into
+    /// the G6 key slot through a per-frame viewport scan. The tile target now
+    /// refreshes on the C# `renderCount == 3` phase (`Main.cs:58902-58907`),
+    /// which samples `DrawScratch::wall_anim_ticks`, so the key carries no
+    /// wall-anim scan.
     #[test]
-    fn a07_0255_wall_anim_ticks_ride_the_tile_anim_key() {
+    fn a07_0255_wall_anim_ticks_are_sampled_on_the_render_phase() {
         let k0 = mix_wall_anim_key(0, 0);
         let k1 = mix_wall_anim_key(0, 1);
-        assert_ne!(k0, k1, "a wall-animation tick must rebuild the cached range");
+        assert_ne!(k0, k1, "a wall-animation tick must change the mix");
         assert_eq!(mix_wall_anim_key(k0, 5), mix_wall_anim_key(k0, 5));
         assert_ne!(mix_wall_anim_key(0, 0), mix_wall_anim_key(123, 0));
         for w in [136u16, 137, 144, 168, 169, 172, 225, 226, 227, 242, 243, 347, 357, 365] {
@@ -15925,17 +15839,14 @@ mod a07_m347_tests {
         }
         let src = include_str!("draw.rs").replace("\r\n", "\n");
         let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
-        let at = code.find("tile_anim: {").expect("tile_anim slot");
-        let end = at + code[at..].find("chest_frames: {").expect("end of tile_anim slot");
-        let body = &code[at..end];
-        for needle in [
-            "let any_wall_anim = (vy0..=vy1).any(|ty| {",
-            "crate::render::tiles::wall_is_animated(t.wall)",
-            "if any_wall_anim {",
-            "out = mix_wall_anim_key(out, scratch.wall_anim_ticks);",
-        ] {
-            assert!(body.contains(needle), "tile_anim slot must carry {needle}");
-        }
+        assert!(
+            !code.contains("any_wall_anim"),
+            "the per-frame wall-anim viewport scan is gone"
+        );
+        assert!(
+            !code.contains("tile_anim: {") && !code.contains("chest_frames: {"),
+            "the key literal no longer builds scanned tile-anim slots"
+        );
     }
 }
 
@@ -15966,5 +15877,434 @@ mod a07_m361_tests {
         ] {
             assert!(body.contains(needle), "catch arm must carry {needle}");
         }
+    }
+}
+
+/// AUDIT-5 ch-02 (fix7): G6 world-range refresh policy witnesses.
+#[cfg(test)]
+mod a5_ch02_tests {
+    use super::world_key_light_params;
+    use tr_core::lighting::LightParams;
+
+    fn draw_code() -> String {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let end = src.find("#[cfg(test)]").expect("test modules");
+        src[..end].to_string()
+    }
+
+    /// C0001 — `Main.cs:58892-58907`: the G6 key must not carry the per-draw
+    /// light clocks through `LightParams::identity()`; structural light inputs
+    /// still distinguish the key, while the four-phase render refresh samples
+    /// the clocks.
+    #[test]
+    fn a5_c0001_world_key_uses_structural_light_params_identity() {
+        let base = LightParams::default();
+        let k = world_key_light_params(&base);
+        let mut clocks = base;
+        clocks.mouse_text_color = 190;
+        clocks.disco = [9, 8, 7];
+        clocks.demon_torch = 0.25;
+        clocks.global_time = 17.0;
+        clocks.time_for_visuals = 4321.0;
+        clocks.time = 1234.0;
+        clocks.sky = [0.1, 0.2, 0.3];
+        clocks.hell_glow = 0.5;
+        clocks.shimmer_darken = 0.4;
+        clocks.shimmer_alpha = 0.5;
+        clocks.cage_mode = [[2; tr_core::tile_light::CAGE_FRAMES]; 3];
+        clocks.rng_seed = 0xDEAD_BEEF;
+        clocks.air_light_decay = 0.5;
+        clocks.solid_light_decay = 0.25;
+        clocks.sundial_cooldown = 3;
+        clocks.moondial_cooldown = 4;
+        assert_eq!(
+            k,
+            world_key_light_params(&clocks),
+            "per-draw clocks must not invalidate the world-range cache"
+        );
+        let mut p = base;
+        p.draw_invisible_walls = !p.draw_invisible_walls;
+        assert_ne!(k, world_key_light_params(&p), "draw_invisible_walls keys");
+        let mut p = base;
+        p.water_style = p.water_style.wrapping_add(1);
+        assert_ne!(k, world_key_light_params(&p), "water_style keys");
+        let mut p = base;
+        p.blind = !p.blind;
+        assert_ne!(k, world_key_light_params(&p), "blind keys");
+        let mut p = base;
+        p.raining = !p.raining;
+        assert_ne!(k, world_key_light_params(&p), "raining keys");
+        let mut p = base;
+        p.day_time = !p.day_time;
+        assert_ne!(k, world_key_light_params(&p), "day_time keys");
+        let mut p = base;
+        p.net_mode = p.net_mode.wrapping_add(1);
+        assert_ne!(k, world_key_light_params(&p), "net_mode keys");
+        let code = draw_code();
+        assert!(
+            code.contains("light_params: world_key_light_params(&params),"),
+            "WorldFrameKey must use the structural identity"
+        );
+        assert!(
+            !code.contains("params.identity(),"),
+            "the per-draw LightParams::identity() must not key G6"
+        );
+        assert!(
+            code.contains("sky_light: [0; 3],") && code.contains("hell_glow: 0,"),
+            "per-draw sky/hell clocks are sampled on the refresh phase"
+        );
+        assert!(
+            code.contains("items_key: item::render_key(items, 0, anim_time),"),
+            "the unconditional item bob phase must not key G6"
+        );
+    }
+
+    /// C0013 — the WorldFrameKey literal performs no viewport tile walks and
+    /// no animation-gate scans (the ~10 scans per frame are gone); the old
+    /// `key_gate_tile_rect` scanner is retired.
+    #[test]
+    fn a5_c0013_world_key_never_scans_the_viewport() {
+        let code = draw_code();
+        let key_at = code
+            .find("let key = WorldFrameKey {")
+            .expect("WorldFrameKey literal");
+        let key_end = key_at
+            + code[key_at..]
+                .find("\n                    };")
+                .expect("WorldFrameKey literal end");
+        let key = &code[key_at..key_end];
+        for banned in [
+            "world.tile(",
+            "(vy0..=vy1).any(",
+            "key_gate_tile_rect(",
+            "tile_wiring_key(",
+            "tile_anim.anim_key()",
+            "cages.anim_key()",
+            "temporary_animations.anim_key()",
+            "chest_frame_key(",
+            "mix_cage_anim_key(",
+            "mix_wall_anim_key(",
+            "herb_weather_key(",
+            "noir_opacity_key(",
+        ] {
+            assert!(
+                !key.contains(banned),
+                "WorldFrameKey must not contain {banned}"
+            );
+        }
+        assert_eq!(
+            code.matches("key_gate_tile_rect(").count(),
+            2,
+            "helper definition + the single gated temp-animation call"
+        );
+        assert_eq!(
+            code.matches("(vy0..=vy1).any(").count(),
+            1,
+            "only the rare temp-animation gate scans the viewport"
+        );
+        assert!(
+            code.contains("if self.temporary_animations.anim_key() != 0 {"),
+            "the one remaining scan is gated on a live temp animation"
+        );
+        assert!(
+            code.contains("let temp = self.temporary_animations.anim_key();"),
+            "the temp-animation key contribution stays wired"
+        );
+    }
+
+    /// C0014 — the world range refreshes on the C# `RenderToTargets`
+    /// `renderNow || renderCount == 3` cadence (`Main.cs:58902-58907`):
+    /// `light_present` (the Blur step that recomputes the light map) blocks
+    /// reuse, and the stored key takes the post-compute `light_generation` so
+    /// the following non-Blur frames reuse it. That lets per-draw clocks live
+    /// outside the key without freeing the world range.
+    #[test]
+    fn a5_c0014_light_present_refreshes_world_range_and_stores_post_compute_generation() {
+        let code = draw_code();
+        let reuse_at = code
+            .find("let reuse_world = !is_front")
+            .expect("reuse predicate");
+        let reuse = &code[reuse_at..(reuse_at + 900).min(code.len())];
+        assert!(
+            reuse.contains("&& !light_present\n"),
+            "Blur phase forces the rebuild"
+        );
+        assert!(
+            reuse.contains("&& *world_key == Some(key);"),
+            "static equality remains the other half of reuse"
+        );
+        let store_at = code
+            .find("*world_key = Some(key);")
+            .expect("world_key store (also the tile_outlines.rs source marker)");
+        let before = store_at.saturating_sub(220);
+        let store = &code[before..(store_at + 30).min(code.len())];
+        assert!(
+            store.contains("light_generation: light.generation(),")
+                && store.contains("..key"),
+            "stored key takes the post-compute generation"
+        );
+        assert_eq!(
+            code.matches("*world_key = Some(key);").count(),
+            1,
+            "the single world_key store keeps the tile_outlines.rs marker"
+        );
+        assert!(
+            code.contains("light_generation: light.generation(),"),
+            "the key literal still carries the generation guard"
+        );
+    }
+}
+
+/// AUDIT-5 md-08 (fix7) — draw.rs findings C0177-C0189.
+#[cfg(test)]
+mod a5_md08_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::craft;
+
+    fn code() -> String {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let end = src.find("#[cfg(test)]").expect("test modules");
+        src[..end].to_string()
+    }
+
+    /// C0177 — `Main.cs:57491-57505`: Host & Play is a C# `netMode == 1`
+    /// client; the port's `NetRole::Host` maps to net_mode 2, so the Unity
+    /// Potion map gate must exclude only single-player (`net_mode != 0`).
+    #[test]
+    fn a5_c0177_unity_potion_gate_includes_host_and_play() {
+        let code = code();
+        let at = code.find("let unity_eligible = ").expect("unity gate");
+        let end = at + code[at..].find("if unity_eligible {").expect("unity arm");
+        let block = &code[at..end];
+        assert!(
+            block.contains("&& net_mode != 0"),
+            "Host & Play (net_mode 2) must pass the Unity Potion gate: {block}"
+        );
+        assert!(
+            !block.contains("net_mode == 1"),
+            "the old MP-client-only gate must be gone"
+        );
+        assert!(code.contains("crate::app::NetRole::Host(_) => 2,"));
+    }
+
+    /// C0178 — `Main.cs:47342-47358`: remote health bars key on
+    /// `stat_life_max2` (floored at `max_hp`), both for the visibility gate
+    /// and the fill ratio/colour.
+    #[test]
+    fn a5_c0178_remote_health_bar_uses_stat_life_max2() {
+        let mut rp = crate::net::PlayerNet::default();
+        rp.x = 100.0;
+        rp.y = 200.0;
+        rp.hp = 100;
+        rp.max_hp = 100;
+        rp.stat_life_max2 = 150;
+        assert_eq!(remote_life_max(&rp), 150);
+        let (_, _, w) = remote_player_health_bar(&rp, 1)
+            .expect("hp 100 < stat_life_max2 150 draws a bar");
+        assert_eq!(w, 24, "36 * 100/150");
+        // A stale bonus below the base max floors at max_hp.
+        rp.stat_life_max2 = 80;
+        assert_eq!(remote_life_max(&rp), 100);
+        // hp == max_hp == stat_life_max2 hides the bar.
+        rp.stat_life_max2 = 100;
+        assert!(remote_player_health_bar(&rp, 1).is_none());
+        let code = code();
+        assert!(code.contains(
+            "let bar = crate::combat_text::health_bar_rect(hitbox, rp.hp, life_max)?;"
+        ));
+        assert!(code.contains("let ratio = rp.hp as f32 / remote_life_max(rp) as f32;"));
+    }
+
+    /// C0179 — the render pass borrows the live `Player` and writes the
+    /// draw-only `selected_drawn_projectile` transient in place
+    /// (`Main.cs:22725`, `LegacyPlayerRenderer.cs:34-40`), no deep clone.
+    #[test]
+    fn a5_c0179_live_player_render_uses_borrow_not_clone() {
+        let code = code();
+        assert!(code.contains("fn live_render_player("));
+        assert!(code.contains("if let Some(p) = self.player.as_mut() {"));
+        assert!(code.contains("p.selected_drawn_projectile = if !p.dead && p.held_proj >= 0 {"));
+        assert!(!code.contains("let render_player ="), "render clone is retired");
+        assert!(!code.contains("let mut p = p.clone();"), "no per-frame Player clone");
+    }
+
+    /// C0180 — same root cause as C0179 (`LegacyPlayerRenderer.cs:38`): no
+    /// full `Player` copy per drawn frame; every world pass reads the borrow.
+    #[test]
+    fn a5_c0180_no_full_player_clone_per_drawn_frame() {
+        let code = code();
+        assert!(
+            code.matches("live_render_player(player.as_ref())").count() >= 10,
+            "draw passes consume the borrowed live player"
+        );
+        assert!(!code.contains("p.clone()"), "no deep Player::clone on the draw path");
+    }
+
+    /// C0181 — `Main.cs:42800-42806` + `NewCraftingUI.cs:585-617`: the raw
+    /// list rebuild is gated like the C# (skips reforge / tile anchor /
+    /// CreativeMenu) and `collect_owned` runs once, not twice.
+    #[test]
+    fn a5_c0181_craft_rebuild_gated_and_single_owned_scan() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.inventory[0] = crate::item::ItemSlot { kind: 9, name: "Wood", count: 30, prefix: 0 };
+        app.inventory[1] = crate::item::ItemSlot { kind: 23, name: "Gel", count: 30, prefix: 0 };
+        let (available, owned, env) = app.craft_raw_and_owned();
+        assert!(available.iter().any(|&r| craft::RECIPES[r].create.0 == 8), "torch available");
+        assert!(owned.get(&9).copied().unwrap_or(0) >= 30, "owned map folded the wood");
+        assert!(env.is_some());
+
+        let code = code();
+        let gate_at = code.find("let craft_refresh_gate = self.inventory_open").expect("gate");
+        let gate_end =
+            gate_at + code[gate_at..].find("let (craft_raw_pre").expect("raw pre tuple");
+        let gate = &code[gate_at..gate_end];
+        for needle in [
+            "self.crafting_open",
+            "!self.in_reforge_menu",
+            "!tile_entity_anchor_in_use_pre",
+            "!journey_menu_enabled_pre",
+        ] {
+            assert!(gate.contains(needle), "craft refresh gate must carry {needle}");
+        }
+        let fn_at = code.find("pub(super) fn craft_raw_and_owned(").expect("craft_raw_and_owned");
+        let end_rel = code[fn_at..].find("fn cast_light_line(").expect("next fn");
+        let body = &code[fn_at..fn_at + end_rel];
+        assert_eq!(
+            body.matches("craft::collect_owned(").count(),
+            1,
+            "the owned map is collected once and reused for the available filter"
+        );
+        assert!(body.contains("craft::craftable(r, &owned, &env.adj, &env.zones)"));
+    }
+
+    /// C0182/C0183/C0184 — the dead G6 per-frame viewport scans and the six
+    /// `key_gate_tile_rect` calls are gone (`TileDrawing.cs:6672-6696`,
+    /// `Main.cs:63934`): only the rare registered temp-animation gate scans.
+    #[test]
+    fn a5_c0182_world_key_has_no_viewport_scans_per_frame() {
+        let code = code();
+        let key_at = code.find("let key = WorldFrameKey {").expect("WorldFrameKey literal");
+        let key_end = key_at
+            + code[key_at..].find("\n                    };").expect("WorldFrameKey end");
+        let key_src = &code[key_at..key_end];
+        for banned in [
+            "world.tile(",
+            "(vy0..=vy1).any(",
+            "key_gate_tile_rect(",
+            "tile_wiring_key(",
+            "tile_anim.anim_key()",
+            "cages.anim_key()",
+            "temporary_animations.anim_key()",
+            "chest_frame_key(",
+            "mix_cage_anim_key(",
+            "mix_wall_anim_key(",
+            "herb_weather_key(",
+            "noir_opacity_key(",
+        ] {
+            assert!(!key_src.contains(banned), "key must not build {banned}");
+        }
+    }
+
+    #[test]
+    fn a5_c0183_single_rect_helper_and_no_duplicate_cage_scan() {
+        let code = code();
+        assert_eq!(
+            code.matches("key_gate_tile_rect(").count(),
+            2,
+            "helper definition + one gated temp-animation call"
+        );
+        assert_eq!(
+            code.matches("(vy0..=vy1).any(").count(),
+            1,
+            "a single viewport walk remains, gated on live temp animations"
+        );
+        assert_eq!(
+            code.matches("tile_wiring_key(").count(),
+            1,
+            "the wiring hash scan has no call sites (definition only)"
+        );
+        assert!(code.contains("if self.temporary_animations.anim_key() != 0 {"));
+    }
+
+    #[test]
+    fn a5_c0184_world_key_anim_slots_sampled_on_refresh_phase() {
+        let code = code();
+        for slot in [
+            "tile_anim: 0,",
+            "chest_frames: 0,",
+            "cage_anim: 0,",
+            "herb_weather: 0,",
+            "waterfall: 0,",
+            "sky_light: [0; 3],",
+            "hell_glow: 0,",
+        ] {
+            assert!(code.contains(slot), "WorldFrameKey carries {slot}");
+        }
+        let reuse_at = code.find("let reuse_world = !is_front").expect("reuse predicate");
+        let reuse_end = reuse_at + code[reuse_at..].find("if reuse_world {").expect("reuse arm");
+        let reuse = &code[reuse_at..reuse_end];
+        assert!(reuse.contains("&& !light_present\n"), "Blur phase refreshes the range");
+    }
+
+    /// C0189 — `NewCraftingUI.cs:630-633`: the persistent filtered list is
+    /// borrowed directly (no per-frame `craft_shown_pre.clone()`) and the
+    /// available snapshot refills its buffer in place only when changed.
+    #[test]
+    fn a5_c0189_craft_shown_borrowed_and_last_available_reused() {
+        let code = code();
+        assert!(!code.contains("craft_shown_pre"), "the undefined per-frame clone source is gone");
+        assert!(
+            code.contains("let craft_shown: &[usize] = &self.craft_grid_shown;"),
+            "the filtered grid list is borrowed from the persistent cache"
+        );
+        assert!(
+            code.contains("if self.craft_last_available.as_slice() != craft_available.as_slice() {"),
+            "the available snapshot only refills when changed"
+        );
+        assert!(
+            !code.contains("self.craft_last_available = craft_available.to_vec();"),
+            "no per-frame Vec allocation for the available snapshot"
+        );
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.inventory_open = true;
+        app.inventory[0] = crate::item::ItemSlot { kind: 9, name: "Wood", count: 30, prefix: 0 };
+        app.inventory[1] = crate::item::ItemSlot { kind: 23, name: "Gel", count: 30, prefix: 0 };
+        let raw = app.craft_raw_list();
+        app.craft_last_available = raw.clone();
+        app.focus_recipe = 0;
+        app.craft_refocus_tail(&raw);
+        assert_eq!(app.craft_last_available, raw);
+    }
+
+    /// C0186 — `Main.cs:22618, 63955-63962, 65104-65120`: `DrawProjectiles`
+    /// only owns layer 0; 6→3→0 share the slot, layer 4 draws after the
+    /// post-projectile players, and layers 7/8 stay the documented deviation.
+    #[test]
+    fn a5_c0186_projectile_layers_follow_csharp_slots() {
+        let code = code();
+        assert!(
+            !code.contains("[1u8, 2, 6, 3, 0, 4, 7, 8]"),
+            "the single all-layers DrawProjectiles loop is gone"
+        );
+        let main_call = "draw_proj_layers!([1u8, 2, 6, 3, 0, 7, 8]);";
+        let main_at = code.find(main_call).expect("fused projectile slot call");
+        assert!(
+            main_at < code.find("crate::render::tiles::draw_post_projectile_players_and_npcs(")
+                .expect("post-projectile players call"),
+            "6/3/0 precede the post-projectile player pass"
+        );
+        assert_eq!(
+            code.matches("draw_proj_layers!([4u8]);").count(),
+            2,
+            "layer 4 is split into its own pass (layer-path prefix + fused tail)"
+        );
+        let tail_at = code
+            .find("crate::render::tiles::draw_post_projectile_players_and_npcs(")
+            .expect("players pass");
+        let over_at = code.rfind("draw_proj_layers!([4u8]);").expect("fused layer 4");
+        assert!(tail_at < over_at, "the fused layer 4 draws after the players");
     }
 }

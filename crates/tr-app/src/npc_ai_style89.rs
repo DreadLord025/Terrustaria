@@ -73,8 +73,9 @@
 //!   client skips both the hatch `Transform(479)` (its body is
 //!   `if (Main.netMode != 1)`, `:82066`) and the pre-hatch wiggle
 //!   (`:38799`) — no request, no draws, `ai[0]` unreset.
-//!   [`style89_step`] is the host wrapper (`net_mode = 0`) the axis
-//!   caller uses (the port's axis adapters run the host path).
+//!   [`style89_step`] feeds it the live `Main.netMode` mirror stamped on
+//!   the NPC (`NpcBuffs::net_mode`, the style3/style59 convention): the
+//!   solo/host axis runs 0, a multiplayer client runs 1 (audit 5 c0327).
 //!
 //! See docs/ANALYSIS.md "The Mothron Egg (W4-d32 aiStyle-89, code-only)".
 
@@ -174,11 +175,14 @@ fn hatch_gore(
 /// C# order. `npc` is the egg (type 478). The caller owns the
 /// gravity integration and drains the transform request.
 ///
-/// Host/single-player wrapper (`Main.netMode = 0`): the port's axis
-/// adapters (including `npc.rs::axis_style89`) run the host path; use
-/// [`style89_step_net`] to pass a real `Main.netMode`.
+/// Live axis wrapper: feeds [`style89_step_net`] the `Main.netMode` mirror
+/// stamped on the NPC (`NpcBuffs::net_mode`, the App's net role: 0 solo/
+/// host, 1 client, 2 host) instead of a hardcoded host 0 — so the live
+/// `npc.rs::axis_style89` path honours the C# `Main.netMode != 1` gates
+/// (audit 5 c0327). Use [`style89_step_net`] to pass an explicit value.
 pub fn style89_step(npc: &mut Npc, env: &mut Style89Env<'_>) -> Style89Outcome {
-    style89_step_net(npc, env, 0)
+    let net_mode = npc.buffs.net_mode;
+    style89_step_net(npc, env, net_mode)
 }
 
 /// [`style89_step`] with `Main.netMode`: both `Transform(479)` (its body
@@ -543,5 +547,47 @@ mod tests {
         assert_eq!(gores.len(), 4, "three fixed + the Next(3) pick");
         assert!((684..=686).contains(&gores[3]));
         assert_ne!(rng.peek(), UnifiedRandom::new(7).peek(), "219 draws on the stream");
+    }
+
+    /// Audit 5 c0327 — the live `style89_step` wrapper must read the NPC's
+    /// stamped `Main.netMode` mirror (`NpcBuffs::net_mode`) instead of a
+    /// hardcoded host 0: a client skips the hatch `Transform(479)` and the
+    /// pre-hatch wiggle RNG, while the SP/host path still runs both.
+    #[test]
+    fn a5_c0327_style89_live_step_uses_npc_net_mode() {
+        // Client hatch: threshold reached, but Transform(479) is a no-op.
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = egg(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 899.0;
+        n.vy = 1.0;
+        let mut e = Style89Env { expert: false, rng: &mut rng, hatch_pools: None };
+        let out = style89_step(&mut n, &mut e);
+        assert!(out.transform.is_none(), "client: no Transform(479) request via the live wrapper");
+        assert_eq!(n.ai[0], 900.0, "client: ai[0] keeps growing");
+        assert_eq!(rng.peek(), UnifiedRandom::new(7).peek(), "client: zero draws");
+
+        // Client wiggle: 75% mark grounded, but no gate draw.
+        let mut rng = UnifiedRandom::new(478);
+        let mut n = egg(100.0, 100.0);
+        n.buffs.net_mode = 1;
+        n.ai[0] = 674.0;
+        n.vx = 0.1;
+        n.vy = 0.0;
+        let mut e = Style89Env { expert: false, rng: &mut rng, hatch_pools: None };
+        let _ = style89_step(&mut n, &mut e);
+        assert_eq!(rng.peek(), UnifiedRandom::new(478).peek(), "client: no wiggle RNG");
+        assert_eq!(n.vy, 0.0, "client: no wiggle kick");
+
+        // Host/solo (default 0): the same states hatch and draw.
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = egg(100.0, 100.0);
+        n.buffs.net_mode = 0;
+        n.ai[0] = 899.0;
+        n.vy = 1.0;
+        let mut e = Style89Env { expert: false, rng: &mut rng, hatch_pools: None };
+        let out = style89_step(&mut n, &mut e);
+        assert_eq!(out.transform, Some(479), "host: the hatch request fires");
+        assert_ne!(rng.peek(), UnifiedRandom::new(7).peek(), "host: visuals draw");
     }
 }

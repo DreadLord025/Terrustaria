@@ -3103,26 +3103,29 @@ pub(crate) fn set_defaults_hostile(kind: u16) -> bool {
     )
 }
 
-/// `Projectile.friendly`'s `SetDefaults` slice: the reset `friendly = false`
-/// (`Projectile.cs:803`) that survives the thrown-light / bobber / default
-/// tombstone / switch-pose / cultist-particle arms (c17357): the glowstick
-/// family (`:1356`/`:1384`/`:5523`/`:5888`/`:8394`/`:10208`), every bobber
-/// row (`:4508-4516`/`:9422-9435`), the tombstones in the default world (43
+/// `Projectile.friendly`'s `SetDefaults` slice: the positive census of the
+/// kinds whose C# `SetDefaults` writes `friendly = true` under the default
+/// world flags (`Projectile.cs:712-10730`, reset `friendly = false` at
+/// `:803`). Every other kind keeps the `:803` reset: the glowstick family
+/// (`:1356`/`:1384`/`:5523`/`:5888`/`:8394`/`:10208`), every bobber row
+/// (`:4508-4516`/`:9422-9435`), the tombstones in the default world (43
 /// `:1288-1300`, 201-205 `:2906-2970`, 527-531 `:6011-6023` — the
-/// `Main.getGoodWorld` arm flips them), the Flying Piggy Bank 525
-/// (`:5993-6000`) and the Cultist Boss Particle 526 (`:6002-6010`). Every
-/// other rowed kind's C# `SetDefaults` sets `friendly = true` (the 1118 never does); the pool's
-/// coil / gun-stream flips stay in `spawn_with_data_ai_owned`.
+/// `Main.getGoodWorld`/`remixWorld` arms flip them), the Flying Piggy Bank
+/// 525 (`:5993-6000`), the Cultist Boss Particle 526 (`:6002-6010`), the
+/// neutral RainbowFront 250 (`:3356-3368`) and the hostile-only rows whose
+/// arms never raise friendly. `DefaultToKite` does not set `friendly`
+/// either (`:10776-10805`), so the kite rows that rely on it alone stay
+/// false (766-771, 822-824, 826-830, 838-840, 843-846, 852-853; the
+/// 850-855 kite siblings too). Kind 1118 never raises friendly in
+/// `SetDefaults` (AI_067 `:50438` resets and `:50885-50887` raises it only
+/// at `ai[0] == 2`). The 178 confetti bomb (`:2675-2683`) and the 733
+/// toilet effect (`:7760-7769`) set neither flag: the `:803` reset stands.
+/// The pool's coil / gun-stream flips stay in `spawn_with_data_ai_owned`.
 pub(crate) fn set_defaults_friendly(kind: u16) -> bool {
-    !matches!(
+    matches!(
         kind,
-        GLOWSTICK | STICKY_GLOWSTICK | SPELUNKER_GLOWSTICK | BOUNCY_GLOWSTICK
-            | FAIRY_GLOWSTICK | RAINBOW_GLOWSTICK | 43 | 201..=205 | 527..=531 | 525 | 526
-            // The 178 confetti bomb (`Projectile.cs:2675-2683`) and the 733
-            // toilet effect (`Projectile.cs:7760-7769`) set neither flag:
-            // the `:803` reset stands (friendly = false).
-            | CANNON_BOMB | TOILET_EFFECT | 1118 // 1118 (:10506-10519) leaves the :803 reset; AI_067 :50438 resets and :50885-50887 raises it only at ai[0] == 2
-    ) && !BOBBER_KINDS.contains(&kind)
+        1..=37 | 39..=42 | 45..=49 | 51..=52 | 54 | 56..=74 | 76..=80 | 85..=95 | 97..=99 | 103..=108 | 111..=114 | 116..=127 | 130..=170 | 172..=173 | 175 | 179 | 181..=186 | 188..=190 | 195 | 197..=200 | 206..=236 | 239 | 241..=242 | 245..=249 | 251..=253 | 255..=256 | 260..=263 | 265 | 267..=269 | 271..=274 | 278..=287 | 294..=297 | 301 | 304 | 306 | 309..=316 | 318..=324 | 330..=344 | 353..=355 | 357 | 359 | 367..=372 | 374 | 376 | 378..=380 | 383 | 387..=389 | 396..=405 | 407..=410 | 415..=434 | 439..=440 | 442..=446 | 451 | 459..=461 | 463 | 469..=470 | 474 | 476..=489 | 491..=497 | 499..=500 | 502..=504 | 507 | 509..=514 | 516..=524 | 532..=536 | 541..=564 | 566..=571 | 578..=579 | 582..=591 | 595 | 597..=604 | 606..=614 | 616..=621 | 623..=628 | 631..=640 | 642 | 645..=656 | 659..=661 | 664 | 666 | 668..=669 | 680 | 684 | 688..=704 | 706..=712 | 715..=718 | 721 | 723..=732 | 735 | 739..=753 | 755..=759 | 761..=765 | 772..=774 | 776..=810 | 812..=813 | 815..=821 | 825 | 831 | 837 | 841..=842 | 847..=849 | 854 | 856..=869 | 875..=908 | 910..=918 | 927..=948 | 950..=960 | 963..=964 | 967..=985 | 994..=1000 | 1002..=1020 | 1023..=1024 | 1026..=1039 | 1041 | 1043..=1072 | 1074..=1079 | 1081..=1083 | 1085..=1088 | 1090..=1091 | 1095..=1111 | 1114..=1117 | 1120..=1136
+    )
 }
 
 /// Kinds whose `SetDefaults` writes BOTH `friendly = true` and `hostile = true`
@@ -11483,6 +11486,57 @@ mod tests {
             .spawn_with_data_ai(BUBBLE, 100.0, 100.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
             .expect("remix bubble slot");
         assert_eq!(pool.slots()[remix_slot].armor_penetration, 20, ":4963-4966");
+    }
+
+    /// a5 C0078 — the neutral RainbowFront 250 (`Projectile.cs:3356-3368`)
+    /// never writes friendly=true, so it stays on the `:803` reset and is
+    /// `(friendly, hostile) = (false, false)`.
+    #[test]
+    fn a5_c0078_rainbowfront_250_keeps_the_friendly_false_reset() {
+        assert!(!set_defaults_friendly(250));
+        assert_eq!(set_defaults_loyalty(250), (false, false), ":3356-3368");
+        assert!(!set_defaults_friendly(0), "the :10723 else leaves active=false");
+    }
+
+    /// a5 C0396 — the 74 kinds the audit proved had friendly=true in the port
+    /// while C# `SetDefaults` never writes it (`Projectile.cs:803, 2825-2847,
+    /// 6958-6982, ...`): 191-194, 196, 237, 238, 243, 244, 250, 254, 266, 289,
+    /// 298, 305, 307, 308, 317, 356, 373, 375, 377, 390-395, 411-414, 441,
+    /// 453, 565, 594, 615, 622, 630, 641, 643, 644, 663, 665, 667, 677-679,
+    /// 705, 714, 720, 722, 734, 736-738, 754, 833-835, 851, 855, 949, 966,
+    /// 1022, 1025, 1040, 1080, 1084, 1093, 1094, 1112, 1113, 1119.
+    #[test]
+    fn a5_c0396_friendly_drops_the_74_non_friendly_set_defaults_kinds() {
+        let non_friendly: &[u16] = &[
+            191, 192, 193, 194, 196, 237, 238, 243, 244, 250, 254, 266, 289, 298, 305,
+            307, 308, 317, 356, 373, 375, 377, 390, 391, 392, 393, 394, 395, 411, 412,
+            413, 414, 441, 453, 565, 594, 615, 622, 630, 641, 643, 644, 663, 665, 667,
+            677, 678, 679, 705, 714, 720, 722, 734, 736, 737, 738, 754, 833, 834, 835,
+            851, 855, 949, 966, 1022, 1025, 1040, 1080, 1084, 1093, 1094, 1112, 1113,
+            1119,
+        ];
+        assert_eq!(non_friendly.len(), 74);
+        for &k in non_friendly {
+            assert!(!set_defaults_friendly(k), "kind {k}: C# left the :803 reset");
+            assert!(!set_defaults_loyalty(k).0, "kind {k}: loyalty friendly");
+        }
+        // The positive side of the census still holds: ordinary friendly
+        // rows, helper-raised rows (DefaultTo* / gem staff), and the
+        // hostile+friendly trap/toy rows.
+        for k in [1u16, 3, 19, 251, 271, 408, 410, 470, 597, 654, 841, 1002, 1136] {
+            assert!(set_defaults_friendly(k), "kind {k}: C# writes friendly=true");
+        }
+        // Seed-gated arms and the never-friendly rows stay false in the
+        // default world.
+        for k in [43u16, 50, 53, 171, 187, 201, 205, 360, 381, 505, 525, 526, 527, 531,
+                  733, 760, 766, 822, 850, 1089, 1118] {
+            assert!(!set_defaults_friendly(k), "kind {k}: the :803 reset stands");
+        }
+        // C# kind 12: hostile only under Main.remixWorld (`:943-948`); the
+        // default world keeps the `:779` reset and friendly = true.
+        assert_eq!(set_defaults_loyalty(12), (true, false), "12 friendly (hostile remix only)");
+        assert_eq!(set_defaults_loyalty(622), (false, false), "622 neutral smoke");
+        assert_eq!(set_defaults_loyalty(1002), (true, true), "1002 trap");
     }
     /// W4-d8 — the aiStyle-72/73/74/76 rows keep their verbatim `SetDefaults`
     /// slices (the data half of the census). Every value is hand-derived from

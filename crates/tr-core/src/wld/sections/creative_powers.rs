@@ -197,22 +197,38 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<WldCreativePowers> {
 
 /// `SaveToWorld:125-137`: one `{ bool true; ushort id; payload }` per power in
 /// `_powersById` order (ascending registration id), then the `bool false`
-/// terminator. The records are sorted here so the writer emits the C#'s order
-/// whatever order the caller's list happens to carry — the C# cannot emit them
-/// out of order, and neither should the port.
+/// terminator. `_powersById` is a `Dictionary<ushort, ICreativePower>`, so each
+/// id appears once (last load wins) and the payload kind is the power class
+/// registered for the id, not the caller's variant (C1107): duplicate ids are
+/// collapsed last-wins, and a record whose variant does not match the id's
+/// payload kind (or whose id is not per-world content) is not emitted.
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
-    let mut records = data.creative_powers.records.clone();
-    records.sort_by(|a, b| a.0.cmp(&b.0)); // `_powersById`'s registration order
-    for (id, value) in records {
-        // `writer.Write(value: true)` (`:131`).
-        w.boolean(true);
-        // `writer.Write(item.Key)` (`:132`) — the registration-order `ushort`.
-        w.u16(id);
-        match value {
-            WldCreativeValue::Bool(v) => w.boolean(v),
-            // The raw `_sliderCurrentValueCache`, verbatim
-            // (`ModifyTimeRate.Save:972` / `DifficultySliderPower.Save:1181`).
-            WldCreativeValue::F32(v) => w.f32(v),
+    // Last-wins per id (`_powersById[key] = power`), emitted in ascending id
+    // order (the registration order).
+    let mut by_id = std::collections::BTreeMap::new();
+    for (id, value) in &data.creative_powers.records {
+        by_id.insert(*id, value);
+    }
+    for (id, value) in by_id {
+        let Some(kind) = payload_kind(id) else {
+            continue; // not per-world content: `SaveToWorld` never writes it
+        };
+        match (kind, value) {
+            (PayloadKind::Bool, WldCreativeValue::Bool(v)) => {
+                // `writer.Write(value: true)` (`:131`).
+                w.boolean(true);
+                // `writer.Write(item.Key)` (`:132`) — the registration-order `ushort`.
+                w.u16(id);
+                w.boolean(*v);
+            }
+            (PayloadKind::F32, WldCreativeValue::F32(v)) => {
+                w.boolean(true);
+                w.u16(id);
+                // The raw `_sliderCurrentValueCache`, verbatim
+                // (`ModifyTimeRate.Save:972` / `DifficultySliderPower.Save:1181`).
+                w.f32(*v);
+            }
+            _ => continue, // variant does not match the id's power class
         }
     }
     // `writer.Write(value: false)` (`:137`) — the list terminator.
@@ -497,6 +513,46 @@ mod tests {
         assert_eq!(pos, bytes.len());
         let ids: Vec<u16> = back.unwrap().records.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, [0, 8, 13]);
+    }
+
+    #[test]
+    fn a5_c1107_write_dedupes_last_wins_and_uses_the_id_payload_kind() {
+        // C1107 / `CreativePowerManager.SaveToWorld:125-137`: `_powersById` is a
+        // Dictionary keyed by ushort, so SaveToWorld writes each id once with the
+        // payload its power class defines (bool for 0/9/10/13, f32 for 8/12).
+        // Duplicate records collapse last-wins and stay in ascending id order.
+        let bytes = section(&[
+            bool_record(0, true),
+            f32_record(8, 0.25),
+            bool_record(0, false),
+            f32_record(8, 0.5),
+            bool_record(13, true),
+            bool_record(13, false),
+        ]);
+        let (back, pos) = read_at(&bytes);
+        assert_eq!(pos, bytes.len(), "the terminator stays aligned");
+        assert_eq!(
+            back.unwrap().records,
+            vec![
+                bool_record(0, false),
+                f32_record(8, 0.5),
+                bool_record(13, false),
+            ],
+            "one record per id, last value wins, ascending order"
+        );
+        // A mismatched variant (Bool for slider id 8, F32 for toggle id 0) and
+        // an unknown/non-persistent id cannot be emitted by the C# class-based
+        // Save; they are dropped instead of shifting the reader's cursor.
+        let bytes = section(&[
+            bool_record(8, true),
+            f32_record(0, 1.0),
+            bool_record(7, true),
+            f32_record(12, 0.75),
+        ]);
+        assert_eq!(bytes, section(&[f32_record(12, 0.75)]), "only canonical records");
+        let (back, pos) = read_at(&bytes);
+        assert_eq!(pos, bytes.len(), "the filtered stream still reads cleanly");
+        assert_eq!(back.unwrap().records, vec![f32_record(12, 0.75)]);
     }
 
     #[test]

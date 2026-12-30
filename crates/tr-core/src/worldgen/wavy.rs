@@ -146,7 +146,17 @@ pub(crate) fn wavy_caves(
             y = rng.range(low, high);
         }
         last_y = y;
-        let start_x = 80 + ((world.width - 80 * 2) as f64 * fraction) as i32;
+        // `:12328` — `(int)((maxTilesX - 160) * (i / (count - 1)))`: when
+        // count == 1 the fraction is NaN (0.0/0.0) and the C# unchecked cast
+        // is int.MinValue, so startX is far off-world and the walker carves
+        // nothing (it still runs and spends its own draws). Rust's saturating
+        // cast would turn NaN into 0 and carve near x=80, so pin the
+        // out-of-bounds start explicitly.
+        let start_x = if count <= 1 {
+            i32::MIN
+        } else {
+            80 + ((world.width - 80 * 2) as f64 * fraction) as i32
+        };
         // The argument draws in the C#'s order (`:12346`): `Next(3, 6)`,
         // `NextDouble()`, `Next(300, 500)`. The C#'s `double
         // waveStrengthScalar` widens the int sum, so the cast lands here.
@@ -505,6 +515,45 @@ mod tests {
             &opts(CONSTANT | SeedFlags::SKYBLOCK),
         );
         assert_eq!(carved(&skyblock), 0, "a skyblock world draws no wavy caves");
+    }
+
+    /// A5 C1149 — `WavyCaves` at count == 1 (`WorldGen.cs:12328`): the C#
+    /// `0.0 / 0.0` fraction is NaN whose unchecked `(int)` cast is
+    /// int.MinValue, so startX is off-world and the walker carves nothing.
+    /// Sub-vanilla Constant widths 710..1003 hit this; the port must not carve
+    /// a cave near x=80 (and shift the RNG/kill_tile_gen stream).
+    #[test]
+    fn a5_c1149_wavy_caves_single_caverer_carves_nothing() {
+        // 35 * (800/4200)^2 == 1.269... -> count == 1.
+        let (w, h) = (800, 700);
+        let mut world = stone(w, h);
+        wavy_caves(
+            &mut world,
+            &mut GenVars::default(),
+            &mut Streams::new(0xC0FFEE),
+            &opts(CONSTANT),
+        );
+        assert_eq!(carved(&world), 0, "count == 1 casts NaN to an off-world startX");
+        // Remix divides the count by 3: 35 * (1500/4200)^2 == 4.46 -> 4 / 3 == 1.
+        let (rw, rh) = (1500, 700);
+        let mut remix = stone(rw, rh);
+        wavy_caves(
+            &mut remix,
+            &mut GenVars::default(),
+            &mut Streams::new(0xC0FFEE),
+            &opts(CONSTANT | SeedFlags::REMIX),
+        );
+        assert_eq!(carved(&remix), 0, "remix count == 1 also carves nothing");
+        // Control: count == 2 (width 1100 -> 35*(1100/4200)^2 == 2.40) carves.
+        let (cw, ch) = (1100, 700);
+        let mut control = stone(cw, ch);
+        wavy_caves(
+            &mut control,
+            &mut GenVars::default(),
+            &mut Streams::new(0xC0FFEE),
+            &opts(CONSTANT),
+        );
+        assert!(carved(&control) > 0, "count >= 2 still carves its caverers");
     }
 
     /// The Constant's LavaLayerCaverer cuts the two-row band around the

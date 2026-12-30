@@ -99,11 +99,19 @@ fn push_row(rows: &mut Vec<SeedRow>, text: &str, enabled: bool) {
 /// in `docs/ANALYSIS.md`.
 fn sort_rows(rows: &mut [SeedRow]) {
     rows.sort_by(|a, b| {
-        let fold = |s: &str| -> Vec<u8> { s.bytes().map(|b| b.to_ascii_lowercase()).collect() };
-        let upper = |s: &str| -> Vec<u8> { s.bytes().map(|b| u8::from(b.is_ascii_uppercase())).collect() };
-        fold(&a.unlock_text)
-            .cmp(&fold(&b.unlock_text))
-            .then_with(|| upper(&a.unlock_text).cmp(&upper(&b.unlock_text)))
+        // C0994 — compare the case-folded and case-pattern keys through lazy
+        // byte iterators (no per-comparison heap byte buffers); the order
+        // is identical to the old gathered buffers.
+        let ab = a.unlock_text.bytes();
+        let bb = b.unlock_text.bytes();
+        ab.clone()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(bb.clone().map(|c| c.to_ascii_lowercase()))
+            .then_with(|| {
+                ab.clone()
+                    .map(|c| u8::from(c.is_ascii_uppercase()))
+                    .cmp(bb.clone().map(|c| u8::from(c.is_ascii_uppercase())))
+            })
     });
 }
 
@@ -487,7 +495,7 @@ pub fn draw_screen_with_faded(
     // (`IsWrapped = true`, `:156`) centres its whole laid-out block — the widest
     // line, `ChatManager.GetStringSize` — in the padded width and rides
     // `2 * 0.7` up. The block starts at `Top 2` + `PaddingTop 4`.
-    let lines = wrap_lines(r, lookups, &body, 0.7, desc[2] - 40.0);
+    let lines = wrap_lines(lookups, &body, 0.7, desc[2] - 40.0);
     let body_w = lines
         .iter()
         .map(|line| text::hud_text_width(r, lookups, line, 0.7))
@@ -635,31 +643,24 @@ fn draw_row(
     }
 }
 
-/// The wrapped description body — the bestiary's greedy word wrap.
-fn wrap_lines(
-    r: &SpriteRenderer,
-    lookups: &Lookups,
-    text_in: &str,
-    scale: f32,
-    max_w: f32,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text_in.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if !current.is_empty() && text::hud_text_width(r, lookups, &candidate, scale) > max_w {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_string();
-        } else {
-            current = candidate;
-        }
-    }
-    if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
+/// The wrapped description body — the shared `UIText.IsWrapped` builder
+/// (`UIWorldCreationAdvancedSecretSeedsList.cs:156`, `UIText.cs:179` →
+/// `ChatManager.LayoutSnippets` → `DynamicSpriteFont.CreateWrappedText`):
+/// explicit newlines are hard breaks, over-wide words hard-break (hyphenated
+/// outside CJK), and CJK cultures may break between glyphs. The width is in
+/// screen px, so the unscaled builder gets it divided by the 0.7 text scale
+/// (`ChatManager.cs:153`); trailing empty paragraphs produce no row
+/// (`ChatManager.cs:157-171`, the `reports.rs::wrap_lines` shape).
+fn wrap_lines(lookups: &Lookups, text_in: &str, scale: f32, max_w: f32) -> Vec<String> {
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        text_in,
+        if scale > 0.0 { max_w / scale } else { max_w },
+        crate::lang::active_culture(),
+    );
+    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
     }
     lines
 }
@@ -718,6 +719,28 @@ mod tests {
         sort_rows(&mut tied);
         assert_eq!(tied[0].unlock_text, "arachnophobia");
         assert_eq!(tied[1].unlock_text, "ARACHNOPHOBIA");
+    }
+
+    /// C0994 — the secret-seeds sort comparator no longer allocates four
+    /// temporary `Vec<u8>` per comparison; the fold/upper order is unchanged.
+    #[test]
+    fn a5_c0994_sort_rows_compares_without_allocating_buffers() {
+        let src = include_str!("secret_seeds_list.rs").replace("\r\n", "\n");
+        let prod = src.split("#[cfg(test)]").next().expect("production section");
+        let body = prod.split("fn sort_rows(").nth(1).expect("sort_rows");
+        let body = &body[..body.find("\n}").expect("sort_rows end")];
+        assert!(!body.contains("Vec<u8>"), "no per-comparison Vec buffers: {body}");
+        assert!(!body.contains("collect"), "no collecting comparator keys: {body}");
+        let mut rows = vec![
+            SeedRow { id: "halloweenGen", unlock_text: "Pumpkin Season".into(), enabled: false },
+            SeedRow { id: "noSpiderCaves", unlock_text: "ARACHNOPHOBIA".into(), enabled: false },
+            SeedRow { id: "noSpiderCaves", unlock_text: "arachnophobia".into(), enabled: false },
+        ];
+        sort_rows(&mut rows);
+        assert_eq!(
+            rows.iter().map(|r| r.unlock_text.as_str()).collect::<Vec<_>>(),
+            vec!["arachnophobia", "ARACHNOPHOBIA", "Pumpkin Season"]
+        );
     }
 
     /// The tracker widens the row set (`SecretSeedsTracker.cs:21-40`): a seed
@@ -1002,5 +1025,59 @@ mod tests {
         assert!(desc_loop.contains("text::draw_border_string("));
         assert!(desc_loop.contains("&text::BORDER_STRING_SHADOW"));
         assert!(desc_loop.contains("text::BorderFont::Ui"));
+    }
+
+    /// C0537 — the description wraps through the shared
+    /// `text_wrap::create_wrapped_text` port (`UIText.IsWrapped`), not the old
+    /// `split_whitespace` loop: explicit newlines survive, an over-wide word
+    /// hard-breaks, and the width is the 440 px limit divided by the 0.7 text
+    /// scale (`ChatManager.cs:153`, `DynamicSpriteFont.cs:326`).
+    #[test]
+    fn a5_c0537_description_wraps_like_ui_text() {
+        use crate::assets::{FontGlyph, UiFont};
+        let mut font = UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            font.glyphs.insert(
+                c,
+                FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad: [0.0; 4],
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        let mut lookups = Lookups::default();
+        lookups.ui_font = Some(font);
+        // Explicit newlines stay hard breaks; trailing empty rows are dropped
+        // like `ChatManager.LayoutSnippets` (`:157-171`).
+        assert_eq!(
+            wrap_lines(&lookups, "one\ntwo\n", 0.7, 440.0),
+            vec!["one".to_string(), "two".to_string()]
+        );
+        assert!(wrap_lines(&lookups, "", 0.7, 440.0).is_empty());
+        assert!(wrap_lines(&lookups, "\n\n", 0.7, 440.0).is_empty());
+        // A single over-wide word (no spaces) hard-breaks: the old
+        // split_whitespace loop kept it as one overflowing line.
+        let long = "a".repeat(200);
+        let rows = wrap_lines(&lookups, &long, 0.7, 440.0);
+        assert!(rows.len() >= 3, "the long word hard-breaks: {}", rows.len());
+        let unscaled_limit = 440.0 / 0.7;
+        assert!(rows.iter().all(|line| {
+            crate::ui::text_wrap::measure_string(lookups.ui_font.as_ref(), line).0
+                <= unscaled_limit
+        }));
+        // The builder receives the width divided by the text scale: 70 glyphs
+        // (560 px) fit one 0.7 row (limit 628.57) but wrap at scale 1.0 (440).
+        let text = "a".repeat(70);
+        assert_eq!(wrap_lines(&lookups, &text, 0.7, 440.0).len(), 1);
+        assert!(wrap_lines(&lookups, &text, 1.0, 440.0).len() > 1);
     }
 }

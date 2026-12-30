@@ -5694,7 +5694,10 @@ impl App {
             // `Netplay.StartTcpClient()`), never in `App::new`.
             if matches!(self.net, crate::app::NetRole::Off) {
                 if let Some((addr, password)) = self.join_target.take() {
-                    self.audio.play_menu("Menu_Open"); // `:68066` sound 10
+                    // C0687 — `SelectPlayer` plays sound 10 ONCE (`Main.cs:68066`);
+                    // the shared click tail already played `Menu_Open`, and the
+                    // `if (autoJoin)` arm (`:68067-68077`) opens the socket with
+                    // no second cue.
                     self.save_front_scroll();
                     self.front = None;
                     self.park_menu();
@@ -11144,6 +11147,35 @@ pub(crate) mod front_flow_tests {
             Some(menu::Page::Multiplayer)
         );
         assert!(!app.pending_mp_join);
+    }
+
+    /// C0687 — `SelectPlayer`'s autoJoin arm (`Main.cs:68066-68077`): the
+    /// launch `-j`/`-join` click plays Menu_Open once (the shared click tail),
+    /// not a second time when the autoJoin socket opens.
+    #[test]
+    fn a5_c0687_auto_join_char_play_plays_one_menu_open() {
+        let mut app = flow_app(
+            Some(FrontScreen::CharSelect),
+            vec![entry("Torch", true)],
+            vec![],
+        );
+        app.join_target = Some(("127.0.0.1:1".into(), "secret".into()));
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let l = ui::char_select::resolved_layout(screen, app.front_header_w("Select Player"), 1);
+        app.mouse_pos = centre(ui::char_select::card_layout(l.list, 0).play);
+        let before = app.audio.played_count();
+        app.handle_front_click();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "one Menu_Open (sound 10) on the auto-join launch"
+        );
+        assert!(
+            matches!(app.net, crate::app::NetRole::Client(_)),
+            "the autoJoin arm still opens the socket"
+        );
+        assert!(app.menu.as_ref().is_some_and(|m| m.connecting));
     }
 
     /// A09-0001: `CharPlay` hydrates the live body from the card's `.plr`

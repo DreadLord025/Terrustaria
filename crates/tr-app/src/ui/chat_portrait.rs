@@ -506,18 +506,27 @@ fn sheet_uv(lookups: &Lookups, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
 /// (`NPC.cs:6774-6784` — given name if any, else type name) in
 /// `FontAssets.ItemStack`, White, origin = MeasureString/2 at
 /// `anchor + (0, 57)`. Bitmap fallback: 8 px/char, 16 px line height.
+/// `(MeasureString(name).X, MeasureString(name).Y)` for the name label:
+/// retail `ItemStack` sheets measure through `text_wrap::measure_string`
+/// (per-line glyph `Padding.Height` floor, `DynamicSpriteFont.cs:311`);
+/// the bitmap-only fallback keeps 8 px/char and 16 px line height.
+fn name_label_size(font: Option<&crate::assets::UiFont>, label: &str) -> (f32, f32) {
+    match font {
+        Some(f) => {
+            let [w, h] = text::font_text_size(f, label);
+            (w, h)
+        }
+        None => (label.chars().count() as f32 * 8.0, 16.0),
+    }
+}
+
 fn draw_name_label(r: &mut SpriteRenderer, lookups: &Lookups, npc: &Npc, anchor: Vec2) {
     let label = if npc.given_name.is_empty() {
         crate::lang::npc_name(npc.kind.cs_id() as i32)
     } else {
         npc.given_name.clone()
     };
-    let lw = lookups
-        .item_font
-        .as_ref()
-        .map(|f| text::font_width(f, &label, 1.0))
-        .unwrap_or(label.chars().count() as f32 * 8.0);
-    let lh = lookups.item_font.as_ref().map(|f| f.line_spacing).unwrap_or(16.0);
+    let (lw, lh) = name_label_size(lookups.item_font.as_ref(), &label);
     const SHADOW_RING: [[f32; 2]; 4] = [[2.0, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]];
     text::draw_border_string(
         r,
@@ -549,5 +558,35 @@ mod tests {
         assert_eq!(full_body_retro_offset(680), Some([-10.0, 0.0]));
         assert_eq!(full_body_retro_offset(682), Some([-6.0, 0.0]));
         assert_eq!(full_body_retro_offset(17), None);
+    }
+
+    /// C0976 — `draw_name_label`'s origin is `MeasureString(name) / 2`
+    /// (`Main.cs:41522-41526`): Y floors each line by the glyph
+    /// `Padding.Height` (`DynamicSpriteFont.cs:311`), not `line_spacing`.
+    #[test]
+    fn a5_c0976_name_label_height_uses_measure_string() {
+        let mut f = crate::assets::UiFont {
+            line_spacing: 24.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        f.glyphs.insert(
+            'X',
+            crate::assets::FontGlyph {
+                uv: [0.0; 4],
+                w: 8.0,
+                h: 12.0,
+                pad: [0.0, 0.0, 0.0, 25.0],
+                kerning: [0.0, 8.0, 0.0],
+                layer: 1,
+            },
+        );
+        let (w, h) = name_label_size(Some(&f), "X");
+        assert_eq!(w, 8.0);
+        assert_eq!(h, 25.0, "Padding.Height 25 > LineSpacing 24 wins");
+        f.glyphs.get_mut(&'X').unwrap().pad = [0.0; 4];
+        assert_eq!(name_label_size(Some(&f), "X"), (8.0, 24.0));
+        assert_eq!(name_label_size(None, "AB"), (16.0, 16.0));
     }
 }

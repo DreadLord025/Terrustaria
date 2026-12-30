@@ -571,8 +571,9 @@ pub(crate) fn pass_beehives_into(
         let top = (world_surface + rock_layer) as i32 >> 1;
         // The sub-vanilla guard: the C#'s Next(top, maxY-300) throws on a
         // collapsed band; the port's small test worlds skip the attempt
-        // (the same idiom the mahogany/thin-ice passes carry).
-        if world.width <= 40 || world.height - 300 <= top {
+        // (the same idiom the mahogany/thin-ice passes carry). Equality is
+        // legal: Next(top, top) draws one Sample and returns top.
+        if world.width <= 40 || world.height - 300 < top {
             break;
         }
         let ox = rng.range(20, world.width - 20);
@@ -1122,6 +1123,34 @@ mod tests {
         assert_eq!(w2.tiles[w2.index(9, 9)].wall_col(), 0);
         assert_eq!(w2.tiles[w2.index(9, 9)].wall_row(), 0);
         assert_eq!(rng2.range(0, 1_000_000), ref2.range(0, 1_000_000));
+    }
+
+    #[test]
+    fn a5_c1123_beehives_height_band_equality_draws_once() {
+        // `WorldGen.cs:16039` (`RandomWorldPoint`): `Next(top, maxTilesY - 300)`
+        // is legal when top == height - 300 and consumes one Sample.
+        let mut w = World::new("hive-band".into(), 600, 400);
+        let mut anchors = LarvaAnchors::default();
+        let mut protected = Vec::new();
+        let mut rng = Rng::from_seed(7);
+        let mut oracle = Rng::from_seed(7);
+        let s = w.width as f64 / 4200.0;
+        let _ = oracle.range((5.0 * s) as i32, (8.0 * s) as i32);
+        // surface 100 + rock 100 -> top = 100 == height - 300.
+        let placed = pass_beehives_into(
+            &mut w,
+            100.0,
+            100.0,
+            &mut anchors,
+            &mut rng,
+            &mut protected,
+        );
+        assert_eq!(placed, 0, "an empty world places no hive");
+        assert_ne!(
+            rng.range(0, 1_000_000),
+            oracle.range(0, 1_000_000),
+            "the equality band consumes the origin draws (did not break early)"
+        );
     }
 
     #[test]

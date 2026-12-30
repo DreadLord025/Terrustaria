@@ -252,8 +252,8 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
             // `Utils.cs:1891-1894`): `(int)v.X >> 4` (c23686).
             let tx = (pcx as i32) >> 4;
             let ty = (pcy as i32) >> 4;
-            app.close_shop(); // `:38761` — `SetNPCShopIndex(0)`'s close half
-            app.talk_npc = None; // `:38760` — `SetTalkNPC(-1)`
+            app.close_shop(); // `Main.cs:38761` — `SetNPCShopIndex(0)`
+            app.set_talk_npc(None); // `:38760` — `SetTalkNPC(-1)` (resets shopping settings)
             app.npc_chat_text.clear();
             // c23689 — the C# void-lens open branch (`Main.cs:38748-38764`)
             // never calls `NewCraftingUI.Close` (it does not go through
@@ -522,6 +522,33 @@ mod tests {
         try_interacting(&mut app, idx);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
         assert_eq!(app.audio.played_count(), before + 1);
+    }
+
+    /// A05-C1003 — `Main.cs:38760-38761` closes the talk/shop pair with
+    /// `SetTalkNPC(-1)` and `SetNPCShopIndex(0)`: `Player.SetTalkNPC(-1)`
+    /// resets `currentShoppingSettings` to `NotInShop` (`Player.cs:4371-4374`).
+    /// The Void Bag open must therefore route through `set_talk_npc(None)`,
+    /// not a bare `talk_npc` field write that leaves stale shop state.
+    #[test]
+    fn a5_c1003_void_lens_open_resets_shopping_settings() {
+        let mut app = lens_app();
+        let (px, py) = app.player.as_ref().unwrap().center();
+        let idx = spawn_lens(&mut app, px + 20.0, py);
+        aim(&mut app, Vec2::new(px + 20.0, py));
+        app.talk_npc = Some(0);
+        app.shopping_settings.price_adjustment = 0.73;
+        app.shopping_settings.happiness_report = "Discounted".to_string();
+        app.shop_mood = 0.73;
+        app.drop_right_edge = true;
+        assert_eq!(try_interacting(&mut app, idx), 0);
+        assert_eq!(app.player.as_ref().unwrap().chest, -5, "the vault opened");
+        assert!(app.talk_npc.is_none(), "SetTalkNPC(-1)");
+        assert_eq!(
+            app.shopping_settings.price_adjustment, 1.0,
+            "SetTalkNPC(-1) resets currentShoppingSettings to NotInShop"
+        );
+        assert!(app.shopping_settings.happiness_report.is_empty());
+        assert_eq!(app.shop_mood, 1.0);
     }
 
     /// `Main.cs:38737` — `mouseRight && mouseRightRelease && Player.

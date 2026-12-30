@@ -344,9 +344,11 @@ fn draw_button(
         return;
     };
     let num = p.button_scales[id];
-    // `ChestUI.cs:225`: `MeasureString(text)`.
+    // `ChestUI.cs:225`: `MeasureString(text)` feeds both the width and the
+    // vertical centring (Y floors with the glyph `Padding.Height`,
+    // `DynamicSpriteFont.cs:311`, A08-0390) — same measure as the bank row.
     let w = text::hud_text_width(r, lookups, &label, 1.0);
-    let h = font_height(lookups);
+    let h = button_text_height(lookups, &label);
     // A08-0310 / `ChestUI.cs:226-228`: `Color.White * 0.97f * (1 - (255 -
     // mouseTextColor) / 255 * 0.5)` in XNA byte space, alpha forced opaque.
     let mut color = text_pulse_color(pulse, true);
@@ -652,11 +654,13 @@ fn button_label(id: usize, editing: bool) -> Option<String> {
     }
 }
 
-/// `FontAssets.MouseText.Value.MeasureString(text).Y` (`ChestUI.cs:225`) — the
-/// port's font metrics carry the line spacing; the bitmap-font fallback (the
-/// PNG-only screenshot runs) reads a nominal 20 px line.
-fn font_height(lookups: &assets::Lookups) -> f32 {
-    lookups.ui_font.as_ref().map_or(20.0, |f| f.line_spacing)
+/// `FontAssets.MouseText.Value.MeasureString(text).Y` (`ChestUI.cs:225`) —
+/// the full line box including the glyph `Padding.Height` floor
+/// (`DynamicSpriteFont.cs:311`, A08-0390), matching the bank row
+/// (`ui/inventory.rs:1820-1821`); the bitmap fallback keeps `line_height`.
+fn button_text_height(lookups: &assets::Lookups, label: &str) -> f32 {
+    text::ui_font_text_height(lookups, label, 1.0)
+        .unwrap_or_else(|| text::line_height(lookups))
 }
 
 /// `ChestUI.cs:225` (`MeasureString`) without a renderer — the hit tests read
@@ -730,6 +734,40 @@ fn hud_text_shadowed(
 mod tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
+
+    /// C0977 — `ChestUI.cs:225`/`:240`: the button label's vertical centring
+    /// uses `MeasureString(text).Y`, which floors each line with the glyph
+    /// `Padding.Height` (`DynamicSpriteFont.cs:311`), not the bare
+    /// `LineSpacing`; same rule as the bank row (`inventory.rs:1820-1821`).
+    #[test]
+    fn a5_c0977_button_text_height_floors_line_with_padding() {
+        let mut font = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            let pad = if c == 'W' { [0.0, 0.0, 8.0, 20.0] } else { [0.0; 4] };
+            font.glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad,
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(font);
+        assert_eq!(button_text_height(&lookups, "W"), 20.0);
+        assert_eq!(button_text_height(&lookups, "a"), 16.0);
+        // Bitmap-only fallback: `line_height` 8 px, matching the bank row.
+        assert_eq!(button_text_height(&assets::Lookups::default(), "W"), 8.0);
+    }
 
     #[test]
     fn dw_3_2_row_scroll_math_from_max_items() {

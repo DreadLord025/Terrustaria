@@ -618,6 +618,63 @@ fn pylon_dust_box(
     Some((style, top_left, fw as i32, fh as i32))
 }
 
+/// Cached row-major scan of the view rect's special anchor cells
+/// (`TileDrawing.cs:509-522` registers void lenses 491 / pylons 597 /
+/// master trophies 617 into `_specialPositions[6]/[8]/[9]` during the Draw
+/// pass; `PostDrawTiles` `:428-430` drains them). The port's tile pass is
+/// fused, so this hook rescans only when the view rect, the world size or
+/// `world.revision` changes instead of walking every screen tile every frame.
+/// A05 C0459.
+#[derive(Default)]
+struct SpecialCells {
+    key: Option<(u64, i32, i32, i32, i32, i32, i32)>,
+    lens: Vec<(i32, i32)>,
+    pylon: Vec<(i32, i32)>,
+    trophy: Vec<(i32, i32)>,
+}
+
+impl SpecialCells {
+    /// Rescan only on a cache miss; `lens/pylon/trophy` keep their order and
+    /// capacity. Returns `true` when the scan ran.
+    fn scan(&mut self, world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
+        let key = (
+            world.revision,
+            world.width as i32,
+            world.height as i32,
+            x0,
+            x1,
+            y0,
+            y1,
+        );
+        if self.key == Some(key) {
+            return false;
+        }
+        self.lens.clear();
+        self.pylon.clear();
+        self.trophy.clear();
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                let Some(tile) = world.tile(tx, ty) else {
+                    continue;
+                };
+                match special_kind(tile) {
+                    Some(491) => self.lens.push((tx, ty)),
+                    Some(597) => self.pylon.push((tx, ty)),
+                    Some(617) => self.trophy.push((tx, ty)),
+                    _ => {}
+                }
+            }
+        }
+        self.key = Some(key);
+        true
+    }
+}
+
+thread_local! {
+    static SPECIAL_CELLS: std::cell::RefCell<SpecialCells> =
+        std::cell::RefCell::new(SpecialCells::default());
+}
+
 /// The pass hook: scan the view rect (the `draw_tiles`/`draw_wires` shape),
 /// collect the three families in row-major order per family (the
 /// `_specialsCount[6]/[8]/[9]` fill order) and draw them in the C# order —
@@ -710,27 +767,23 @@ pub(crate) fn draw_pylons_trophies_void(
     // `PostDrawTiles` draws the families in order: all void lenses, all pylons,
     // all trophies (`TileDrawing.cs:428-430`). Collect each family in the same
     // row-major scan order first, so the family-major draw order matches while
-    // the dust side effects also run per family (the C# order).
-    let mut lens_cells = Vec::new();
-    let mut pylon_cells = Vec::new();
-    let mut trophy_cells = Vec::new();
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
-            let Some(tile) = world.tile(tx, ty) else {
-                continue;
-            };
-            match special_kind(tile) {
-                Some(491) => lens_cells.push((tx, ty)),
-                Some(597) => pylon_cells.push((tx, ty)),
-                Some(617) => trophy_cells.push((tx, ty)),
-                _ => {}
-            }
-        }
-    }
+    // the dust side effects also run per family (the C# order). The row-major
+    // scan is cached by (view rect, world.revision); a steady view takes the
+    // buffers out and returns them at the end, so no per-frame rescan or
+    // allocation happens (A05 C0459).
+    let (lens_cells, pylon_cells, trophy_cells) = SPECIAL_CELLS.with(|c| {
+        let mut c = c.borrow_mut();
+        c.scan(world, x0, x1, y0, y1);
+        (
+            std::mem::take(&mut c.lens),
+            std::mem::take(&mut c.pylon),
+            std::mem::take(&mut c.trophy),
+        )
+    });
 
     let mut sprites = Vec::new();
     // `DrawVoidLenses` (`TileDrawing.cs:8895-8923`).
-    for (tx, ty) in lens_cells {
+    for &(tx, ty) in &lens_cells {
         // `TileDrawing.cs:8904-8907`: `Update` (the light half +
         // `SpawnVoidLensDust`) runs only when `!Main.gamePaused`;
         // the source lands in the current list and the engine
@@ -764,7 +817,7 @@ pub(crate) fn draw_pylons_trophies_void(
         ));
     }
     // `DrawTeleportationPylons` (`TileDrawing.cs:8825-8893`).
-    for (tx, ty) in pylon_cells {
+    for &(tx, ty) in &pylon_cells {
         // W4-f6 wiring — the pylon crystal's dust gate
         // (`TileDrawing.cs:8855-8860`, site 390): `_rand.Next(4)`
         // draws EVERY visible pylon, then `(_isActiveAndNotPaused &
@@ -793,7 +846,7 @@ pub(crate) fn draw_pylons_trophies_void(
         ));
     }
     // `DrawMasterTrophies` (`TileDrawing.cs:8781-8823`).
-    for (tx, ty) in trophy_cells {
+    for &(tx, ty) in &trophy_cells {
         sprites.extend(trophy_sprites(
             world,
             |lx, ly| light.get(lx, ly),
@@ -805,6 +858,14 @@ pub(crate) fn draw_pylons_trophies_void(
             ty,
         ));
     }
+    // Return the scan buffers to the cache (capacity preserved, no per-frame
+    // allocation on a steady view).
+    SPECIAL_CELLS.with(|c| {
+        let mut c = c.borrow_mut();
+        c.lens = lens_cells;
+        c.pylon = pylon_cells;
+        c.trophy = trophy_cells;
+    });
     let mut quads = 0u32;
     for s in sprites {
         let Some(uv) = r.uv(
@@ -1133,5 +1194,48 @@ mod tests {
         let mut w2 = world_with(597, 54, 0);
         w2.tile_mut(11, 11).unwrap().flags = 0;
         assert!(pylon_dust_box(&w2, &e, &SIZES, 10, 10).is_none());
+    }
+
+    /// A05 C0459 — the pylon/trophy/void-lens anchor scan is cached by the
+    /// view rect + `world.revision` (the `_specialPositions[6]/[8]/[9]`
+    /// buckets filled during the C# tile pass): a steady view reuses the
+    /// cells without a full scan, and a world edit / view move rescans in
+    /// row-major order per family.
+    #[test]
+    fn a5_c0459_pylon_trophy_lens_scan_is_cached_by_revision_and_view() {
+        let mut w = World::new("cache".into(), 64, 64);
+        let put = |w: &mut World, x: i32, y: i32, kind: u16, fx: i16, fy: i16| {
+            let t = w.tile_mut(x, y).unwrap();
+            t.kind = kind;
+            t.frame_x = fx;
+            t.frame_y = fy;
+            t.flags |= FLAG_ACTIVE;
+        };
+        put(&mut w, 5, 5, 491, 18, 18); // void lens anchor
+        put(&mut w, 10, 10, 597, 0, 0); // pylon anchor
+        put(&mut w, 3, 4, 597, 54, 0); // second pylon, earlier row
+        put(&mut w, 20, 20, 617, 0, 0); // trophy anchor
+
+        let mut cache = SpecialCells::default();
+        assert!(cache.scan(&w, 0, 31, 0, 31), "first scan");
+        assert_eq!(cache.lens, vec![(5, 5)]);
+        assert_eq!(cache.pylon, vec![(3, 4), (10, 10)], "row-major order");
+        assert_eq!(cache.trophy, vec![(20, 20)]);
+
+        // Same view + same revision → cached, no rescan.
+        assert!(!cache.scan(&w, 0, 31, 0, 31), "cache hit");
+        assert_eq!(cache.pylon, vec![(3, 4), (10, 10)]);
+
+        // A tile edit (`tile_mut` bumps `World::revision`) invalidates the
+        // cache: (7,7) appears between (3,4) and (10,10).
+        put(&mut w, 7, 7, 597, 0, 0);
+        assert!(cache.scan(&w, 0, 31, 0, 31), "revision invalidates");
+        assert_eq!(cache.pylon, vec![(3, 4), (7, 7), (10, 10)]);
+
+        // A moved/shrunk view rescans and filters to the new rect.
+        assert!(cache.scan(&w, 0, 9, 0, 9), "view rect invalidates");
+        assert_eq!(cache.pylon, vec![(3, 4), (7, 7)]);
+        assert_eq!(cache.lens, vec![(5, 5)]);
+        assert!(cache.trophy.is_empty());
     }
 }

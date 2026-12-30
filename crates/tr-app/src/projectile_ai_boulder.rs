@@ -3151,7 +3151,13 @@ fn spread_liquid_code(t: &tr_core::tile::Tile) -> u8 {
 /// the empty/same-type fill (saturating at 255 + `SquareTileFrame`) and the
 /// merge arm (`Liquid.GetLiquidMergeTypes`, `Liquid.cs:1386-1450`: obsidian
 /// 56 / honey 229-230 / shimmer 659). Returns true when placed.
-fn spread_place_liquid(world: &mut World, x: i32, y: i32, liquid_type: u8) -> bool {
+fn spread_place_liquid(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    liquid_type: u8,
+    entity_free: bool,
+) -> bool {
     if !world.in_bounds(x, y) {
         return false;
     }
@@ -3191,8 +3197,9 @@ fn spread_place_liquid(world: &mut World, x: i32, y: i32, liquid_type: u8) -> bo
         tile.set_liquid_kind(tr_core::tile::LiquidKind::Water);
     }
     let mut place_rng = tr_core::UnifiedRandom::new(world.seed as i32);
-    let _ =
-        tr_core::edit::place_tile_with_entities(world, x, y, merge, true, &mut place_rng, false);
+    let _ = tr_core::edit::place_tile_with_entities(
+        world, x, y, merge, entity_free, &mut place_rng, false,
+    );
     let _ = tr_core::framing::reframe_tiles_area(world, x, y, 1, true);
     true
 }
@@ -3415,6 +3422,17 @@ fn spread_tile_cell(
         false,
     );
     if placed {
+        // `DelegateMethods.cs:503-513` — an over-liquid placement clears the
+        // cell's liquid (`Tile.Clear(Liquid)`), re-frames the 3x3 with
+        // `resetFrame: false` and then calls `Liquid.AddWater` (a no-op once
+        // `tile.liquid == 0`, `Liquid.cs:1172`).
+        if over_liquid.is_some() {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.liquid = 0;
+                t.clear_liquid_kind();
+            }
+            let _ = tr_core::framing::reframe_tiles_area(world, x, y, 1, false);
+        }
         spread_delegate_dust(
             rng,
             dust,
@@ -3586,7 +3604,7 @@ pub(crate) fn fluid_spread_death(
                         FluidSpread::Lava => 1,
                         _ => 2,
                     };
-                    let placed = spread_place_liquid(world, x, y, lt);
+                    let placed = spread_place_liquid(world, x, y, lt, entity_free(x, y));
                     if placed {
                         spread_delegate_dust(
                             rng, pool, ctx, world, x, y, spread, water_style,
@@ -5154,5 +5172,78 @@ mod tests {
         let d = spider_boulder_spawn(&q, &ww);
         assert_eq!(c, d);
         assert_eq!(c, (165, 1615.0, 1631.0), "wall 36x36 resize");
+    }
+
+    /// C0409 — `DelegateMethods.cs:501-515`: the Ice Blocks Over Water
+    /// delegate (`SpreadTile(161, 80, overLiquid 0)`) clears the placed
+    /// cell's liquid and re-frames the 3x3 (`resetFrame: false`), so no
+    /// water stays inside the active solid ice block.
+    #[test]
+    fn a5_c0409_ice_clears_liquid_after_place() {
+        let mut w = world();
+        let idx = w.index(100, 100);
+        w.tiles[idx].liquid = 255;
+        w.tiles[idx].set_liquid_kind(tr_core::tile::LiquidKind::Water);
+        let mut p = proj(1077); // the Ice Bomb (FluidSpread::Ice)
+        p.pos = Vec2::new(1600.0, 1600.0);
+        let c = ctx();
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        fluid_spread_death(
+            &p,
+            &mut w,
+            FluidSpread::Ice,
+            4.2,
+            &mut rng,
+            Some((&mut dust, &c)),
+            0,
+            &|_, _| true,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let t = w.tile(100, 100).unwrap();
+        assert!(t.active() && t.kind == 161, "the ice block was placed over the water");
+        assert_eq!(t.liquid, 0, "Tile.Clear(TileDataType.Liquid)");
+        // A dry neighbour is untouched by the over-water no-place arm.
+        assert!(!w.tile(101, 100).unwrap().active(), "dry cells keep the no-place return");
+        // The next tick's over-liquid guard sees an active solid 161, so a
+        // second pass on the same cell cannot re-place or corrupt it.
+        assert!(td::TILE_SOLID.has(t.kind) || t.kind == 161);
+    }
+
+    /// C0900 — `WorldGen.PlaceLiquid`'s merge arm calls `PlaceTile(...,
+    /// forced: false)`, so `Collision.EmptyTile`'s entity half vetoes the
+    /// obsidian/honey/crispy-honey/crystal placement under a player/NPC.
+    #[test]
+    fn a5_c0900_liquid_merge_respects_entity_veto() {
+        let run = |entity_free: bool| {
+            let mut w = world();
+            let idx = w.index(100, 100);
+            w.tiles[idx].liquid = 255;
+            w.tiles[idx].set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+            let mut p = proj(903); // Water Bomb
+            p.pos = Vec2::new(1600.0, 1600.0);
+            let c = ctx();
+            let mut dust = DustPool::new();
+            let mut rng = tr_core::UnifiedRandom::new(7);
+            fluid_spread_death(
+                &p,
+                &mut w,
+                FluidSpread::Water,
+                3.0,
+                &mut rng,
+                Some((&mut dust, &c)),
+                0,
+                &|_, _| entity_free,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+            *w.tile(100, 100).unwrap()
+        };
+        let blocked = run(false);
+        assert!(!blocked.active(), "EmptyTile vetoes the merge PlaceTile");
+        assert_eq!(blocked.liquid, 0, "merge arm clears the liquid before PlaceTile");
+        let placed = run(true);
+        assert!(placed.active() && placed.kind == 56, "water+lava merge -> obsidian 56");
     }
 }

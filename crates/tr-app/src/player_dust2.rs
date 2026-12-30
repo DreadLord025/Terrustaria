@@ -289,9 +289,13 @@ pub(crate) fn teleport_visuals(
     b: &TeleportVisualsDust,
     net_mode: i32,
 ) {
-    // `:16717-16720` — `if (!(teleportTime > 0f)) return;`: at zero/negative
-    // time the function returns BEFORE any `Next(100)` draw.
-    if !(b.time > 0.0) {
+    // `:16717-16720` — `if (!(teleportTime > 0f)) return;` runs at entry,
+    // BEFORE style 4 does `teleportTime -= 0.02f` (`:16751`). The snapshot
+    // carries the post-decrement time for style 4, so a queued style-4 tick
+    // may hold `time <= 0` when the pre-decrement time was still > 0; C#
+    // still rolls `Next(100)` (`:16752`) on that tick. Styles 0/1/9 snapshot
+    // the entry time, so the guard applies to them as before.
+    if b.style != 4 && !(b.time > 0.0) {
         return;
     }
     // `getRect()` truncates the position to ints (`:42518-42521`): styles 0/1
@@ -868,10 +872,12 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 sites 16725/16735 — the teleport gate: `teleportTime <= 0`
-    /// returns before any draw (`Player.cs:16717-16720`); otherwise style 0
-    /// reads `Next(100) <= 100*time*2` and style 1 `<= 100*time`. A time of
-    /// 0.0 spawns nothing and consumes no RNG; a time of 1.0 passes both.
+    /// W4-e1 sites 16725/16735 — the teleport gate: for styles 0/1/9
+    /// `teleportTime <= 0` returns before any draw (`Player.cs:16717-16720`);
+    /// otherwise style 0 reads `Next(100) <= 100*time*2` and style 1
+    /// `<= 100*time`. A time of 0.0 spawns nothing and consumes no RNG; a
+    /// time of 1.0 passes both. (Style 4 has its own post-decrement gate; see
+    /// `a5_c0051_style4_nonpositive_time_still_draws_gate`.)
     #[test]
     fn w4_e1_teleport_gate_time_and_style() {
         let w = world();
@@ -901,6 +907,72 @@ mod tests {
         assert_eq!(d.dust_type, 164);
         assert_eq!(d.scale, 1.5);
         assert!(d.no_gravity);
+    }
+
+    /// A5 C0051 — style 4 snapshots `teleportTime` AFTER `teleportTime -= 0.02f`
+    /// (`Player.cs:16751`), but the `teleportTime > 0f` guard (`:16717`) ran
+    /// BEFORE that decrement on the entry time. On the zero-crossing tick the
+    /// queued snapshot is therefore <= 0 while C# still draws `Next(100)`
+    /// (`:16752`); Rust must consume that draw too (spawning only when the
+    /// comparison passes, e.g. time == 0 and roll == 0).
+    #[test]
+    fn a5_c0051_style4_nonpositive_time_still_draws_gate() {
+        let w = world();
+        let c = ctx();
+        let b = TeleportVisualsDust {
+            style: 4, time: -0.0199995, x: 100.0, y: 100.0, width: 20.0, height: 40.0,
+            portal_color_index: 0, pylon_style: 0,
+        };
+        // First seed whose gate roll is non-zero: gate fails, no dust.
+        let mut seed_nz = 0i32;
+        loop {
+            let mut r = UnifiedRandom::new(seed_nz);
+            if r.next_max(100) != 0 {
+                break;
+            }
+            seed_nz += 1;
+        }
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(seed_nz);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b, 0);
+        assert!(active(&pool).is_empty(), "non-positive time fails the comparison");
+        let mut mirror = UnifiedRandom::new(seed_nz);
+        let _ = mirror.next_max(100);
+        assert_eq!(
+            rng.next_range(0, 1000),
+            mirror.next_range(0, 1000),
+            "style 4 time <= 0 must still consume exactly one Next(100)",
+        );
+        // time == 0.0: roll 0 satisfies `0 <= 0` and spawns type 263.
+        let mut seed_zero = 0i32;
+        loop {
+            let mut r = UnifiedRandom::new(seed_zero);
+            if r.next_max(100) == 0 {
+                break;
+            }
+            seed_zero += 1;
+        }
+        let b0 = TeleportVisualsDust { time: 0.0, ..b };
+        let mut pool0 = DustPool::new();
+        let mut rng0 = UnifiedRandom::new(seed_zero);
+        teleport_visuals(&mut rng0, &mut pool0, &c, &w, &b0, 0);
+        assert_eq!(active(&pool0).len(), 1);
+        assert_eq!(pool0.slot(0).dust_type, 263);
+        // f32 drift oracle: starting at 1.0, `-= 0.02` then tail `-= 0.005`
+        // crosses zero on the 41st tick with post-decrement time < 0.
+        let mut t = 1.0f32;
+        let mut ticks = 0;
+        loop {
+            assert!(t > 0.0);
+            ticks += 1;
+            t -= 0.02;
+            if t <= 0.0 {
+                break;
+            }
+            t -= 0.005;
+        }
+        assert_eq!(ticks, 41);
+        assert!(t < 0.0 && t > -0.02, "post-decrement crossing time {t}");
     }
 
     /// W4-e1 sites 16725/16735 — teleport styles 0/1 spawn at `getRect()`

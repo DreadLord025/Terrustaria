@@ -990,8 +990,14 @@ impl Menu {
                 Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword
             );
         let count = self.items().len();
+        // A5 C0246 — `Main.cs:49785`/`:51132-51138`/`:51901-51906`: the
+        // rebound Inventory Back key (`flag5`, the `back` flag) is checked
+        // BEFORE the row-navigation and text-edit arms (and after the capture
+        // block above, as in `:51901` vs `:51917`), so a Back key rebound to
+        // W/S/Arrow/Backspace still reaches the `_ if back` arm instead of
+        // moving the cursor or trimming the field.
         match code {
-            K::ArrowUp | K::KeyW if row_nav => {
+            K::ArrowUp | K::KeyW if row_nav && !back => {
                 if count > 0 {
                     self.selected = self.next_selectable(self.selected, -1);
                     self.focus_keyboard = true;
@@ -999,7 +1005,7 @@ impl Menu {
                 }
                 return Action::None;
             }
-            K::ArrowDown | K::KeyS if row_nav => {
+            K::ArrowDown | K::KeyS if row_nav && !back => {
                 if count > 0 {
                     self.selected = self.next_selectable(self.selected, 1);
                     self.focus_keyboard = true;
@@ -1007,7 +1013,7 @@ impl Menu {
                 }
                 return Action::None;
             }
-            K::Backspace => {
+            K::Backspace if !back => {
                 // `Main.GetInputText` pops the last character of the string the
                 // screen edits (`Main.cs:20290-20395`, called at `:52114`,
                 // `:52277`, `:50017`, `:49894`).
@@ -1261,5 +1267,98 @@ impl Menu {
             Some(port) => format!("{host}:{port}"),
             None => format!("{host}:{}", self.get_port.trim()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::keyboard::KeyCode as K;
+
+    fn menu(page: Page) -> Menu {
+        let mut m = Menu::new(crate::settings::Settings::default(), "Test".into());
+        m.page = page;
+        m.persist = false;
+        m
+    }
+
+    /// A5 C0246 — `Main.cs:49785`/`:51132-51138`/`:51901-51906`: the rebound
+    /// Inventory Back key (`flag5` = `back`) is checked BEFORE the row-nav and
+    /// Backspace arms, so a Back key bound to W/S/Arrow/Backspace still runs
+    /// the Back branch instead of moving the cursor or trimming the field.
+    #[test]
+    fn a5_c0246_back_precedes_nav_and_backspace() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // W/S/ArrowUp/ArrowDown as the rebound Back key: each closes JoinPort
+        // (menuMode 131 Back -> CharSelect) instead of navigating rows.
+        for code in [K::KeyW, K::KeyS, K::ArrowUp, K::ArrowDown] {
+            let mut m = menu(Page::JoinPort);
+            let selected = m.selected;
+            assert!(matches!(
+                m.key_with_modifiers(code, false, false, false, true),
+                Action::CharSelect
+            ));
+            assert_eq!(m.selected, selected, "{code:?} with back=true must not navigate");
+            assert_eq!(m.take_cue(), Some("Menu_Close"));
+        }
+        // Backspace as the rebound Back key on a password field: Back wins,
+        // the field is not trimmed.
+        let mut m = menu(Page::JoinPassword);
+        m.join_password = "secret".into();
+        assert!(matches!(
+            m.key_with_modifiers(K::Backspace, false, false, false, true),
+            Action::CancelGivingPassword
+        ));
+        assert_eq!(m.join_password, "", "the Back branch clears the password, no trim");
+        assert_eq!(m.take_cue(), Some("Menu_Close"));
+        // A page with no Back arm still routes the rebound key to Back, not nav.
+        let mut m = menu(Page::Main);
+        let selected = m.selected;
+        assert!(matches!(
+            m.key_with_modifiers(K::KeyS, false, false, false, true),
+            Action::None
+        ));
+        assert_eq!(m.selected, selected, "back must not move Main's cursor");
+        // Without `back`, the same keys keep their nav/text meaning.
+        let mut m = menu(Page::Main);
+        let selected = m.selected;
+        m.key_with_modifiers(K::KeyS, false, false, false, false);
+        assert_ne!(m.selected, selected, "KeyS still navigates when not Back");
+        let mut m = menu(Page::JoinPassword);
+        m.join_password = "secret".into();
+        m.key_with_modifiers(K::Backspace, false, false, false, false);
+        assert_eq!(m.join_password, "secre", "Backspace still trims when not Back");
+    }
+
+    /// A5 C0246 — `Main.cs:51901-51906` vs `:51917-51925`: on Keybindings the
+    /// Back branch runs before the setKey capture saves-and-closes; the bind
+    /// is stored and the page still closes to Settings, even when the current
+    /// Back key is W/S/Arrow/Backspace.
+    #[test]
+    fn a5_c0246_keybind_capture_with_back_key_stores_and_closes() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        for code in [K::KeyW, K::KeyS, K::ArrowUp, K::ArrowDown, K::Backspace] {
+            let mut m = menu(Page::Keybindings);
+            m.set_key = Some(0);
+            m.keybinds[0] = "I".into();
+            assert!(matches!(
+                m.key_with_modifiers(code, false, false, false, true),
+                Action::None
+            ));
+            assert_eq!(m.keybinds[0], crate::input_map::key_name(code), "the bind was stored");
+            assert_eq!(m.set_key, None, "capture closed");
+            assert_eq!(m.page, Page::Settings, "{code:?} Back closes Keybindings to Settings");
+            assert_eq!(m.take_cue(), Some("Menu_Close"));
+        }
+        // A non-Back key still stores the bind and stays on Keybindings.
+        let mut m = menu(Page::Keybindings);
+        m.set_key = Some(0);
+        m.key_with_modifiers(K::KeyS, false, false, false, false);
+        assert_eq!(m.keybinds[0], "S");
+        assert_eq!(m.set_key, None);
+        assert_eq!(m.page, Page::Keybindings, "only the Back key closes the page");
+        assert_eq!(m.take_cue(), None);
     }
 }

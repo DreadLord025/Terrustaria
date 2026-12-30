@@ -49,6 +49,8 @@
 //!   cannot live inside the G6-cached range (the `WorldFrameKey` is
 //!   untouched).
 
+use std::fmt::Write as _;
+
 use glam::Vec2;
 
 use crate::render::special_points::is_tile_draw_layer_solid;
@@ -274,34 +276,38 @@ pub(crate) fn crack_quads(
 }
 
 /// `Main.DrawTileCracks` (`Main.cs:63218-63311`) over one record list —
-/// the sprite push of [`crack_quads`]: one 16×16 quad per drawing record,
-/// rotation 0, scale 1, `SpriteEffects.None`, layer 0 (`:63308`), paint 0
-/// (the crack is never painted — the C# draws the raw sheet).
+/// one 16×16 quad per drawing record, rotation 0, scale 1,
+/// `SpriteEffects.None`, layer 0 (`:63308`), paint 0 (the crack is never
+/// painted — the C# draws the raw sheet). C0951: pushes directly instead of
+/// materialising a per-call `Vec<CrackQuad>`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tile_cracks(
     r: &mut SpriteRenderer,
     world: &World,
     light: &LightMap,
     style: &LightStyle,
-    camera: Vec2,
+    _camera: Vec2,
     anim_time: f32,
     crack_type: i32,
     hitter: &[CrackRecord],
     show_invisible: bool,
 ) {
-    for q in crack_quads(
-        world,
-        light,
-        style,
-        camera,
-        anim_time,
-        crack_type,
-        hitter,
-        show_invisible,
-    ) {
-        let Some(uv) = r.uv("TileCracks", q.src[0], q.src[1], q.src[2], q.src[3]) else {
+    for hit in hitter {
+        let Some(src) = crack_draw_plan(world, hit, crack_type, show_invisible) else {
             continue;
         };
-        r.push_sprite_paint(q.pos, [TILE_PX, TILE_PX], uv, q.tint, 0.0, 0);
+        let c = style.shade(light.get(hit.x, hit.y), hit.x, hit.y, anim_time);
+        let Some(uv) = r.uv("TileCracks", src[0], src[1], src[2], src[3]) else {
+            continue;
+        };
+        r.push_sprite_paint(
+            [hit.x as f32 * TILE_PX, hit.y as f32 * TILE_PX],
+            [TILE_PX, TILE_PX],
+            uv,
+            [c[0], c[1], c[2], 1.0],
+            0.0,
+            0,
+        );
     }
 }
 
@@ -334,6 +340,14 @@ pub(crate) struct CrackStyles {
     /// (`Main.cs:65066-65067`), each with its own per-slot counter.
     pub(crate) wobble: FreshWobble,
     pub(crate) replace_wobble: FreshWobble,
+    /// C0951 — per-frame record scratch for `draw_mining_cracks`: the two
+    /// books' walks refill these instead of allocating fresh `Vec`s.
+    pub(crate) scratch_tile: Vec<CrackRecord>,
+    pub(crate) scratch_replace: Vec<CrackRecord>,
+    /// C0952 — reusable output buffers for the miner's-wobble pass (quads
+    /// and the `Tiles_<kind>` sheet name).
+    pub(crate) scratch_wobble: Vec<WobbleQuad>,
+    pub(crate) sheet_buf: String,
 }
 
 impl Default for CrackStyles {
@@ -352,6 +366,10 @@ impl CrackStyles {
             replace_generations: [0; MAX_HITTILES + 1],
             wobble: FreshWobble::new(),
             replace_wobble: FreshWobble::new(),
+            scratch_tile: Vec::new(),
+            scratch_replace: Vec::new(),
+            scratch_wobble: Vec::new(),
+            sheet_buf: String::new(),
         }
     }
 
@@ -363,10 +381,23 @@ impl CrackStyles {
     /// `HitTile.cs:40-43`) — including a clear + reuse between two calls,
     /// which the old `kind == 0` edge missed.
     pub(crate) fn records(&mut self, book: &HitTile, rng: &mut UnifiedRandom) -> Vec<CrackRecord> {
-        let mut last = self.last_crack;
-        let out = self.records_shared(book, rng, &mut last);
-        self.last_crack = last;
+        let mut out = Vec::new();
+        self.fill_records(book, rng, &mut out);
         out
+    }
+
+    /// [`records`](Self::records) into a caller-supplied buffer (C0951): the
+    /// per-frame draw hook reuses a persistent scratch `Vec` instead of
+    /// allocating one each frame.
+    pub(crate) fn fill_records(
+        &mut self,
+        book: &HitTile,
+        rng: &mut UnifiedRandom,
+        out: &mut Vec<CrackRecord>,
+    ) {
+        let mut last = self.last_crack;
+        self.records_into(book, rng, &mut last, false, out);
+        self.last_crack = last;
     }
 
     /// [`records`](Self::records) with the `HitTile.lastCrack` chain passed
@@ -381,7 +412,9 @@ impl CrackStyles {
         rng: &mut UnifiedRandom,
         last_crack: &mut i32,
     ) -> Vec<CrackRecord> {
-        self.records_in(book, rng, last_crack, false)
+        let mut out = Vec::new();
+        self.records_into(book, rng, last_crack, false, &mut out);
+        out
     }
 
     /// The `hitReplace` book's records (`a16-tc1-1`): rolls into the
@@ -393,20 +426,33 @@ impl CrackStyles {
         book: &HitTile,
         rng: &mut UnifiedRandom,
     ) -> Vec<CrackRecord> {
-        let mut last = self.last_crack;
-        let out = self.records_in(book, rng, &mut last, true);
-        self.last_crack = last;
+        let mut out = Vec::new();
+        self.fill_replace_records(book, rng, &mut out);
         out
     }
 
-    fn records_in(
+    /// [`records_replace`](Self::records_replace) into a caller-supplied
+    /// buffer (C0951).
+    pub(crate) fn fill_replace_records(
+        &mut self,
+        book: &HitTile,
+        rng: &mut UnifiedRandom,
+        out: &mut Vec<CrackRecord>,
+    ) {
+        let mut last = self.last_crack;
+        self.records_into(book, rng, &mut last, true, out);
+        self.last_crack = last;
+    }
+
+    fn records_into(
         &mut self,
         book: &HitTile,
         rng: &mut UnifiedRandom,
         last_crack: &mut i32,
         replace: bool,
-    ) -> Vec<CrackRecord> {
-        let mut out = Vec::new();
+        out: &mut Vec<CrackRecord>,
+    ) {
+        out.clear();
         for i in 0..=MAX_HITTILES {
             let obj = &book.data[i];
             let styles = if replace {
@@ -439,7 +485,6 @@ impl CrackStyles {
                 crack_style: styles[i],
             });
         }
-        out
     }
 }
 
@@ -465,10 +510,15 @@ pub(crate) fn draw_mining_cracks(
     rng: &mut UnifiedRandom,
     show_invisible: bool,
 ) {
-    let records = crack_styles.records(book, rng);
+    // C0951: refill persistent scratch buffers instead of allocating two
+    // record Vecs (and the four quad Vecs `draw_tile_cracks` no longer makes)
+    // every frame.
+    let mut records = std::mem::take(&mut crack_styles.scratch_tile);
+    crack_styles.fill_records(book, rng, &mut records);
     // The replace book's roll chain runs AFTER the tile book's, so the
     // `hitTile` column keeps the stream it had before the wiring.
-    let replace_records = crack_styles.records_replace(replace, rng);
+    let mut replace_records = std::mem::take(&mut crack_styles.scratch_replace);
+    crack_styles.fill_replace_records(replace, rng, &mut replace_records);
     // The wall layer's pair first (`WallDrawing.cs:206-207`):
     // `DrawTileCracks(2, hitReplace)` then `DrawTileCracks(2, hitTile)`
     // (the WALL-kind slots of each book).
@@ -519,6 +569,8 @@ pub(crate) fn draw_mining_cracks(
         &records,
         show_invisible,
     );
+    crack_styles.scratch_tile = records;
+    crack_styles.scratch_replace = replace_records;
 }
 
 /// `HitTile.data[i].animationTimeElapsed` (`HitTile.cs:25`) as the render
@@ -610,6 +662,39 @@ pub(crate) fn fresh_wobble_quads(
     show_invisible: bool,
     miners_wobble: bool,
 ) -> Vec<WobbleQuad> {
+    let mut out = Vec::new();
+    fresh_wobble_quads_into(
+        world,
+        light,
+        style,
+        anim_time,
+        book,
+        crack_styles,
+        replace,
+        show_invisible,
+        miners_wobble,
+        &mut out,
+    );
+    out
+}
+
+/// [`fresh_wobble_quads`] into a reused buffer (C0952): the per-frame draw
+/// hook passes its persistent scratch `Vec` so no quad list is allocated per
+/// book per frame.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fresh_wobble_quads_into(
+    world: &World,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    book: &HitTile,
+    crack_styles: &mut CrackStyles,
+    replace: bool,
+    show_invisible: bool,
+    miners_wobble: bool,
+    out: &mut Vec<WobbleQuad>,
+) {
+    out.clear();
     // `:335-338`: every slot's clock advances first, wobble setting or not.
     {
         let wobble = if replace {
@@ -634,7 +719,7 @@ pub(crate) fn fresh_wobble_quads(
     }
     if !miners_wobble {
         // `:339-342`.
-        return Vec::new();
+        return;
     }
     let wobble = if replace {
         &crack_styles.replace_wobble
@@ -646,7 +731,6 @@ pub(crate) fn fresh_wobble_quads(
     } else {
         &crack_styles.styles
     };
-    let mut out = Vec::new();
     for i in 0..=MAX_HITTILES {
         let obj = &book.data[i];
         // `:343-356`: the book-type filter (`num = 1`).
@@ -742,7 +826,14 @@ pub(crate) fn fresh_wobble_quads(
             paint: 0,
         });
     }
-    out
+}
+
+/// Writes `Tiles_<kind>` into a reused buffer (C0952) instead of
+/// `image_name_for_tile`'s per-call `format!` heap allocation.
+fn write_tile_sheet_name(buf: &mut String, kind: u16) {
+    buf.clear();
+    buf.push_str("Tiles_");
+    let _ = write!(buf, "{kind}");
 }
 
 /// [`fresh_wobble_quads`]'s sprite push: the tile through its own
@@ -767,7 +858,10 @@ pub(crate) fn draw_fresh_animations(
     miners_wobble: bool,
 ) {
     let mut tile_ready = false;
-    for q in fresh_wobble_quads(
+    // C0952: reuse the persistent quad buffer and sheet-name String instead
+    // of allocating a Vec + two Strings per wobbling tile every frame.
+    let mut quads = std::mem::take(&mut crack_styles.scratch_wobble);
+    fresh_wobble_quads_into(
         world,
         light,
         style,
@@ -777,7 +871,9 @@ pub(crate) fn draw_fresh_animations(
         replace,
         show_invisible,
         miners_wobble,
-    ) {
+        &mut quads,
+    );
+    for q in quads.iter().copied() {
         if q.crack {
             // Paired crack of the slot's tile quad: only drawn when the
             // tile sheet resolved and its sprite was pushed (`texture2D != null`).
@@ -787,12 +883,13 @@ pub(crate) fn draw_fresh_animations(
         } else {
             tile_ready = false;
         }
-        let sheet = if q.crack {
-            "TileCracks".to_string()
+        let sheet: &str = if q.crack {
+            "TileCracks"
         } else {
-            crate::assets::image_name_for_tile(q.kind)
+            write_tile_sheet_name(&mut crack_styles.sheet_buf, q.kind);
+            crack_styles.sheet_buf.as_str()
         };
-        let Some(uv) = r.uv(&sheet, q.src[0], q.src[1], q.src[2], q.src[3]) else {
+        let Some(uv) = r.uv(sheet, q.src[0], q.src[1], q.src[2], q.src[3]) else {
             continue;
         };
         if !q.crack {
@@ -800,6 +897,8 @@ pub(crate) fn draw_fresh_animations(
         }
         r.push_sprite_paint(q.pos, q.size, uv, q.tint, 0.0, q.paint);
     }
+    quads.clear();
+    crack_styles.scratch_wobble = quads;
 }
 
 /// [`draw_mining_cracks`]'s quad-list twin — the `hitTile` book's two sites'
@@ -1627,5 +1726,99 @@ mod tests {
             "an AddDamage + Prune restarts the pulse"
         );
         assert_eq!(q.len(), 2);
+    }
+
+    /// C0951 — the mining-crack hook reuses its record/quad scratch buffers
+    /// (C# iterates the fixed arrays and draws inline).
+    #[test]
+    fn a5_c0951_mining_cracks_reuse_scratch_buffers() {
+        let mut book = HitTile::new();
+        let id = book.hit_object(5, 6, CRACK_TILE);
+        book.add_damage(id, 85, true);
+        let mut styles = CrackStyles::new();
+        let mut rng = UnifiedRandom::new(23);
+        let mut records = Vec::with_capacity(16);
+        styles.fill_records(&book, &mut rng, &mut records);
+        assert_eq!(records.len(), 1);
+        let ptr = records.as_ptr();
+        let cap = records.capacity();
+        styles.fill_records(&book, &mut rng, &mut records);
+        assert_eq!(records.as_ptr(), ptr, "the record buffer is reused");
+        assert_eq!(records.capacity(), cap);
+        assert_eq!(records.len(), 1);
+        assert_eq!((records[0].x, records[0].y, records[0].damage), (5, 6, 85));
+        let mut replace = Vec::with_capacity(4);
+        styles.fill_replace_records(&book, &mut rng, &mut replace);
+        let rptr = replace.as_ptr();
+        styles.fill_replace_records(&book, &mut rng, &mut replace);
+        assert_eq!(replace.as_ptr(), rptr, "the replace buffer is reused");
+        // Source scan: the per-frame hook refills the scratch fields and
+        // draw_tile_cracks pushes straight into the renderer (no quad Vec).
+        let src = include_str!("tile_cracks.rs").replace("\r\n", "\n");
+        let hook = src
+            .split("pub(crate) fn draw_mining_cracks(")
+            .nth(1)
+            .expect("draw_mining_cracks");
+        let hook = &hook[..hook.find("\n/// ").expect("end of hook")];
+        assert!(hook.contains("scratch_tile"));
+        assert!(hook.contains("scratch_replace"));
+        assert!(!hook.contains(".records("));
+        assert!(!hook.contains("records_replace("));
+        let draw = src
+            .split("pub(crate) fn draw_tile_cracks(")
+            .nth(1)
+            .expect("draw_tile_cracks");
+        let draw = &draw[..draw.find("\n/// ").expect("end of draw")];
+        assert!(!draw.contains("crack_quads("), "no per-call quad Vec");
+    }
+
+    /// C0952 — the miner's-wobble pass reuses its quad buffer and the
+    /// `Tiles_<kind>` sheet-name String (no per-quad String/Vec allocations).
+    #[test]
+    fn a5_c0952_wobble_quads_and_sheet_names_reuse_buffers() {
+        let w = world_with(1, 5, 6);
+        let lm = lit_map(&w);
+        let style = LightStyle::for_mode(LightMode::Color);
+        let mut book = HitTile::new();
+        let id = book.hit_object(5, 6, CRACK_TILE);
+        book.add_damage(id, 85, true);
+        let mut styles = CrackStyles::new();
+        let mut rng = UnifiedRandom::new(29);
+        let _ = styles.records(&book, &mut rng);
+        let mut quads = Vec::with_capacity(8);
+        fresh_wobble_quads_into(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true, &mut quads,
+        );
+        assert_eq!(quads.len(), 2);
+        let ptr = quads.as_ptr();
+        let cap = quads.capacity();
+        fresh_wobble_quads_into(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true, &mut quads,
+        );
+        assert_eq!(quads.as_ptr(), ptr, "the wobble-quad buffer is reused");
+        assert_eq!(quads.capacity(), cap);
+        assert_eq!(quads.len(), 2);
+        // The sheet-name scratch writes `Tiles_<kind>` without reallocating.
+        let mut buf = String::new();
+        write_tile_sheet_name(&mut buf, 123);
+        assert_eq!(buf, "Tiles_123");
+        let (sptr, scap) = (buf.as_ptr(), buf.capacity());
+        write_tile_sheet_name(&mut buf, 4);
+        assert_eq!(buf, "Tiles_4");
+        assert_eq!(buf.as_ptr(), sptr, "the sheet-name buffer is reused");
+        assert_eq!(buf.capacity(), scap);
+        // Source scan: draw_fresh_animations uses the scratch buffer and the
+        // literal crack sheet (no per-quad String allocation).
+        let src = include_str!("tile_cracks.rs").replace("\r\n", "\n");
+        let draw = src
+            .split("pub(crate) fn draw_fresh_animations(")
+            .nth(1)
+            .expect("draw_fresh_animations");
+        let draw = &draw[..draw.find("\n/// ").expect("end of draw")];
+        assert!(draw.contains("scratch_wobble"));
+        assert!(draw.contains("\"TileCracks\""));
+        assert!(draw.contains("write_tile_sheet_name("));
+        assert!(!draw.contains(".to_string()"));
+        assert!(!draw.contains("image_name_for_tile("));
     }
 }

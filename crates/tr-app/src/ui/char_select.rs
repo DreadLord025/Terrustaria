@@ -1150,6 +1150,103 @@ fn preview_variant_inputs(appearance: &save_list::Appearance) -> (bool, i32) {
     )
 }
 
+/// A5-C0109 — the per-variant part of the card preview read straight from the
+/// pre-cached `Lookups` player/hair tables (the C#
+/// `TextureAssets.Players[skinVar, part]` / `PlayerHair[style]` arrays) over a
+/// clone of the once-built global `PlayerAssets` (armor/accessory/coat
+/// tables), mirroring the creation screen's `variant_preview_parts` (A08-0293)
+/// instead of rebuilding `variant_player_assets` (hundreds of `format!` +
+/// hash lookups) every frame per card.
+fn build_card_preview_assets(
+    lookups: &assets::Lookups,
+    globals: &crate::render::entities::PlayerAssets,
+    variant: u8,
+    hair: i32,
+) -> crate::render::entities::PlayerAssets {
+    let sheets = lookups.player_sheets.get(variant as usize);
+    let part = |p: usize| sheets.and_then(|s| s.get(p).copied().flatten());
+    let mut a = globals.clone();
+    a.head = part(0);
+    a.eye_whites = part(1);
+    a.eyes = part(2);
+    // `torso` keeps the base's 80x224 crop (the two columns `torso_cell`
+    // reaches), mapped onto the variant sheet's uv rect (`merge_variant_assets`).
+    a.torso = part(3).map(|t| {
+        let du = (t.uv[2] - t.uv[0]) / t.w.max(1.0);
+        let dv = (t.uv[3] - t.uv[1]) / t.h.max(1.0);
+        crate::render::BgTex {
+            uv: [t.uv[0], t.uv[1], t.uv[0] + 80.0 * du, t.uv[1] + 224.0 * dv],
+            w: 80.0,
+            h: 224.0,
+        }
+    });
+    a.torso_undershirt = part(4);
+    a.undershirt = part(5);
+    a.shirt = part(6);
+    a.arm = part(7);
+    a.under_arm = part(8);
+    a.arm_hand = part(9);
+    a.legs = part(10);
+    a.pants = part(11);
+    a.shoes = part(12);
+    a.arm_shirt = part(13);
+    a.eyelid = part(15);
+    let hair_idx = usize::try_from(hair).ok();
+    a.hair = hair_idx.and_then(|i| lookups.player_hair_sheets.get(i).copied().flatten());
+    a.hair_alt =
+        hair_idx.and_then(|i| lookups.player_hair_alt_sheets.get(i).copied().flatten());
+    a
+}
+
+/// A5-C0109 — memoized [`build_card_preview_assets`] per
+/// `(globals, lookups, variant, hair)`: the character list is static, so each
+/// card's merged `PlayerAssets` is built once instead of every frame.
+fn with_card_preview_assets<R>(
+    lookups: &assets::Lookups,
+    globals: &crate::render::entities::PlayerAssets,
+    variant: i32,
+    hair: i32,
+    f: impl FnOnce(&crate::render::entities::PlayerAssets) -> R,
+) -> R {
+    struct Entry {
+        key: (usize, usize, usize, u8, i32),
+        assets: crate::render::entities::PlayerAssets,
+    }
+    const CAP: usize = 64;
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<Entry>> = std::cell::RefCell::new(Vec::new());
+    }
+    let v = variant.clamp(0, 11) as u8;
+    let key = (
+        globals as *const _ as usize,
+        lookups.player_sheets.as_ptr() as usize,
+        lookups.player_hair_sheets.as_ptr() as usize,
+        v,
+        hair,
+    );
+    CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(idx) = cache.iter().position(|e| e.key == key) {
+            return f(&cache[idx].assets);
+        }
+        if cache.len() >= CAP {
+            cache.remove(0);
+        }
+        cache.push(Entry {
+            key,
+            assets: build_card_preview_assets(lookups, globals, v, hair),
+        });
+        f(&cache.last().expect("just pushed").assets)
+    })
+}
+
+/// A5-C0523 — `UIList.UIInnerList.DrawChildren` (`UIList.cs:21-34`) draws a
+/// child only when its AABB collides with the list's own rect. Cards share
+/// the list's x/width, so the vertical overlap is the whole test.
+fn card_intersects_list(list: [f32; 4], card: [f32; 4]) -> bool {
+    card[1] < list[1] + list[3] && card[1] + card[3] > list[1]
+}
+
 /// The card hover `UserInterface.Update`'s `GetElementAt` produces
 /// (`UserInterface.cs:206-215`): the header/Back/New are appended above the
 /// list (`UICharacterSelect.cs:59-84`) and the scrollbar is a `_containerPanel`
@@ -1199,6 +1296,25 @@ fn hover_state(l: &Layout, cards: usize, index: usize, mouse: Vec2) -> (bool, Op
     (hovered, hovered_card_button(mouse, hovered, &c_in))
 }
 
+/// The pet dummy's sprite top-left for the `UICharacter` preview
+/// (`UICharacter.cs:139-147` + the generic `DrawProjDirect` draw,
+/// `Main.cs:30888-30890`): the dummy's hitbox `hitbox.0 x hitbox.1`
+/// (`projectile.width/height`) sits at `anchor + (20, 42 - height)` and the
+/// sprite frame (`frame.0 x frame.1`, the `proj_frame` row) is centred on the
+/// dummy's `Center` (`origin = frame.Size() / 2`).
+fn pet_preview_sprite_top_left(
+    anchor: [f32; 2],
+    hitbox: (f32, f32),
+    frame: (f32, f32),
+) -> [f32; 2] {
+    let dummy = crate::ui::char_creation::preview_pet_position(anchor, hitbox.1);
+    let center = [
+        dummy[0] + hitbox.0 * 0.5,
+        dummy[1] + hitbox.1 * 0.5,
+    ];
+    [center[0] - frame.0 * 0.5, center[1] - frame.1 * 0.5]
+}
+
 /// One card, in the source's z-order (`UIElement.cs:199-230`): the card's own
 /// `DrawSelf` first (the `UIPanel` slice, then the name/divider/info-panel
 /// extras of `:317-380`), then the appended children — the preview and the
@@ -1206,6 +1322,7 @@ fn hover_state(l: &Layout, cards: usize, index: usize, mouse: Vec2) -> (bool, Op
 fn draw_card(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
+    globals: &crate::render::entities::PlayerAssets,
     l: &Layout,
     cards: usize,
     index: usize,
@@ -1336,8 +1453,17 @@ fn draw_card(
     let anchor =
         crate::ui::char_creation::preview_anchor_with_pet(c.preview, pet_shoot.is_some());
     if let Some(shoot) = pet_shoot {
-        if let Some((uv, w, h)) = lookups.proj_frame(shoot.max(0) as u16, 0) {
-            let pet_pos = crate::ui::char_creation::preview_pet_position(anchor, h);
+        let kind = shoot.max(0) as u16;
+        if let Some((uv, w, h)) = lookups.proj_frame(kind, 0) {
+            // The dummy hitbox is `projectile.width/height` (`SetDefaults`
+            // via `proj_data`, e.g. Bunny 111 is 18x18), NOT the sprite-sheet
+            // row height (sheet_h / proj_frames); the sprite frame draws
+            // centred on `projectile.Center` (DrawProjDirect). The
+            // per-type `CharacterPreviewAnimations` stays the documented
+            // ANALYSIS deviation (frame 0).
+            let (hit_w, hit_h) =
+                crate::projectile::proj_data(kind).map_or((w, h), |d| (d.w, d.h));
+            let pet_pos = pet_preview_sprite_top_left(anchor, (hit_w, hit_h), (w, h));
             r.push_ui_sprite(pet_pos, [w, h], uv, [1.0; 4]);
         }
     }
@@ -1350,28 +1476,31 @@ fn draw_card(
     // visible accessories, their dyes and the body-set capes
     // (`UICharacter.cs:104-119`, c22177).
     let (female, hair) = preview_variant_inputs(&entry.appearance);
-    let assets = crate::ui::char_creation::variant_player_assets(
-        r,
+    with_card_preview_assets(
+        lookups,
+        globals,
         entry.appearance.skin_variant,
         hair,
-    );
-    crate::ui::char_creation::draw_card_character(
-        r,
-        &assets,
-        &entry.appearance,
-        anchor,
-        // `MouseOver` sets the inner `UICharacter` animated (`:294-300`);
-        // `MouseOut` freezes it back to row 0 (`:302-308`), and the animated
-        // row is `(GlobalTimeWrappedHourly/0.07)%14+6` (`UICharacter.cs:85-95`).
-        if hovered {
-            crate::ui::char_creation::animated_frame_row(time)
-        } else {
-            0
+        |assets| {
+            crate::ui::char_creation::draw_card_character(
+                r,
+                assets,
+                &entry.appearance,
+                anchor,
+                // `MouseOver` sets the inner `UICharacter` animated (`:294-300`);
+                // `MouseOut` freezes it back to row 0 (`:302-308`), and the animated
+                // row is `(GlobalTimeWrappedHourly/0.07)%14+6` (`UICharacter.cs:85-95`).
+                if hovered {
+                    crate::ui::char_creation::animated_frame_row(time)
+                } else {
+                    0
+                },
+                // `UICharacter.DrawSelf`'s `UpdateMiscCounter` (`UICharacter.cs:106`).
+                crate::ui::char_creation::preview_misc_counter(time),
+                hair,
+                female,
+            );
         },
-        // `UICharacter.DrawSelf`'s `UpdateMiscCounter` (`UICharacter.cs:106`).
-        crate::ui::char_creation::preview_misc_counter(time),
-        hair,
-        female,
     );
     // The buttons (`:71-121`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.
@@ -1470,9 +1599,10 @@ fn draw_layout(
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    // Retained for the `FrontScreenBehaviours::draw` call shape; each card now
-    // resolves the entry's own variant sheets itself (K4-3).
-    _player_assets: &crate::render::entities::PlayerAssets,
+    // The App's once-built global `PlayerAssets` (armor/accessory/coat
+    // tables); each card overlays its entry's variant sheets from `lookups`
+    // (A5-C0109).
+    player_assets: &crate::render::entities::PlayerAssets,
     screen: Vec2,
     header_w: f32,
     players: &[save_list::PlayerEntry],
@@ -1500,7 +1630,13 @@ pub fn draw(
     // zero-padding `UIList` is the same rect.
     r.push_clip(l.list);
     for (i, entry) in players.iter().enumerate() {
-        draw_card(r, lookups, &l, players.len(), i, entry, mouse, time);
+        // A5-C0523 — `UIList.UIInnerList.DrawChildren` (`UIList.cs:29`) skips a
+        // card whose AABB misses the list viewport, so scrolled-out rows are
+        // neither painted nor assembled.
+        if !card_intersects_list(l.list, card_layout(l.inner_list(), i).card) {
+            continue;
+        }
+        draw_card(r, lookups, player_assets, &l, players.len(), i, entry, mouse, time);
     }
     r.pop_clip();
     // The scrollbar draws only while attached (a `Recalculate`-appended panel
@@ -2800,5 +2936,130 @@ mod tests {
         a.hide_visible_accessory[3] = true;
         assert!(a.hide_visible_accessory[3]);
         assert_eq!(a.armor_kinds(), [0, 0, 0]);
+    }
+
+    /// A5-C0109 — the character card must read the cached `Lookups`
+    /// player/hair tables merged over the global `PlayerAssets` instead of
+    /// rebuilding `variant_player_assets` (~860 `format!` + hash lookups) per
+    /// card per frame; the merged set is memoized per globals/variant/hair.
+    #[test]
+    fn a5_c0109_card_preview_uses_cached_lookups_and_memoizes_per_variant() {
+        let src = include_str!("char_select.rs").replace("\r\n", "\n");
+        let at = src.find("fn draw_card(").expect("draw_card");
+        let rest = &src[at + 1..];
+        let end = rest.find("\nfn ").map_or(rest.len(), |i| i + 1);
+        let card = &rest[..end];
+        assert!(
+            !card.contains("variant_player_assets("),
+            "draw_card must not rebuild the full PlayerAssets every frame"
+        );
+        assert!(card.contains("with_card_preview_assets("));
+
+        let tex = |w: f32| crate::render::BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w,
+            h: 1.0,
+        };
+        let mut lookups = assets::Lookups::default();
+        lookups.player_sheets = vec![[None; 16]; 12];
+        lookups.player_sheets[4][0] = Some(tex(41.0));
+        lookups.player_sheets[4][3] = Some(tex(80.0));
+        lookups.player_sheets[4][15] = Some(tex(15.0));
+        lookups.player_hair_sheets = vec![None; crate::assets::PLAYER_HAIR_SHEETS];
+        lookups.player_hair_sheets[7] = Some(tex(70.0));
+        lookups.player_hair_alt_sheets = vec![None; crate::assets::PLAYER_HAIR_SHEETS];
+        lookups.player_hair_alt_sheets[7] = Some(tex(71.0));
+        let mut globals = crate::render::entities::PlayerAssets::default();
+        globals.armor_head = vec![None, Some(tex(290.0))];
+        globals.acc_back[2] = Some(tex(92.0));
+        globals.long_coat[3] = Some(tex(93.0));
+
+        let a = build_card_preview_assets(&lookups, &globals, 4, 7);
+        assert_eq!(a.head, Some(tex(41.0)), "variant body part overrides base");
+        assert_eq!(
+            a.torso.map(|t| (t.w, t.h)),
+            Some((80.0, 224.0)),
+            "variant torso keeps the 80x224 crop"
+        );
+        assert_eq!(a.eyelid, Some(tex(15.0)));
+        assert_eq!(a.hair, Some(tex(70.0)));
+        assert_eq!(a.hair_alt, Some(tex(71.0)));
+        assert_eq!(a.armor_head.get(1).copied().flatten(), Some(tex(290.0)));
+        assert_eq!(a.acc_back[2], Some(tex(92.0)));
+        assert_eq!(a.long_coat[3], Some(tex(93.0)));
+        // A missing table yields None rather than borrowing another variant.
+        let empty = build_card_preview_assets(&assets::Lookups::default(), &globals, 4, 7);
+        assert!(empty.head.is_none() && empty.hair.is_none());
+
+        // The merged set is cached: the same globals/variant/hair returns the
+        // same stored instance on the next frame; hair is part of the key.
+        let p1 = with_card_preview_assets(&lookups, &globals, 4, 7, |x| x as *const _ as usize);
+        let p2 = with_card_preview_assets(&lookups, &globals, 4, 7, |x| x as *const _ as usize);
+        assert_eq!(p1, p2, "second frame reuses the cached PlayerAssets");
+        let p3 = with_card_preview_assets(&lookups, &globals, 4, 8, |x| x as *const _ as usize);
+        assert_ne!(p1, p3, "a different hair builds its own entry");
+        assert!(with_card_preview_assets(&lookups, &globals, 4, 7, |x| {
+            x.head == Some(tex(41.0))
+        }));
+    }
+
+    /// A5-C0523 — `UIList.UIInnerList.DrawChildren` (`UIList.cs:29`) draws a
+    /// card only when its AABB collides with the list viewport; scrolled-out
+    /// rows must be skipped before `draw_card`.
+    #[test]
+    fn a5_c0523_scrolled_out_cards_are_culled_by_the_list_viewport() {
+        let src = include_str!("char_select.rs").replace("\r\n", "\n");
+        let at = src.find("pub fn draw(\n").expect("draw");
+        let rest = &src[at + 1..];
+        let end = rest.find("\nfn ").map_or(rest.len(), |i| i + 1);
+        let draw_fn = &rest[..end];
+        assert!(draw_fn.contains("card_intersects_list("));
+        assert!(draw_fn.contains("continue;"));
+
+        let l = draw_layout(SCREEN, 100.0, 10, 0.0, 0.0);
+        assert!(card_intersects_list(
+            l.list,
+            card_layout(l.inner_list(), 0).card
+        ));
+        let far = card_layout(l.inner_list(), 9).card;
+        assert!(!card_intersects_list(l.list, far), "row 9 is below the viewport");
+        // Strict AABB overlap: touching edges do not collide.
+        assert!(!card_intersects_list(
+            [0.0, 100.0, 600.0, 546.0],
+            [0.0, 646.0, 600.0, 96.0]
+        ));
+        assert!(card_intersects_list(
+            [0.0, 100.0, 600.0, 546.0],
+            [0.0, 645.0, 600.0, 96.0]
+        ));
+        assert!(!card_intersects_list(
+            [0.0, 100.0, 600.0, 546.0],
+            [0.0, 0.0, 600.0, 96.0]
+        ));
+        // At max scroll the last row is inside and row 0 is scrolled out.
+        let scrolled = draw_layout(SCREEN, 100.0, 10, 10_000.0, 0.0);
+        let row0 = card_layout(scrolled.inner_list(), 0).card;
+        assert!(!card_intersects_list(scrolled.list, row0));
+        let last = card_layout(scrolled.inner_list(), 9).card;
+        assert!(card_intersects_list(scrolled.list, last));
+    }
+
+    /// A5-C0973 / `UICharacter.cs:139-147`, `Projectile.cs:2026-2027`,
+    /// `Main.cs:30888-30890`: the pet dummy is anchored by its hitbox height
+    /// (`projectile.height`, 18 for Bunny 111), not the sprite-sheet row
+    /// height, and the frame draws centred on `projectile.Center`.
+    #[test]
+    fn a5_c0973_pet_preview_uses_hitbox_height_and_centers_frame() {
+        let bunny = crate::projectile::proj_data(111).expect("Bunny 111 row");
+        assert_eq!((bunny.w, bunny.h), (18.0, 18.0), "C# Projectile.cs:2026-2027");
+        let anchor = [19.5, 8.0];
+        // Dummy top-left = anchor + (20, 42 - 18) = [39.5, 32.0];
+        // Center = [48.5, 41.0]; frame top-left = Center - frame/2.
+        let pos = pet_preview_sprite_top_left(anchor, (bunny.w, bunny.h), (40.0, 24.0));
+        assert_eq!(pos, [28.5, 29.0]);
+        // Using the sprite row height (say 48) as the dummy height would have
+        // put the dummy at y = 8 + 42 - 48 = 2 instead of 32.
+        let old_like = crate::ui::char_creation::preview_pet_position(anchor, 48.0);
+        assert_ne!(old_like[1], 32.0);
     }
 }

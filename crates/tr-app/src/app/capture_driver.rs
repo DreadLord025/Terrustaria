@@ -44,6 +44,92 @@ impl CaptureRenderer for PendingCaptureRenderer {
     }
 }
 
+/// The finished-image file name (`CaptureCamera.cs:378`): `FinishCapture`
+/// reads `_activeSettings.OutputName` at finish time, after the countdown's
+/// frame-4 `Capture(settings)` (`CaptureCamera.cs:212-215`). A single-chunk
+/// capture starts and drains in the same `draw_tick`, so the pre-tick active
+/// name is `None`; the name then comes from the settings `draw_tick` started
+/// (c0010).
+fn finished_output_name(pending: Option<String>, start: Option<&CaptureSettings>) -> String {
+    pending
+        .or_else(|| start.map(|s| s.output_name.clone()))
+        .unwrap_or_default()
+}
+
+/// The chunk `CaptureCamera::draw_tick` pops next (`CaptureCamera.cs:163-217`):
+/// the grid is deterministic (126-tile stride, 128-tile cap from the capture
+/// area's top-left, `capture.rs` `CaptureCamera::capture`) and `draw_tick`
+/// pops one chunk per call, advancing `tiles_processed` by the chunk's tile
+/// count. Replaying the same f32 accumulation locates the chunk from
+/// `get_progress()` without reaching into the camera's private queue.
+fn capture_chunk_at_progress(
+    area: crate::capture::CaptureRect,
+    progress: f32,
+) -> crate::capture::CaptureRect {
+    use crate::capture::{CaptureRect, CHUNK_SIZE, INNER_CHUNK_SIZE};
+    let total = (area.width * area.height) as f32;
+    let mut processed = 0.0f32;
+    let mut last = CaptureRect::new(
+        area.x,
+        area.y,
+        CHUNK_SIZE.min(area.width),
+        CHUNK_SIZE.min(area.height),
+    );
+    let mut i = area.x;
+    while i < area.x + area.width {
+        let mut j = area.y;
+        while j < area.y + area.height {
+            let w = CHUNK_SIZE.min(area.x + area.width - i);
+            let h = CHUNK_SIZE.min(area.y + area.height - j);
+            let chunk = CaptureRect::new(i, j, w, h);
+            if processed / total == progress {
+                return chunk;
+            }
+            last = chunk;
+            processed += (w * h) as f32;
+            j += INNER_CHUNK_SIZE;
+        }
+        i += INNER_CHUNK_SIZE;
+    }
+    last
+}
+
+/// `Main.cs:58340-58349` containment gate: the live snow-flake cull runs
+/// unless the WHOLE capture area lies strictly inside the saved live view
+/// (the view saved before `DrawCapture` overrides `screenPosition` /
+/// `screenWidth`/`screenHeight` with the chunk rect, `:58299-58307`).
+fn capture_snow_cull_armed(
+    area: crate::capture::CaptureRect,
+    view_pos: Vec2,
+    view_size: Vec2,
+) -> bool {
+    let left = (area.x * 16) as f32;
+    let top = (area.y * 16) as f32;
+    let right = ((area.x + area.width) * 16) as f32;
+    let bottom = ((area.y + area.height) * 16) as f32;
+    !(left > view_pos.x - 16.0
+        && top > view_pos.y - 16.0
+        && right < view_pos.x + view_size.x + 16.0
+        && bottom < view_pos.y + view_size.y + 16.0)
+}
+
+/// The capture's `SpawnCtx` for one chunk: `Main.DrawCapture` overrides
+/// `screenWidth = area.Width << 4`, `screenHeight = area.Height << 4`,
+/// `screenPosition = new Vector2(area.X * 16, area.Y * 16)` (`Main.cs:58303-
+/// 58305`), so `Dust.NewDust`'s rectangle cull (`Dust.cs:103`) uses the chunk
+/// rect — not the live viewport. The paused/menu/generating/max-dust flags
+/// stay the ones `App::spawn_ctx` reads.
+fn capture_chunk_spawn_ctx(app: &App, area: crate::capture::CaptureRect) -> tr_core::particles::SpawnCtx {
+    tr_core::particles::SpawnCtx {
+        game_menu: app.menu.is_some() || app.front.is_some(),
+        game_paused: app.game_paused,
+        generating: false,
+        screen_position: Vec2::new((area.x * 16) as f32, (area.y * 16) as f32),
+        screen_size: Vec2::new((area.width * 16) as f32, (area.height * 16) as f32),
+        max_dust_to_draw: app.gfx_quality.max_dust_to_draw,
+    }
+}
+
 impl App {
     /// The per-frame capture update — `CaptureManager.Instance.Update`
     /// (`CaptureManager.cs:70-73`) at the interface-pass call site
@@ -105,19 +191,18 @@ impl App {
         let zoom_mouse = Vec2::new(zoom_scaled.x as i32 as f32, zoom_scaled.y as i32 as f32);
         // `PlayerInput.Triggers.Current.ToggleCameraMode` (default F4,
         // `PlayerInput.cs:2126`) resolved through the rebindable profile row
-        // like `ViewZoomIn` (`app/mod.rs:3309-3324`).
-        let toggle_camera_mode = {
-            let binds = self
-                .ingame_options
-                .controls
-                .registry
-                .current()
-                .keys(crate::input_profiles::InputMode::Keyboard, "ToggleCameraMode")
-                .to_vec();
-            binds.iter().any(|name| {
+        // like `ViewZoomIn` (`app/mod.rs:3309-3324`). The borrowed key-name
+        // slice is iterated in place (C0677 — no per-frame `.to_vec()` clone).
+        let toggle_camera_mode = self
+            .ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::Keyboard, "ToggleCameraMode")
+            .iter()
+            .any(|name| {
                 crate::input_map::parse_key(name).is_some_and(|k| self.keys.contains(&k))
-            })
-        };
+            });
         let input = CaptureInput {
             mouse_x: ui_mouse.x,
             mouse_y: ui_mouse.y,
@@ -446,6 +531,27 @@ impl App {
     /// `GlobalTimerPaused` pause/unpause (`CaptureCamera.cs:112`/`:390`)
     /// rides the existing `is_capturing` update gate (`frame.rs`).
     pub(crate) fn capture_draw_tick(&mut self) {
+        // `CaptureCamera.DrawTick` returns immediately when `_activeSettings ==
+        // null` (`CaptureCamera.cs:181-184`); the only other tick that can do
+        // real capture work is the countdown's frame-4 `Capture()`
+        // (`CaptureManager.cs:100-104`). Skip building the capture world /
+        // entities / GPU context (and cloning every remote peer) while nothing
+        // is capturing or starting (C0161/C0164).
+        let camera_capturing = self.capture.camera.is_capturing();
+        let capture_starting_now = !camera_capturing
+            && self.capture.interface.camera_lock
+            && self.capture.interface.camera_frame == 4.0;
+        if !camera_capturing && !capture_starting_now {
+            // Still advance the countdown (`CaptureManager.DrawTick` ->
+            // `UpdateCameraCountdown`) through the stub drain.
+            let mut renderer = PendingCaptureRenderer;
+            let (_start, finished) = self.capture.draw_tick(&mut renderer);
+            if finished {
+                let _ = self.capture.camera.take_output_image();
+            }
+            self.finish_capture_out_of_memory();
+            return;
+        }
         // The GPU renderer needs the gpu/renderer/family triple; without it
         // (headless tests, the front end) the stub drains the queue.
         let ready = self.gpu.is_some() && self.renderer.is_some() && self.targets.is_some();
@@ -463,14 +569,68 @@ impl App {
         // orb-family `NewDust` rolls ride the same `main_rand` stream
         // (`self.rngs.global()`, the bare `Main.rand` stand-in), never a
         // `world.frame_rng` snapshot.
-        let capture_spawn_ctx = self.spawn_ctx();
-        // `Main.screenPosition.Y` at `Main.cs:58299` — the LIVE camera top in
-        // unscaled world px (`camera - UnscaledSize*0.5`). The
-        // `CameraSpaceEffects` chunk atmo reads `vector.Y + area.Height*8`
-        // (`:58326`), not the live backbuffer centre. Read BEFORE the disjoint
-        // field borrows below (`screen_size` takes `&self`).
-        let live_screen_position_y = self.camera.y - self.screen_size().1 * 0.5;
-        let live_screen_position_x = self.camera.x - self.screen_size().0 * 0.5;
+        // `Main.cs:58299-58307`: `DrawCapture` saves the live view rect (used
+        // by the snow cull at `:58340-58349`) and then overrides
+        // `screenPosition`/`screenWidth`/`screenHeight` with the CHUNK's rect
+        // before drawing, so `Dust.NewDust`'s cull (`Dust.cs:103`) reads the
+        // chunk, not the live camera (C0162). `CaptureCamera::draw_tick` pops
+        // one chunk per call; locate it from the deterministic grid + progress
+        // so `spawn_ctx`/`orb_ctx` below carry the chunk rect. The live preview
+        // rect stays in `live_view_pos`/`live_view_size` for the snow cull.
+        let (live_w, live_h) = self.screen_size();
+        let live_screen_position_y = self.camera.y - live_h * 0.5;
+        let live_screen_position_x = self.camera.x - live_w * 0.5;
+        let live_view_pos = Vec2::new(live_screen_position_x, live_screen_position_y);
+        let live_view_size = Vec2::new(live_w, live_h);
+        let capture_area = self
+            .capture
+            .interface
+            .camera_settings
+            .as_ref()
+            .map(|s| s.area);
+        let rendered_chunk = match capture_area {
+            Some(area) if camera_capturing || capture_starting_now => {
+                let progress = if capture_starting_now {
+                    0.0
+                } else {
+                    self.capture.camera.get_progress()
+                };
+                Some(capture_chunk_at_progress(area, progress))
+            }
+            _ => None,
+        };
+        // `Main.cs:58340-58349`: the C# snow cull reads the SAVED live view,
+        // but `capture_render`'s call passes `cw.spawn_ctx` (now the chunk
+        // rect). Run the real live-view cull here before the chunk renders;
+        // when C# would NOT cull (capture area strictly inside the live view
+        // +16 px) remember the active type-76 slots so the renderer's
+        // chunk-rect call (which always culls for multi-chunk captures) does
+        // not permanently kill them. Single-chunk captures equal the capture
+        // area, so that call's gate skips and nothing needs restoring.
+        let mut restore_snow: Vec<usize> = Vec::new();
+        if let (Some(area), Some(chunk)) = (capture_area, rendered_chunk) {
+            if capture_snow_cull_armed(area, live_view_pos, live_view_size) {
+                crate::main_dust::capture_snow_cull(
+                    (area.x, area.y, area.width, area.height),
+                    live_view_pos,
+                    live_view_size,
+                    &mut self.dust,
+                );
+            } else if chunk != area {
+                restore_snow.extend(
+                    self.dust
+                        .slots()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, d)| d.active && d.dust_type == 76)
+                        .map(|(i, _)| i),
+                );
+            }
+        }
+        let capture_spawn_ctx = match rendered_chunk {
+            Some(area) => capture_chunk_spawn_ctx(self, area),
+            None => self.spawn_ctx(),
+        };
         // `Main.DrawWires`' live state (`Main.cs:59851-59870`): HideWires +
         // the lens channel selectors, resolved from the live player before the
         // disjoint field borrows below.
@@ -597,7 +757,11 @@ impl App {
             slime_sky: &self.slime_sky,
             sandstorm_sky: &self.sandstorm_sky,
             sandstorm_severity: self.sandstorm.severity,
-            ambience: &self.ambience.entities,
+            // `SkyManager`'s active skies: `_activeSkies` only (`SkyManager.cs:62-
+            // 68`), so an AmbientSky deactivated by a MoonLord/Monolith sky
+            // conflict (or an emptied entity list) draws nothing here — the
+            // same `draw_entities()` the live frame feeds (`draw.rs:4529`).
+            ambience: self.ambience.draw_entities(),
             event_skies: &self.event_skies,
             forest_hills: &self.forest_hills,
             lantern_sky: &self.lantern_sky,
@@ -703,14 +867,23 @@ impl App {
         // 398`): C# runs FinishCapture inside the last chunk's DrawTick; the
         // camera parks the completed output for `take_output_image` here and
         // drops `_activeSettings`, so the save + teardown land on this tick.
-        let pending_name = self
-            .capture
-            .camera
-            .active_settings_name()
-            .unwrap_or_default();
-        let (_start, finished) = self.capture.draw_tick(&mut gpu_renderer);
+        let pending_name = self.capture.camera.active_settings_name();
+        let (start, finished) = self.capture.draw_tick(&mut gpu_renderer);
         drop(gpu_renderer);
+        if !restore_snow.is_empty() {
+            for i in restore_snow {
+                if let Some(d) = self.dust.slots_mut().get_mut(i) {
+                    d.active = true;
+                }
+            }
+        }
         if finished {
+            // c0010: `FinishCapture` reads `_activeSettings.OutputName` when
+            // the last chunk drains (`CaptureCamera.cs:378`). A single-chunk
+            // capture starts at countdown frame 4 and finishes in this same
+            // tick, so `pending_name` was `None` — fall back to the settings
+            // `draw_tick` just started.
+            let pending_name = finished_output_name(pending_name, start.as_ref());
             // `CaptureCamera.FinishCapture` (`:395-399`): only the per-capture
             // `_scaledFrameBuffer` dies with the capture; the 2048²
             // `_frameBuffer` (`:97`) lives for the CaptureCamera lifetime and is
@@ -899,6 +1072,94 @@ mod tests {
         // finishes; the gate clears.
         app.capture_draw_tick();
         assert!(!app.capture.is_capturing());
+    }
+
+    /// C0162 — `Main.cs:58299-58307`: during `DrawCapture` the dust cull rect is
+    /// the CHUNK (`area.X*16, area.Y*16, area.Width<<4, area.Height<<4`), not the
+    /// live viewport. `capture_chunk_at_progress` replays the camera's 126/128
+    /// chunk grid from `get_progress()` so the driver can build that per-chunk
+    /// SpawnCtx before `draw_tick` pops the chunk.
+    #[test]
+    fn a5_c0162_capture_chunk_matches_camera_queue_and_spawn_ctx() {
+        struct Rec {
+            last: Option<crate::capture::CaptureRect>,
+        }
+        impl crate::capture::CaptureRenderer for Rec {
+            fn render_chunk(
+                &mut self,
+                chunk: &crate::capture::CaptureChunk,
+                _settings: &CaptureSettings,
+                _scaled_framebuffer_size: i32,
+            ) -> Option<Vec<u8>> {
+                self.last = Some(chunk.area);
+                None
+            }
+        }
+        let area = crate::capture::CaptureRect::new(3, 5, 300, 260);
+        let mut cam = crate::capture::CaptureCamera::default();
+        let settings = CaptureSettings {
+            area,
+            use_scaling: false,
+            ..CaptureSettings::default()
+        };
+        cam.capture(settings).unwrap();
+        let mut seen = 0;
+        while cam.is_capturing() {
+            let progress = cam.get_progress();
+            let planned = capture_chunk_at_progress(area, progress);
+            let mut rec = Rec { last: None };
+            let finished = cam.draw_tick(&mut rec);
+            assert_eq!(rec.last, Some(planned), "chunk at progress {progress}");
+            seen += 1;
+            if finished {
+                break;
+            }
+        }
+        assert_eq!(seen, 9, "300x260 at 126 stride / 128 cap = 3x3 chunks");
+
+        // The ctx carries the CHUNK rect in world px, not the live viewport.
+        let app = flow_app(None, vec![], vec![]);
+        let chunk = crate::capture::CaptureRect::new(10, 20, 128, 126);
+        let ctx = capture_chunk_spawn_ctx(&app, chunk);
+        assert_eq!(ctx.screen_position, Vec2::new(160.0, 320.0));
+        assert_eq!(ctx.screen_size, Vec2::new(128.0 * 16.0, 126.0 * 16.0));
+        assert_eq!(ctx.max_dust_to_draw, app.gfx_quality.max_dust_to_draw);
+        assert!(!ctx.generating);
+
+        // The snow-cull gate keeps the SAVED live view rect (`:58340-58349`):
+        // armed when the capture area is not strictly inside live view + 16 px.
+        let live_pos = Vec2::new(0.0, 0.0);
+        let live_size = Vec2::new(1280.0, 720.0);
+        let inside = crate::capture::CaptureRect::new(1, 1, 10, 10);
+        assert!(!capture_snow_cull_armed(inside, live_pos, live_size));
+        let outside = crate::capture::CaptureRect::new(100, 100, 10, 10);
+        assert!(capture_snow_cull_armed(outside, live_pos, live_size));
+
+        // Structural: the GPU capture world feeds the per-chunk ctx into both
+        // spawn_ctx/orb_ctx and keeps the live view for the snow cull.
+        let src = include_str!("capture_driver.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("capture_chunk_spawn_ctx(self, area)"));
+        assert!(code.contains("spawn_ctx: &capture_spawn_ctx,"));
+        assert!(code.contains("orb_ctx: &capture_spawn_ctx,"));
+        assert!(code.contains("capture_snow_cull_armed(area, live_view_pos, live_view_size)"));
+        assert!(code.contains("crate::main_dust::capture_snow_cull("));
+    }
+
+    /// C0163 — `SkyManager.cs:62-68` draws only `_activeSkies`; the capture
+    /// threads `Ambience::draw_entities()` (empty while inactive) like the live
+    /// frame (`draw.rs:4529`), not the raw `entities` list.
+    #[test]
+    fn a5_c0163_capture_ambience_respects_sky_active() {
+        let app = flow_app(None, vec![], vec![]);
+        assert!(
+            app.ambience.draw_entities().is_empty(),
+            "inactive AmbientSky contributes no entities"
+        );
+        let src = include_str!("capture_driver.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("ambience: self.ambience.draw_entities(),"));
+        assert!(!code.contains("ambience: &self.ambience.entities,"));
     }
 
     /// The toolbar's area-capture action builds the settings and locks the
@@ -1247,5 +1508,152 @@ mod tests {
         // (16106 >> 4, 4026 >> 4) = (1006, 251). Raw 800 gives (1010, 252).
         assert_eq!(app.capture.interface.edge_a, (1006, 251));
         assert_eq!(app.capture.interface.edge_b, (1006, 251));
+    }
+
+    /// c0010 — `FinishCapture` reads `_activeSettings.OutputName` at finish
+    /// time (`CaptureCamera.cs:378`), after the countdown's frame-4
+    /// `Capture(settings)` (`CaptureCamera.cs:212-215`). A single-chunk
+    /// capture (<= 126x126 tiles, e.g. 1080p QuickScreenshot 120x67) starts
+    /// and drains in the same `CaptureManager::draw_tick`, so the pre-tick
+    /// active name is `None`; the save must use the started settings' name
+    /// instead of falling back to `Captures/.png`.
+    #[test]
+    fn a5_c0010_single_chunk_capture_saves_under_started_output_name() {
+        struct NullRenderer;
+        impl crate::capture::CaptureRenderer for NullRenderer {
+            fn render_chunk(
+                &mut self,
+                _chunk: &crate::capture::CaptureChunk,
+                _settings: &CaptureSettings,
+                _scaled_framebuffer_size: i32,
+            ) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        let name = "Capture 2026-12-28 12_00_00";
+        let mut manager = crate::capture::CaptureManager::default();
+        manager.interface.camera_lock = true;
+        manager.interface.camera_frame = 4.0;
+        manager.interface.camera_settings = Some(CaptureSettings {
+            area: crate::capture::CaptureRect::new(0, 0, 120, 67),
+            output_name: name.to_string(),
+            ..CaptureSettings::default()
+        });
+        let mut renderer = NullRenderer;
+        let pending = manager.camera.active_settings_name();
+        assert!(pending.is_none(), "camera is idle before the countdown tick");
+        let (start, finished) = manager.draw_tick(&mut renderer);
+        assert!(start.is_some(), "countdown frame 4 starts the capture");
+        assert!(finished, "single chunk starts and finishes in the same tick");
+        assert!(!manager.is_capturing());
+        assert_eq!(
+            finished_output_name(pending, start.as_ref()),
+            name,
+            "c0010: single-chunk capture must not save as Captures/.png"
+        );
+
+        // Multi-chunk (200x126 = two columns): tick 1 only starts, tick 2
+        // finishes with the active settings already present before draw_tick.
+        let mut manager = crate::capture::CaptureManager::default();
+        manager.interface.camera_lock = true;
+        manager.interface.camera_frame = 4.0;
+        manager.interface.camera_settings = Some(CaptureSettings {
+            area: crate::capture::CaptureRect::new(0, 0, 200, 126),
+            output_name: name.to_string(),
+            ..CaptureSettings::default()
+        });
+        let (start1, finished1) = manager.draw_tick(&mut renderer);
+        assert!(start1.is_some());
+        assert!(!finished1, "two-chunk capture does not finish on tick 1");
+        let pending2 = manager.camera.active_settings_name();
+        assert!(pending2.is_some());
+        let (start2, finished2) = manager.draw_tick(&mut renderer);
+        assert!(start2.is_none());
+        assert!(finished2);
+        assert_eq!(finished_output_name(pending2, start2.as_ref()), name);
+    }
+
+    /// C0161 — `CaptureCamera.DrawTick` returns immediately on
+    /// `_activeSettings == null` (`CaptureCamera.cs:181-184`): while no capture
+    /// is active (and frame 4 isn't starting one) `capture_draw_tick` must
+    /// skip the capture world/entities build and the per-peer `PlayerNet`
+    /// clone, while still advancing the countdown.
+    #[test]
+    fn a5_c0161_capture_draw_tick_early_returns_before_capture_world() {
+        let src = include_str!("capture_driver.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let guard = code
+            .find("if !camera_capturing && !capture_starting_now {")
+            .expect("inactive-capture early return");
+        for needle in [
+            "let cw = crate::app::capture_render::CaptureWorld {",
+            "let remote_peers: Vec<crate::net::PlayerNet> =",
+            "let entities = crate::app::capture_entities::CaptureEntities {",
+            "let mut gpu_renderer = crate::app::capture_render::GpuCaptureRenderer {",
+        ] {
+            let pos = code.find(needle).unwrap_or_else(|| panic!("{needle}"));
+            assert!(guard < pos, "early return must precede {needle}");
+        }
+        // The early path still advances the countdown (frame 2 -> 3 locked).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.camera_lock = true;
+        app.capture.interface.camera_frame = 2.0;
+        assert!(!app.capture.is_capturing());
+        app.capture_draw_tick();
+        assert_eq!(app.capture.interface.camera_frame, 3.0, "countdown advances");
+    }
+
+    /// C0164 — the countdown's frame-4 start must still run the full drain
+    /// path (the early return only skips inactive ticks), and `pending_name`
+    /// is read only after the guard.
+    #[test]
+    fn a5_c0164_frame4_capture_start_still_drains_via_capture_draw_tick() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.camera_lock = true;
+        app.capture.interface.camera_frame = 4.0;
+        app.capture.interface.camera_settings = Some(CaptureSettings {
+            area: crate::capture::CaptureRect::new(0, 0, 10, 10),
+            ..CaptureSettings::default()
+        });
+        assert!(!app.capture.is_capturing());
+        app.capture_draw_tick();
+        assert!(!app.capture.is_capturing(), "single-chunk started and finished");
+        assert!(!app.capture.interface.camera_lock, "EndCamera ran on finish");
+
+        let src = include_str!("capture_driver.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let guard = code
+            .find("if !camera_capturing && !capture_starting_now {")
+            .expect("inactive-capture early return");
+        let pending = code
+            .find("let pending_name = self.capture.camera.active_settings_name();")
+            .expect("pending_name read");
+        assert!(guard < pending, "pending_name is only read on the active path");
+    }
+
+    /// C0677 — `update_capture` iterates the profile's borrowed
+    /// `ToggleCameraMode` key-name slice instead of cloning it into a
+    /// `Vec<String>` every drawn frame.
+    #[test]
+    fn a5_c0677_toggle_camera_mode_reads_borrowed_bindings() {
+        let src = include_str!("capture_driver.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let pos = code
+            .find(".keys(crate::input_profiles::InputMode::Keyboard, \"ToggleCameraMode\")")
+            .expect("ToggleCameraMode binding lookup");
+        let tail = &code[pos..(pos + 400).min(code.len())];
+        assert!(
+            !tail.contains(".to_vec()"),
+            "no per-frame Vec<String> clone of the binding list"
+        );
+        assert!(tail.contains(".iter()"), "iterates the borrowed key slice");
+        // Behavioral: the default binding still toggles the overlay.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        let screen = Vec2::new(1280.0, 720.0);
+        app.keys.insert(winit::keyboard::KeyCode::F4);
+        app.update_capture(screen);
+        assert!(app.capture.interface.active);
     }
 }

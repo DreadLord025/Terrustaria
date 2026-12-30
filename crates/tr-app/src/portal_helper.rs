@@ -77,7 +77,10 @@ fn portal_edges(position: Vec2, angle: f32) -> (Vec2, Vec2) {
 /// destination corner and the facing bonus `(bonusX, bonusY)` for a portal's
 /// angle octant.
 fn portal_outing_point(size: Vec2, portal_position: Vec2, portal_angle: f32) -> (Vec2, i32, i32) {
-    let num = (wrap_angle(portal_angle) / (std::f32::consts::PI / 4.0)).round() as i32;
+    // C0871 / `PortalHelper.cs:405` — `(int)Math.Round(WrapAngle(portalAngle)
+    // / ((float)Math.PI / 4f))`: the float quotient is promoted to double and
+    // Math.Round defaults to MidpointRounding.ToEven (banker's rounding).
+    let num = (wrap_angle(portal_angle) / (std::f32::consts::PI / 4.0)).round_ties_even() as i32;
     match num {
         -2 | 2 => {
             let bonus_x = if num != 2 { 1 } else { -1 };
@@ -191,14 +194,15 @@ fn find_portal_passage(
             }
             let (p2x, p2y) = projectile2.center();
             let p2_center = Vec2::new(p2x, p2y);
-            // `:135` — `ent.Hitbox.Distance(projectile2.Center)`.
+            // `:135` — `ent.Hitbox.Distance(projectile.Center)`: the ENTRY
+            // portal (`projectile`), not the exit portal `projectile2`.
             let num2 = crate::npc_ai_style64::rect_distance(
                 x as i32,
                 y as i32,
                 size.x as i32,
                 size.y as i32,
-                p2x,
-                p2y,
+                cx,
+                cy,
             );
             let (outing, bonus_x, bonus_y) =
                 portal_outing_point(size, p2_center, projectile2.ai[0]);
@@ -285,12 +289,12 @@ fn portal_velocity(
 /// (`Player.cs:57485-57491`, `PortalHelper.cs:183-194`). Runs for the local
 /// player only (the C# caller gate `whoAmI == Main.myPlayer`).
 pub(crate) fn try_portal_player(app: &mut App) {
-    let (x, y, size, vel, dir, grav, alive) = {
+    let (x, y, size, vel, dir, grav, allowed) = {
         let Some(p) = app.player.as_ref() else {
             return;
         };
-        // `:57487` — `!mount.Active && !dead && !isLockedToATile`; the port
-        // has no mount-active/locked flags on Player, so dead is the gate.
+        // `:57487` — `if (!mount.Active && !dead && !isLockedToATile)`;
+        // `isLockedToATile` is `sitting || sleeping` (`Player.cs:4007-4017`).
         (
             p.x,
             p.y,
@@ -298,10 +302,10 @@ pub(crate) fn try_portal_player(app: &mut App) {
             Vec2::new(p.vx, p.vy),
             p.facing,
             p.grav_dir as i32,
-            !p.dead,
+            !p.mount.is_active() && !p.dead && !p.sitting && !p.sleeping,
         )
     };
-    if !alive {
+    if !allowed {
         return;
     }
     let Some(pass) = find_portal_passage(app, x, y, size, vel, grav, true) else {
@@ -502,6 +506,40 @@ mod tests {
         app
     }
 
+    /// Spawns the A09-0027 portal pair: vertical lines (`ai[0] = PI/2`) at
+    /// `(100, 100)` (form 0) and `(400, 100)` (form 1), owned by slot 0.
+    fn spawn_portal_pair(app: &mut App) {
+        let d = crate::projectile::proj_data(602).expect("602 has data");
+        app.projectiles
+            .spawn_with_data_ai_owned(
+                602,
+                0,
+                100.0 - d.w * 0.5,
+                100.0 - d.h * 0.5,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                std::f32::consts::FRAC_PI_2,
+                0.0,
+            )
+            .expect("portal 0 spawned");
+        app.projectiles
+            .spawn_with_data_ai_owned(
+                602,
+                0,
+                400.0 - d.w * 0.5,
+                100.0 - d.h * 0.5,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+            )
+            .expect("portal 1 spawned");
+    }
+
     /// A09-0027 — `UpdatePortalPoints` records both forms for an owner and
     /// `TryGoingThroughPortals` moves the player to the paired portal with the
     /// style-4 teleport, the velocity rewrite and the 10-tick cooldown.
@@ -558,8 +596,11 @@ mod tests {
             p.vy
         );
         assert!(p.portal_physics_flag, "style 4 arms portalPhysicsFlag");
+        // Entry centre (100, 100) lies inside the hitbox (95, 90, 20, 42), so
+        // `num2 = ent.Hitbox.Distance(projectile.Center) == 0`; the exit outing
+        // on portal2 (400, 100) is `(400 - w, 100 - h/2) = (380, 79)`.
         assert!(
-            (p.x - 95.0).abs() < 0.01 && (p.y - 79.0).abs() < 0.01,
+            (p.x - 380.0).abs() < 0.01 && (p.y - 79.0).abs() < 0.01,
             "stepped through to the outing point: ({}, {})",
             p.x,
             p.y
@@ -626,5 +667,101 @@ mod tests {
             |sx, sy| (sx, sy) == (0, 1),
         );
         assert_eq!(got, vec![(1, 0), (1, 1)]);
+    }
+
+    /// A5 C0002/C0053 — the exit offset `num2` is the hitbox distance to the
+    /// ENTRY portal centre (`projectile.Center`, `PortalHelper.cs:135`), not
+    /// the exit portal centre.
+    #[test]
+    fn a5_c0002_exit_offset_uses_entry_portal_center() {
+        let mut app = rig(95.0, 130.0);
+        spawn_portal_pair(&mut app);
+        let (w, h) = {
+            let p = app.player.as_mut().unwrap();
+            p.vx = 0.0;
+            p.vy = -20.0;
+            (p.width, p.height)
+        };
+        update_portal_points(&mut app);
+        let pass = find_portal_passage(
+            &app,
+            95.0,
+            130.0,
+            Vec2::new(w, h),
+            Vec2::new(0.0, -20.0),
+            1,
+            true,
+        )
+        .expect("the swept hitbox crosses the entry portal line");
+        // Hitbox (95, 130, w, h) is 30 px below the entry centre (100, 100);
+        // distance to the exit centre (400, 100) would be ~285 px + 30.
+        assert_eq!(pass.bonus, Vec2::new(-1.0, 0.0));
+        let out_x = 400.0 - w;
+        let out_y = 100.0 - h * 0.5;
+        assert!(
+            (pass.dest.x - (out_x - 30.0)).abs() < 0.01
+                && (pass.dest.y - out_y).abs() < 0.01,
+            "exit offset must use the 30 px entry distance: ({}, {}), want ({}, {})",
+            pass.dest.x,
+            pass.dest.y,
+            out_x - 30.0,
+            out_y
+        );
+    }
+
+    /// A5 C0054 — `Player.TryPortalJumping` (`Player.cs:57487`) refuses the
+    /// portal pass for a sitting/sleeping (`isLockedToATile`) or mounted player.
+    #[test]
+    fn a5_c0054_portal_player_locked_or_mounted_gate() {
+        for case in ["sitting", "sleeping", "mount"] {
+            let mut app = rig(95.0, 90.0);
+            spawn_portal_pair(&mut app);
+            let (x0, y0) = {
+                let p = app.player.as_mut().unwrap();
+                match case {
+                    "sitting" => p.sitting = true,
+                    "sleeping" => p.sleeping = true,
+                    _ => assert!(p.set_mount(2, false), "the Pigron mount equips"),
+                }
+                // Equipping the mount resizes the hitbox and re-anchors the
+                // player box (set_mount), so the refusal compares against the
+                // position AFTER the setup.
+                (p.x, p.y)
+            };
+            update_portal_points(&mut app);
+            try_portal_player(&mut app);
+            let p = app.player.as_ref().unwrap();
+            assert!(
+                (p.x - x0).abs() < 0.01 && (p.y - y0).abs() < 0.01,
+                "{case}: the portal pass must be refused, got ({}, {})",
+                p.x,
+                p.y
+            );
+            assert_eq!(
+                app.portal_cooldown_players[0], 0,
+                "{case}: no cooldown without a pass"
+            );
+        }
+    }
+
+    /// C0871 / `PortalHelper.cs:405` — `Math.Round` on the promoted double
+    /// quotient is MidpointRounding.ToEven, so an exact half-octant rounds to
+    /// the EVEN octant: PI/8 (quotient 0.5) -> 0 (warm/down bonus 0,1),
+    /// 3*PI/8 (1.5) -> 2 (bonus -1,0), and the negative halves -0.5 -> 0,
+    /// -1.5 -> -2 (`f32::round` would have given 1 / 2 / -1 / -2 instead).
+    #[test]
+    fn a5_c0871_portal_outing_point_rounds_half_octants_ties_to_even() {
+        let size = Vec2::new(20.0, 42.0);
+        let portal = Vec2::new(100.0, 100.0);
+        let pi = std::f32::consts::PI;
+        let (out, bx, by) = portal_outing_point(size, portal, pi / 8.0);
+        assert_eq!((bx, by), (0, 1), "0.5 ties to even 0 (octant 0)");
+        assert_eq!(out, portal + Vec2::new(-10.0, 0.0));
+        let (_, bx, by) = portal_outing_point(size, portal, 3.0 * pi / 8.0);
+        assert_eq!((bx, by), (-1, 0), "1.5 ties to even 2 (octant 2)");
+        let (_, bx, by) = portal_outing_point(size, portal, -pi / 8.0);
+        assert_eq!((bx, by), (0, 1), "-0.5 ties to even 0");
+        let (_, bx, by) = portal_outing_point(size, portal, -3.0 * pi / 8.0);
+        assert_eq!((bx, by), (1, 0), "-1.5 ties to even -2 (octant -2)");
     }
 }

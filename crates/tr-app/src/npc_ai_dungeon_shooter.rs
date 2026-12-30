@@ -97,6 +97,11 @@ fn octant(ax: f32, ay: f32) -> f32 {
 /// the integration. The caller's `rng` is the `UpdateNPCs` stream.
 pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     let (w, h) = npc.size();
+    // `Main.netMode` (`NpcBuffs::net_mode`, stamped by the sim): the C#
+    // spawn block `:60249-60286` is host/server-only (C0309). The aim jitter
+    // (`:60036-60087`), the octant write (`:60287-60309`) and the stop entry
+    // (`:60344-60345`) sit outside that gate on both sides.
+    let is_client = npc.buffs.net_mode == 1;
     // `:56498-56501` — `AI_003_Fighters`' head: the player's bottom edge
     // exactly level with the body flips `directionY` up.
     crate::npc_ai_fighter_scan::fighter_head_direction_y(npc, player.y + player.height);
@@ -222,21 +227,25 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
             // (`:60255-60262` mutate them in place).
             let mut oct_ax = ax;
             let mut oct_ay = ay;
-            if npc.kind == NpcKind::TacticalSkeleton {
-                for _ in 0..4 {
-                    let mut bx = pcx - sx;
-                    let mut by = pcy - sy;
-                    let b_inv = 12.0 / (bx * bx + by * by).sqrt();
-                    bx += rng.next_range(-40, 41) as f32;
-                    by += rng.next_range(-40, 41) as f32;
-                    bx *= b_inv;
-                    by *= b_inv;
-                    oct_ax = bx;
-                    oct_ay = by;
-                    npc.wants_hostile_shot.push((proj, sx, sy, bx, by, dmg));
+            // `:60249` — `if (Main.netMode != 1)`: a client queues no shots
+            // and skips the eight Tactical volley jitters (C0309).
+            if !is_client {
+                if npc.kind == NpcKind::TacticalSkeleton {
+                    for _ in 0..4 {
+                        let mut bx = pcx - sx;
+                        let mut by = pcy - sy;
+                        let b_inv = 12.0 / (bx * bx + by * by).sqrt();
+                        bx += rng.next_range(-40, 41) as f32;
+                        by += rng.next_range(-40, 41) as f32;
+                        bx *= b_inv;
+                        by *= b_inv;
+                        oct_ax = bx;
+                        oct_ay = by;
+                        npc.wants_hostile_shot.push((proj, sx, sy, bx, by, dmg));
+                    }
+                } else {
+                    npc.wants_hostile_shot.push((proj, sx, sy, ax, ay, dmg));
                 }
-            } else {
-                npc.wants_hostile_shot.push((proj, sx, sy, ax, ay, dmg));
             }
             // `:60287-60309` — the aim octant on ai[2] (the last-written aim).
             npc.ai[2] = octant(oct_ax, oct_ay);
@@ -618,5 +627,55 @@ mod tests {
         assert!(n.vy < -1.0, "the -6 wall hop ran during the stop state: {}", n.vy);
         assert!(n.y < 40.0 * TILE_PX - 40.0, "the hop lifted the body");
         assert!(n.net_update);
+    }
+
+    /// C0309 / `NPC.cs:60249-60286` — a netMode==1 client queues no dungeon
+    /// shooter projectile and skips the Tactical's eight volley jitters; the
+    /// pre-gate aim jitter and the post-gate octant write still run.
+    #[test]
+    fn a5_c0309_dungeon_shooter_client_skips_spawn_and_volley_rng() {
+        let w = ground();
+        let mut player = Player::spawn(&w);
+        for _ in 0..120 {
+            player.update(&w, crate::player::PlayerInput::default());
+        }
+        // Tactical: no bolts, no draws, octant still written.
+        let mut n = Npc::new(
+            NpcKind::TacticalSkeleton,
+            player.x - 200.0,
+            40.0 * TILE_PX - 40.0,
+            1,
+            0.0,
+        );
+        n.on_ground = true;
+        n.buffs.net_mode = 1;
+        n.ai[2] = 3.0;
+        n.ai[1] = 61.0;
+        let mut rng = UnifiedRandom::new(11);
+        let witness = UnifiedRandom::new(11);
+        dungeon_shooter_ai(&mut n, &w, &player, &mut rng);
+        assert!(n.wants_hostile_shot.is_empty(), "client spawns nothing");
+        assert_eq!(rng, witness, "client draws none of the eight volley jitters");
+        assert!(n.ai[2] >= 1.0, "the octant on ai[2] is still written");
+
+        // Sniper: the two pre-gate aim-jitter draws still happen, no shot.
+        let mut s = Npc::new(
+            NpcKind::SkeletonSniper,
+            player.x - 200.0,
+            40.0 * TILE_PX - 40.0,
+            1,
+            0.0,
+        );
+        s.on_ground = true;
+        s.buffs.net_mode = 1;
+        s.ai[2] = 3.0;
+        s.ai[1] = 101.0; // 200/2 = 100 after the decrement
+        let mut rng = UnifiedRandom::new(13);
+        let mut mirror = UnifiedRandom::new(13);
+        let _ = mirror.next_range(-40, 41);
+        let _ = mirror.next_range(-40, 41);
+        dungeon_shooter_ai(&mut s, &w, &player, &mut rng);
+        assert!(s.wants_hostile_shot.is_empty(), "client Sniper spawns nothing");
+        assert_eq!(rng, mirror, "only the pre-gate aim jitter draws");
     }
 }

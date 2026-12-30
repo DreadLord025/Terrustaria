@@ -509,14 +509,13 @@ pub fn style40_step(
     if ctx.net_mode != 1 {
         // `:30071-30091` — the spit gate (the type list keeps the WALK ids
         // 163/236 verbatim; only 237/238 reach it here).
-        let spit_los = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, fcx, fcy, 1.0, 1.0);
         if !confused
             && ctx.net_mode != 1
             && ctx.expert
             && npc.target >= 0
             && !p.dead
             && (ty == 163 || ty == 238 || ty == 236 || ty == 237)
-            && spit_los
+            && crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, fcx, fcy, 1.0, 1.0)
         {
             npc.local_ai[0] += 1.0;
             // `:30074-30081` — draw 1: the justHit subtraction.
@@ -984,5 +983,20 @@ mod tests {
         style40_step(&mut n, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
         assert_eq!(n.target, 0);
         assert_eq!(n.facing, 1, "TargetClosest faces the player");
+    }
+
+    /// C0822 — `Collision.CanHit` is the last `&&` operand in C#
+    /// (`NPC.cs:30071`); the tile-walk must sit inside the short-circuit
+    /// gate, not in an eager local.
+    #[test]
+    fn a5_c0822_spit_los_is_short_circuited_last() {
+        let src = include_str!("npc_ai_style40.rs");
+        let start = src.find("let mut transformed = false;").unwrap();
+        let end = src[start..].find("out.spit = Some").unwrap() + start;
+        let gate = &src[start..end];
+        let ty = gate.find("ty == 163").expect("type-list gate");
+        let los = gate.find("crate::projectile::can_hit").expect("can_hit gate");
+        assert!(ty < los, "can_hit must follow the !confused/expert/type gates");
+        assert!(!gate.contains("let spit_los"), "no eager can_hit binding");
     }
 }

@@ -701,7 +701,9 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
             // sqrt of the f32 sum-of-squares, cast back to f32), * 0.1f
             // in f32, then widened to double for the accumulation.
             let len = ((i.vx * i.vx + i.vy * i.vy) as f64).sqrt() as f32;
-            s.counter += (len * 0.1_f32) as f64 + 1.0;
+            // C# left-associates `frameCounter + (double)(...) + 1.0`.
+            s.counter += (len * 0.1_f32) as f64;
+            s.counter += 1.0;
             if s.counter >= 40.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -1008,6 +1010,23 @@ mod tests {
         let mut s = FrameState::default();
         find_frame_extra12(k, &mut s, &FrameInput { ai0: 4.0, ai1: -5.5, ..Default::default() });
         assert_eq!((s.row, s.counter), (5, -5.0));
+    }
+
+    /// C0833 — DD2 Dark Mage hover walk adds the f32 `length * 0.1f` to the
+    /// f64 counter and THEN `+ 1.0`, matching C#'s left-associative
+    /// `frameCounter + (double)(...) + 1.0` (`NPC.cs:69292`).
+    #[test]
+    fn a5_c0833_dark_mage_hover_counter_adds_half_then_one() {
+        let c0 = 7.041816971845525f64;
+        let half = (243.0f32 * 0.1f32) as f64;
+        let sequential = (c0 + half) + 1.0;
+        let grouped = c0 + (half + 1.0);
+        assert_ne!(sequential, grouped, "probe must distinguish associativity");
+        let mut s = FrameState { row: 0, counter: c0, ..Default::default() };
+        let i = FrameInput { vx: 243.0, vy: 0.0, ..Default::default() };
+        find_frame_extra12(FindFrameExtra12Kind::DD2DarkMageT1, &mut s, &i);
+        assert_eq!(s.counter, sequential);
+        assert_eq!(s.row, (sequential / 8.0) as i32 as u32);
     }
 
     /// The frame counts (`Main.cs:2047-2119`, values at `:2104-2106`)

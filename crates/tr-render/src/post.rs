@@ -398,6 +398,37 @@ fn fallback_checkerboard() -> Vec<u8> {
     px
 }
 
+/// One cached fullscreen-pass bind group plus the resource handles it was
+/// built from. [`PostPipeline`] keeps one slot per chain index (each index
+/// owns its params buffer), so a steady filter chain reuses the same groups
+/// every frame and rebuilds only when a bound view/sampler changes (C1152).
+struct CachedPostBind {
+    layout: wgpu::BindGroupLayout,
+    params: wgpu::Buffer,
+    src: wgpu::TextureView,
+    scene_sampler: wgpu::Sampler,
+    image: wgpu::TextureView,
+    image_sampler: wgpu::Sampler,
+    mask: wgpu::TextureView,
+    bind: wgpu::BindGroup,
+}
+
+/// One cached texture view per image role, keyed by the runtime texture
+/// handle (the content images are created once at startup; a recreated
+/// texture gets a new view).
+fn cached_image_view<'a>(
+    slot: &'a mut Option<(wgpu::Texture, wgpu::TextureView)>,
+    tex: &wgpu::Texture,
+) -> &'a wgpu::TextureView {
+    if slot.as_ref().map_or(true, |(t, _)| t != tex) {
+        *slot = Some((
+            tex.clone(),
+            tex.create_view(&wgpu::TextureViewDescriptor::default()),
+        ));
+    }
+    &slot.as_ref().expect("cached image view").1
+}
+
 /// Post-process pipeline: offscreen scene target + fullscreen filter pass.
 pub struct PostPipeline {
     /// Offscreen scene color (surface format), recreated on size change.
@@ -438,6 +469,14 @@ pub struct PostPipeline {
     noise_sampler_point: wgpu::Sampler,
     /// Bound when a filter requests a noise image the content lacks.
     fallback_noise: (wgpu::Texture, wgpu::TextureView),
+    /// Cached views of the runtime filter images (noise / NoirNoise / DSTNoise
+    /// / water mask), keyed by texture handle.
+    cached_noise: Option<(wgpu::Texture, wgpu::TextureView)>,
+    cached_noir_noise: Option<(wgpu::Texture, wgpu::TextureView)>,
+    cached_dst_noise: Option<(wgpu::Texture, wgpu::TextureView)>,
+    cached_mask: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Per-chain-index bind-group cache (see [`CachedPostBind`]).
+    cached_binds: Vec<Option<CachedPostBind>>,
 }
 
 impl PostPipeline {
@@ -668,6 +707,11 @@ impl PostPipeline {
             noise_sampler_clamp,
             noise_sampler_point,
             fallback_noise: (fallback_tex, fallback_view),
+            cached_noise: None,
+            cached_noir_noise: None,
+            cached_dst_noise: None,
+            cached_mask: None,
+            cached_binds: Vec::new(),
         }
     }
 
@@ -757,9 +801,10 @@ impl PostPipeline {
     /// swap target ping-pong; a chain of one reads the scene straight into
     /// `target` (the phase-2/3 behaviour, no extra target or pass).
     ///
-    /// The bind group is rebuilt per pass — the scene views and noise/mask
-    /// views change across frames, and vanilla rebinds per `Apply`
-    /// (`ScreenShaderData.cs:139-187`) as well.
+    /// The bind groups are cached per chain index and rebuilt only when a bound
+    /// resource changes — the scene/swap views, image views, samplers and the
+    /// per-index params buffers are stable across frames (C1152; vanilla rebinds
+    /// per `Apply`, `ScreenShaderData.cs:139-187`, without creating GPU objects).
     pub fn apply_filters(
         &mut self,
         gpu: &Gpu,
@@ -814,6 +859,9 @@ impl PostPipeline {
                     mapped_at_creation: false,
                 }));
         }
+        while self.cached_binds.len() < passes.len() {
+            self.cached_binds.push(None);
+        }
         let (w, h) = self
             .target_size
             .expect("post target (render the scene first)");
@@ -826,8 +874,8 @@ impl PostPipeline {
         let swap_view = self.swap.as_ref().map(|(_, v)| v);
 
         let noise_view = match images.noise {
-            Some(tex) => tex.create_view(&wgpu::TextureViewDescriptor::default()),
-            None => self.fallback_noise.1.clone(),
+            Some(tex) => cached_image_view(&mut self.cached_noise, tex),
+            None => &self.fallback_noise.1,
         };
         // The `Noir` row binds `Images/NoirNoise` (`ScreenEffectInitializer.cs:29`)
         // — a 256x256 POT texture, same dims as `Images/Misc/noise`, so the
@@ -837,13 +885,13 @@ impl PostPipeline {
         // keep `noise`.
         let noir_noise_view = images
             .noir_noise
-            .map(|tex| tex.create_view(&wgpu::TextureViewDescriptor::default()));
+            .map(|tex| cached_image_view(&mut self.cached_noir_noise, tex));
         let dst_noise_view = images
             .dst_noise
-            .map(|tex| tex.create_view(&wgpu::TextureViewDescriptor::default()));
+            .map(|tex| cached_image_view(&mut self.cached_dst_noise, tex));
         let mask_view = match images.water_mask {
-            Some(tex) => tex.create_view(&wgpu::TextureViewDescriptor::default()),
-            None => self.mask_fallback.1.clone(),
+            Some(tex) => cached_image_view(&mut self.cached_mask, tex),
+            None => &self.mask_fallback.1,
         };
         // Vanilla picks the sampler from the bound image, not per filter
         // (`ScreenShaderData.cs:166-182`): an explicit sampler wins (Noir is the
@@ -893,7 +941,7 @@ impl PostPipeline {
             let (pass_noise, pass_noise_sampler): (&wgpu::TextureView, &wgpu::Sampler) =
                 match pass_image(fp.pass) {
                     PassImage::Noir => (
-                        noir_noise_view.as_ref().unwrap_or(&noise_view),
+                        noir_noise_view.unwrap_or(noise_view),
                         &self.noise_sampler_point,
                     ),
                     PassImage::DstNoise => {
@@ -903,43 +951,68 @@ impl PostPipeline {
                         frame_params.image_size =
                             bound_image_size(dst_w, dst_h, fp.params.image_scale);
                         (
-                            dst_noise_view.as_ref().unwrap_or(&noise_view),
+                            dst_noise_view.unwrap_or(noise_view),
                             dst_noise_sampler,
                         )
                     }
-                    PassImage::Noise => (&noise_view, default_noise_sampler),
+                    PassImage::Noise => (noise_view, default_noise_sampler),
                 };
             queue.write_buffer(&self.params_bufs[i], 0, bytemuck::bytes_of(&frame_params));
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("post-bind"),
-                layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.params_bufs[i].as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(src),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(scene_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(pass_noise),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::Sampler(pass_noise_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: wgpu::BindingResource::TextureView(&mask_view),
-                    },
-                ],
+            let hit = self.cached_binds[i].as_ref().map_or(false, |b| {
+                b.layout == layout
+                    && b.params == self.params_bufs[i]
+                    && b.src == *src
+                    && b.scene_sampler == *scene_sampler
+                    && b.image == *pass_noise
+                    && b.image_sampler == *pass_noise_sampler
+                    && b.mask == *mask_view
             });
+            if !hit {
+                let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("post-bind"),
+                    layout: &layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.params_bufs[i].as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(src),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(scene_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(pass_noise),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::Sampler(pass_noise_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(mask_view),
+                        },
+                    ],
+                });
+                self.cached_binds[i] = Some(CachedPostBind {
+                    layout: layout.clone(),
+                    params: self.params_bufs[i].clone(),
+                    src: src.clone(),
+                    scene_sampler: scene_sampler.clone(),
+                    image: pass_noise.clone(),
+                    image_sampler: pass_noise_sampler.clone(),
+                    mask: mask_view.clone(),
+                    bind,
+                });
+            }
+            let bind = &self.cached_binds[i]
+                .as_ref()
+                .expect("post bind cache")
+                .bind;
             let mut render = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("post-filter-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -957,7 +1030,7 @@ impl PostPipeline {
                 multiview_mask: None,
             });
             render.set_pipeline(&self.pipeline);
-            render.set_bind_group(0, &bind, &[]);
+            render.set_bind_group(0, bind, &[]);
             render.draw(0..3, 0..1);
         }
         queue.submit(Some(encoder.finish()));
@@ -1719,5 +1792,36 @@ mod tests {
             run_with(&mut fx, &black, &black),
             "dst_noise matters"
         );
+    }
+
+    #[test]
+    fn a5_c1152_post_views_and_bind_groups_are_cached() {
+        // C1152: apply_filters_on reuses cached TextureViews (keyed by texture
+        // handle) and per-index cached bind groups; it creates a bind group only
+        // on a cache miss and never creates texture views per frame.
+        let src = include_str!("post.rs");
+        let head = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        assert!(head.contains("struct CachedPostBind"));
+        assert!(head.contains("fn cached_image_view<'a>("));
+        assert!(head.contains("cached_binds: Vec<Option<CachedPostBind>>"));
+        let body = &head[head.find("pub fn apply_filters_on(").expect("apply_filters_on")..];
+        assert_eq!(
+            body.matches("create_view(").count(),
+            1,
+            "only the one-shot swap target view is created; image views are cached"
+        );
+        assert!(body.contains("if passes.len() > 1 && self.swap.is_none() {"));
+        assert_eq!(
+            body.matches("create_bind_group(").count(),
+            1,
+            "bind group only on cache miss"
+        );
+        assert!(body.contains("if !hit {"));
+        assert!(body.contains("cached_image_view(&mut self.cached_noise"));
+        assert!(body.contains("cached_image_view(&mut self.cached_noir_noise"));
+        assert!(body.contains("cached_image_view(&mut self.cached_dst_noise"));
+        assert!(body.contains("cached_image_view(&mut self.cached_mask"));
+        assert!(body.contains("b.image == *pass_noise"));
+        assert!(body.contains("b.mask == *mask_view"));
     }
 }

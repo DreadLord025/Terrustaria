@@ -80,7 +80,9 @@
 //!   conch / shellphone / teleportation-potion arms
 //!   (`:43410-43516` / `:43583-43604`) DO send the client `73`
 //!   request and run the matching `Player` method in single-player
-//!   (A09-0030). Their per-tick swirl dust is cosmetic and unported.
+//!   (A09-0030); their per-tick swirl dust and its `UpdatePlayers` draws
+//!   (`:43412-43426` / `:43445-43459` / `:43478-43500`) are ported in
+//!   `run_recall_arm`.
 //!   The Potion of Return RETURN leg (`:37866`) sends the `65`
 //!   `TeleportEntity` via `send_player_teleport_65` (A09-0036).
 //! * `Spawn`'s unported state is dropped with a citation: the head/body/leg
@@ -572,8 +574,10 @@ fn player_spawn_12_body(
         x,
         y,
         respawn_timer: p.respawn_timer,
-        deaths_pve: p.deaths_pve.min(i16::MAX as i32) as i16,
-        deaths_pvp: p.deaths_pvp.min(i16::MAX as i32) as i16,
+        // `:446-447` — `writer.Write((short)player3.numberOfDeathsPVE/PVP)`
+        // is an unchecked two's-complement truncation (`32768 -> -32768`).
+        deaths_pve: p.deaths_pve as i16,
+        deaths_pvp: p.deaths_pvp as i16,
         team: p.team.clamp(0, u8::MAX as i32) as u8,
         spawn_context: context,
     })
@@ -734,8 +738,11 @@ pub(crate) fn spawn_recall(app: &mut App) {
         }
     }
     // `:37995` oldPosition = position + BlehOldPositionFixer (-UnitY, :3222).
-    p.prev_x = p.x;
-    p.prev_y = p.y - 1.0;
+    // Entity.oldPosition is `old_x`/`old_y` (`player.rs:2526-2530`, written by
+    // the sibling spawn/tick paths), NOT the PressurePlateHelper last-position
+    // pair `prev_x`/`prev_y` (`player.rs:2417-2422`).
+    p.old_x = p.x;
+    p.old_y = p.y - 1.0;
     // `:37996-38000` SetTalkNPC(-1) + npcChatCornerItem = 0. The seam
     // resets BOTH latches (`shopping_settings` NotInShop + f37's
     // `shop_mood = 1.0`, research/68 §6).
@@ -910,6 +917,27 @@ fn new_dust(
     if let Some(m) = vel_mult {
         app.dust.slot_mut(idx).velocity *= m;
     }
+}
+
+/// One `Dust.NewDustPerfect` on the `UpdatePlayers` stream (`Dust.cs:55-64`):
+/// a 0×0-box `NewDust` (cull → six default-block draws + per-type tweaks)
+/// then the position overwrite. Returns the slot index, the `DUST_SENTINEL`
+/// included — the caller's post-spawn writes land on `slot_mut(idx)` like
+/// the C#'s `Main.dust[6000]`.
+fn new_dust_perfect(app: &mut App, pos: Vec2, dust_type: i32) -> usize {
+    let ctx = app.spawn_ctx();
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    app.dust.new_dust_perfect(
+        rng,
+        &ctx,
+        &app.world,
+        pos,
+        dust_type,
+        None,
+        0,
+        Default::default(),
+        1.0,
+    )
 }
 
 /// The mirror family's teleport leg (`Player.cs:43398-43407`): 70 dust at the
@@ -1163,9 +1191,99 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
         // `:43410-43441` Magic Conch 4263 / Shellphone Ocean 5360,
         // `:43443-43475` Demon Conch 4819 / Shellphone Hell 5361,
         // `:43476-43516` Shellphone Spawn 5359, `:43583-43604`
-        // Teleportation Potion 2351. The per-tick swirl dust
-        // (`:43412-43426` / `:43445-43459` / `:43478-43500`) is cosmetic and
-        // stays unported; the timer legs below are the C#'s.
+        // Teleportation Potion 2351.
+        //
+        // The per-tick swirl dust BEFORE the timer legs, in C# order:
+        // * `:43412-43426` / `:43445-43459` (Magic/Ocean, Demon/Hell): two
+        //   `Main.rand.Next(3)` gates; on 0 a `NewDustPerfect(Bottom +
+        //   UnitY.RotatedBy(itemAnimation * 2π / 30) * (15, 0), dustWater() /
+        //   35)` with velocity.y = -4.5, velocity.x *= 1.5, scale 0.8,
+        //   alpha 130, noGravity, fadeIn 1.1.
+        // * `:43478-43500` (Shellphone Spawn): `Next(2)` gate; on 0
+        //   `Next(4)` colour pick, `NextVector2FromRectangle(Hitbox)` (two
+        //   `NextFloat`), `NewDustPerfect(pos, 267)`, then `NextFloat()` for
+        //   the 0.8 + r * 0.6 scale; noGravity, colour, velocity *= 2.
+        // The Teleportation Potion arm has no swirl block.
+        if MAGIC_CONCH.contains(&kind) || DEMON_CONCH.contains(&kind) {
+            let dust_type = if MAGIC_CONCH.contains(&kind) {
+                tr_core::particles::dust_water(app.water_style() as i32)
+            } else {
+                35
+            };
+            // `Vector2.UnitY.RotatedBy((float)itemAnimation * (2π) / 30f) *
+            // new Vector2(15f, 0f)` — RotatedBy returns (float)cos/sin of the
+            // double-widened angle; the componentwise `* (15, 0)` leaves only
+            // the x offset.
+            let angle = (ticks_of(app.swing) as f32) * (std::f32::consts::PI * 2.0) / 30.0;
+            let vector = crate::bow_launch::rotated_by(Vec2::new(0.0, 1.0), angle as f64)
+                * Vec2::new(15.0, 0.0);
+            for _ in 0..2 {
+                let gate = {
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    rng.next_max(3)
+                };
+                if gate != 0 {
+                    continue;
+                }
+                let Some(p) = app.player.as_ref() else {
+                    return;
+                };
+                // `Entity.Bottom` (`Entity.cs`): position + (width/2, height).
+                let bottom = Vec2::new(p.x + p.width * 0.5, p.y + p.height);
+                let idx = new_dust_perfect(app, bottom + vector, dust_type);
+                let d = app.dust.slot_mut(idx);
+                d.velocity.y *= 0.0;
+                d.velocity.y -= 4.5;
+                d.velocity.x *= 1.5;
+                d.scale = 0.8;
+                d.alpha = 130;
+                d.no_gravity = true;
+                d.fade_in = 1.1;
+            }
+        } else if kind == SHELLPHONE_SPAWN {
+            let gate = {
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                rng.next_max(2)
+            };
+            if gate == 0 {
+                let num5 = {
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    rng.next_max(4)
+                };
+                let color = match num5 {
+                    0 | 1 => tr_core::particles::Color::new(100, 255, 100, 255),
+                    2 => tr_core::particles::Color::new(255, 255, 0, 255),
+                    _ => tr_core::particles::Color::new(255, 255, 255, 255),
+                };
+                let (px, py, pw, ph) = match app.player.as_ref() {
+                    Some(p) => (p.x, p.y, p.width, p.height),
+                    None => return,
+                };
+                // `new Rectangle((int)position.X, (int)position.Y, width,
+                // height)` (`Entity.Hitbox`) then `Utils.NextVector2FromRectangle`
+                // = X `NextFloat` * width, Y `NextFloat` * height.
+                let pos = {
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::orchestrator_dust::next_vector2_from_rectangle(
+                        rng,
+                        px as i32,
+                        py as i32,
+                        pw as i32,
+                        ph as i32,
+                    )
+                };
+                let idx = new_dust_perfect(app, pos, 267);
+                let scale_roll = {
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    rng.next_float()
+                };
+                let d = app.dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.color = color;
+                d.velocity *= 2.0;
+                d.scale = 0.8 + scale_roll * 0.6;
+            }
+        }
         if item_time_ticks == 0 {
             // `:43427-43430` / `:43460-43463` / `:43501-43504` /
             // `:43585-43588`: `ApplyItemTime(item)`.
@@ -1468,6 +1586,10 @@ mod tests {
             p.sitting = true;
             p.sleeping = true;
         }
+        let prev_before = {
+            let p = app.player.as_ref().unwrap();
+            (p.prev_x, p.prev_y)
+        };
         // `:37909-37912` Main.cameraX/Y = 0f before FindSpawn.
         app.camera_state.camera_x = 3.0;
         app.camera_state.camera_y = -2.0;
@@ -1486,7 +1608,13 @@ mod tests {
         assert!(p.immune_no_blink, "!hostile → immuneNoBlink");
         assert_eq!((p.vx, p.vy), (0.0, 0.0), "velocity zeroed");
         assert_eq!(p.fall_start2, (p.y / TILE_PX) as i32, "ResetFallDamage");
-        assert_eq!(p.prev_y, p.y - 1.0, "oldPosition = position + (0,-1)");
+        assert_eq!(p.old_x, p.x, "oldPosition.X = position.X (:37995)");
+        assert_eq!(p.old_y, p.y - 1.0, "oldPosition = position + (0,-1)");
+        assert_eq!(
+            (p.prev_x, p.prev_y),
+            (prev_before.0, prev_before.1),
+            "prev_x/prev_y (PressurePlateHelper.PlayerLastPosition) untouched"
+        );
         assert!(!p.wet, "wet cleared");
         assert!(!p.petting.is_petting, "StopPettingAnimal (:37904)");
         assert!(!p.sitting, "SitUp (:37904)");
@@ -2041,6 +2169,30 @@ mod tests {
         );
     }
 
+    /// C0919 — `NetMessage.cs:446-447`: the death counters are written as
+    /// unchecked `(short)` casts, wrapping two's-complement instead of
+    /// saturating at `i16::MAX`.
+    #[test]
+    fn a5_c0919_player_spawn_12_deaths_wrap_as_short() {
+        let mut app = rig(RECALL_POTION, 1);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.deaths_pve = 32768;
+            p.deaths_pvp = 40000;
+        }
+        let body = player_spawn_12_body(&app, None, 2).expect("live local player");
+        assert_eq!(body.deaths_pve, -32768, "32768 wraps to -32768");
+        assert_eq!(body.deaths_pvp, -25536, "40000 wraps to -25536");
+        {
+            let p = app.player.as_mut().unwrap();
+            p.deaths_pve = 32767;
+            p.deaths_pvp = 65536 + 5;
+        }
+        let body = player_spawn_12_body(&app, None, 2).unwrap();
+        assert_eq!(body.deaths_pve, 32767, "in-range value unchanged");
+        assert_eq!(body.deaths_pvp, 5, "65541 wraps to 5");
+    }
+
     // ---- the return arm ----------------------------------------------------
 
     #[test]
@@ -2248,6 +2400,139 @@ mod tests {
             &oracle,
             "the 150 recall dusts roll the live 24×62 box"
         );
+    }
+
+    #[test]
+    fn a5_c0429_conch_swirl_dust_draws_ride_update_players_in_order() {
+        // `Player.cs:43410-43426` / `:43443-43459`: every swing tick of the
+        // Magic/Ocean Conch (4263/5360) and Demon/Hell Conch (4819/5361)
+        // rolls two `Main.rand.Next(3)` gates BEFORE the timer legs; each 0
+        // spawns one `NewDustPerfect(Bottom + vector, dustWater()/35)` whose
+        // six NewDust default-block draws ride the same UpdatePlayers stream.
+        for kind in [4263u16, 4819] {
+            let mut app = rig(kind, 1);
+            let dust_type = if kind == 4263 {
+                tr_core::particles::dust_water(app.water_style() as i32)
+            } else {
+                35
+            };
+            let seed = 20260429;
+            *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+            let mut oracle = UnifiedRandom::new(seed);
+            let mut spawned = 0usize;
+            press(&mut app);
+            recall_item_check(&mut app, true); // start tick: swirl + ApplyItemTime(90)
+            for _ in 0..44 {
+                tick(&mut app); // itemTime 90 -> 46: no teleport yet
+            }
+            for _ in 0..45 {
+                for _ in 0..2 {
+                    if oracle.next_max(3) == 0 {
+                        new_dust_six(&mut oracle, 5, 5); // 0x0 box -> clamp 5x5
+                        spawned += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &oracle,
+                "{kind}: 45 ticks of Next(3) gates + NewDust draws in C# order"
+            );
+            let active: Vec<_> = app
+                .dust
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == dust_type)
+                .collect();
+            assert_eq!(active.len(), spawned, "{kind}: one swirl dust per gate hit");
+            assert!(spawned > 0, "{kind}: the seed hits at least one gate");
+            let d = active[0];
+            assert_eq!(d.alpha, 130, "{kind}: alpha 130");
+            assert!(d.no_gravity, "{kind}: noGravity");
+            assert_eq!(d.fade_in, 1.1, "{kind}: fadeIn 1.1");
+            assert_eq!(d.scale, 0.8, "{kind}: scale 0.8");
+            assert_eq!(d.velocity.y, -4.5, "{kind}: velocity.Y = -4.5");
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(
+                d.position.y,
+                p.y + p.height,
+                "{kind}: spawned at Entity.Bottom + vector (vector.Y == 0)"
+            );
+            let bottom_x = p.x + p.width * 0.5;
+            assert!(
+                (d.position.x - bottom_x).abs() <= 15.0 + 1e-3,
+                "{kind}: x within the rotated 15 px UnitY radius"
+            );
+        }
+    }
+
+    #[test]
+    fn a5_c0430_shellphone_spawn_swirl_dust_rng_order_matches_csharp() {
+        // `Player.cs:43478-43500`: each swing tick of Shellphone Spawn 5359:
+        // Next(2) gate -> on 0 Next(4) colour, NextVector2FromRectangle(Hitbox)
+        // (2 NextFloat), NewDustPerfect(pos, 267) (six NewDust draws through
+        // the 0x0 box), NextFloat() scale 0.8 + r * 0.6; noGravity, colour,
+        // velocity *= 2.
+        let mut app = rig(SHELLPHONE_SPAWN, 1);
+        let seed = 5359;
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+        let mut oracle = UnifiedRandom::new(seed);
+        let mut spawned = 0usize;
+        press(&mut app);
+        recall_item_check(&mut app, true);
+        for _ in 0..44 {
+            tick(&mut app);
+        }
+        for _ in 0..45 {
+            if oracle.next_max(2) == 0 {
+                let _color = oracle.next_max(4);
+                let _px = oracle.next_float(); // NextVector2FromRectangle X
+                let _py = oracle.next_float(); // NextVector2FromRectangle Y
+                new_dust_six(&mut oracle, 5, 5); // NewDustPerfect 0x0 -> 5x5
+                let _scale = oracle.next_float();
+                spawned += 1;
+            }
+        }
+        assert_eq!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            &oracle,
+            "45 ticks of Shellphone Spawn swirl draws in C# order"
+        );
+        let active: Vec<_> = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 267)
+            .collect();
+        assert_eq!(active.len(), spawned, "one type-267 dust per gate hit");
+        assert!(spawned > 0, "the seed hits at least one gate");
+        let p = app.player.as_ref().unwrap();
+        for d in &active {
+            assert!(d.no_gravity, "noGravity");
+            assert!(
+                d.velocity.x.abs() <= 4.0 + 1e-4 && d.velocity.y.abs() <= 4.0 + 1e-4,
+                "velocity = default Next(-20,21)*0.1 then *= 2"
+            );
+            assert!(
+                d.scale >= 0.8 && d.scale < 1.4 + 1e-4,
+                "scale = 0.8 + NextFloat() * 0.6"
+            );
+            assert!(
+                matches!(
+                    (d.color.r, d.color.g, d.color.b, d.color.a),
+                    (100, 255, 100, 255) | (255, 255, 0, 255) | (255, 255, 255, 255)
+                ),
+                "colour from the Next(4) pick"
+            );
+            assert!(
+                d.position.x >= p.x && d.position.x < p.x + p.width,
+                "Hitbox X"
+            );
+            assert!(
+                d.position.y >= p.y && d.position.y < p.y + p.height,
+                "Hitbox Y"
+            );
+        }
     }
 
     #[test]

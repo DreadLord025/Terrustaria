@@ -32,6 +32,8 @@
 //! flame jitter is deterministic across runs while staying distribution-
 //! identical to the original.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::drawdata::TileDrawData;
 
 /// `Main.TileFrameSeed`'s port start value. C# uses
@@ -97,9 +99,30 @@ pub fn frame_seed_for(tile_frame_seed: u64, tile_x: i32, tile_y: i32) -> u64 {
 /// composition is exact modulo 2^48, so the value is bit-identical to
 /// [`random_next_seed`] iterated `steps` times, but the cost is `O(log steps)`
 /// and no longer grows with the session's uptime.
+///
+/// The render pass calls this once per visible tile per frame while
+/// `anim_time` is constant for the frame, so the last result is memoised:
+/// one atomic holds `(seed << 16) | steps` (`steps >= 1`, `0` = empty; the
+/// seed is 48-bit and `steps` is at most 43201 inside the wrapped hour). The
+/// pair is a single atomic so a concurrent reader never mixes a seed from a
+/// different time step. Steps above `u16::MAX` (clocks past ~5461 s, outside
+/// the wrapped hour) bypass the cache.
+static TILE_FRAME_SEED_CACHE: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+const TILE_FRAME_SEED_TEST_STEP: u64 = 1477;
+#[cfg(test)]
+static TILE_FRAME_SEED_TEST_COMPUTES: AtomicU64 = AtomicU64::new(0);
+
 pub fn tile_frame_seed_at(anim_time: f32) -> u64 {
     const MASK: u128 = 0xFFFF_FFFF_FFFF;
     let steps = 1 + (anim_time.max(0.0) * 12.0) as u64;
+    if steps <= 0xFFFF {
+        let cached = TILE_FRAME_SEED_CACHE.load(Ordering::Acquire);
+        if cached != 0 && cached & 0xFFFF == steps {
+            return cached >> 16;
+        }
+    }
     // `acc` is the identity map, `base` is `f^(2^i)`; `acc = base ∘ acc` on a
     // set bit, `base = base ∘ base` each round. `f(x) = 25214903917*x + 11`,
     // so `(m, b)` means `x -> m*x + b` and composes as
@@ -119,7 +142,15 @@ pub fn tile_frame_seed_at(anim_time: f32) -> u64 {
         base_b = sq_b;
         n >>= 1;
     }
-    ((acc_m * TILE_FRAME_SEED_INIT as u128 + acc_b) & MASK) as u64
+    let seed = ((acc_m * TILE_FRAME_SEED_INIT as u128 + acc_b) & MASK) as u64;
+    #[cfg(test)]
+    if steps == TILE_FRAME_SEED_TEST_STEP {
+        TILE_FRAME_SEED_TEST_COMPUTES.fetch_add(1, Ordering::Relaxed);
+    }
+    if steps <= 0xFFFF {
+        TILE_FRAME_SEED_CACHE.store((seed << 16) | steps, Ordering::Release);
+    }
+    seed
 }
 
 /// The `Main`-state snapshot the flame and glow passes consume
@@ -158,17 +189,47 @@ const GLOW_BRANCH: &[u16] = &[
     149, 300, 302, 303, 306, 144, 237, 658,
 ];
 
-/// `Main.tileFlame[type]`.
+/// `Main.tileFlame[type]` (O(1) `match` jump table, AUDIT-5 C1078/C0635).
 #[inline]
 pub fn tile_flame(kind: u16) -> bool {
-    TILE_FLAME.contains(&kind)
+    matches!(
+        kind,
+        4 | 33 | 34 | 35 | 42 | 49 | 93 | 98 | 100 | 173 | 174 | 372 | 646
+    )
 }
 
 /// Whether [`glow_quads`] can emit anything for this tile type (the cheap
-/// per-tile early-out of the render pass).
+/// per-tile early-out of the render pass; O(1) `match`, AUDIT-5 C1078/C0635).
 #[inline]
 pub fn has_glow_branch(kind: u16) -> bool {
-    GLOW_BRANCH.contains(&kind)
+    matches!(
+        kind,
+        548 | 613
+            | 614
+            | 593
+            | 594
+            | 215
+            | 356
+            | 663
+            | 286
+            | 582
+            | 391
+            | 619
+            | 270
+            | 271
+            | 581
+            | 316
+            | 317
+            | 318
+            | 149
+            | 300
+            | 302
+            | 303
+            | 306
+            | 144
+            | 237
+            | 658
+    )
 }
 
 /// The `int num = 0; switch (type)` selection of the `Images/Flame_N` sheet
@@ -517,6 +578,67 @@ pub fn tile_flame_data(
     d
 }
 
+/// A small inline (stack) buffer for [`flame_quads`]/[`glow_quads`].
+/// AUDIT-5 C0633: `DrawSingleTile_Flames` draws straight into the C# sprite
+/// batch; this port used to allocate a fresh `Vec` per visible flame/glow
+/// tile per frame. The branches emit at most 8 quads (sundial 7, spreads <= 8),
+/// so a 16-slot inline buffer covers every arm with no heap allocation, while
+/// still dereferencing to a slice (`.len()`, `.iter()`, indexing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineQuads<T, const N: usize> {
+    items: [T; N],
+    len: usize,
+}
+
+impl<T: Copy + Default, const N: usize> InlineQuads<T, N> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            items: [T::default(); N],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, value: T) {
+        assert!(self.len < N, "InlineQuads capacity exceeded");
+        self.items[self.len] = value;
+        self.len += 1;
+    }
+}
+
+impl<T, const N: usize> std::ops::Deref for InlineQuads<T, N> {
+    type Target = [T];
+    #[inline]
+    fn deref(&self) -> &[T] {
+        &self.items[..self.len]
+    }
+}
+
+impl<T, const N: usize> IntoIterator for InlineQuads<T, N> {
+    type Item = T;
+    type IntoIter = std::iter::Take<std::array::IntoIter<T, N>>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        let len = self.len;
+        self.items.into_iter().take(len)
+    }
+}
+
+impl<'a, T, const N: usize> IntoIterator for &'a InlineQuads<T, N> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.items[..self.len].iter()
+    }
+}
+
+/// Inline result of [`flame_quads`] (no heap allocation).
+pub type FlameQuads = InlineQuads<FlameQuad, 16>;
+/// Inline result of [`glow_quads`] (no heap allocation).
+pub type GlowQuads = InlineQuads<GlowQuad, 16>;
+
 /// One flame sprite of [`flame_quads`]: an offset from the tile's flame anchor
 /// (`tileX * 16 - (tileWidth - 16) / 2`, `tileY * 16 + tileTop`), a tint and
 /// the absolute source-rectangle top-left inside the `Images/Flame_N` sheet
@@ -528,6 +650,18 @@ pub struct FlameQuad {
     pub color: [f32; 4],
     pub src_x: i16,
     pub src_y: i16,
+}
+
+impl Default for FlameQuad {
+    fn default() -> Self {
+        Self {
+            dx: 0.0,
+            dy: 0.0,
+            color: [0.0; 4],
+            src_x: 0,
+            src_y: 0,
+        }
+    }
 }
 
 /// The inline flame branch of `DrawSingleTile_Flames`
@@ -550,8 +684,8 @@ pub fn flame_quads(
     tile_frame_seed: u64,
     global_time: f32,
     disco: [u8; 3],
-) -> Vec<FlameQuad> {
-    let mut out = Vec::new();
+) -> FlameQuads {
+    let mut out = FlameQuads::new();
     // `TileDrawing.cs:2851`.
     let mut seed = frame_seed_for(tile_frame_seed, tile_x, tile_y);
     let sheet = flame_sheet(kind);
@@ -564,7 +698,7 @@ pub fn flame_quads(
     // A hard-coded spread loop: `count` flames with per-axis jitter
     // `RandomInt(min, max) * mult`, drawn at the anchor plus the offset.
     fn spread(
-        out: &mut Vec<FlameQuad>,
+        out: &mut FlameQuads,
         seed: &mut u64,
         count: i32,
         rx: (i32, i32),
@@ -588,7 +722,7 @@ pub fn flame_quads(
     }
 
     // A single flame with no jitter (`TileDrawing.cs:2965-2968` and peers).
-    fn single(out: &mut Vec<FlameQuad>, color: [f32; 4], src: (i16, i16)) {
+    fn single(out: &mut FlameQuads, color: [f32; 4], src: (i16, i16)) {
         out.push(FlameQuad {
             dx: 0.0,
             dy: 0.0,
@@ -602,7 +736,7 @@ pub fn flame_quads(
     // the seed quirk `if (seed2 == 0L) seed2 = tileFlameData.flameSeed;` is a
     // no-op by construction (both are `TileFrameSeed ^ position`), ported anyway.
     fn from_data(
-        out: &mut Vec<FlameQuad>,
+        out: &mut FlameQuads,
         seed_in: u64,
         tile_x: i32,
         tile_y: i32,
@@ -828,6 +962,12 @@ pub enum GlowSheet {
     Named(&'static str),
 }
 
+impl Default for GlowSheet {
+    fn default() -> Self {
+        GlowSheet::GlowMask(0)
+    }
+}
+
 /// One glow overlay quad of `DrawSingleTile_Flames`. `dx`/`dy` are relative to
 /// the tile cell origin (`tileX * 16`, `tileY * 16`); the draw size is the
 /// source rectangle's (w, h) — except `src.w == 0`, which means the whole
@@ -844,6 +984,18 @@ pub struct GlowQuad {
     pub color: [f32; 4],
 }
 
+impl Default for GlowQuad {
+    fn default() -> Self {
+        Self {
+            sheet: GlowSheet::default(),
+            src: [0; 4],
+            dx: 0.0,
+            dy: 0.0,
+            color: [0.0; 4],
+        }
+    }
+}
+
 /// The glow overlays of one flame-capable tile (`TileDrawing.cs:2707-2848`,
 /// `:3488-3514`). `dd` carries the `GetTileDrawData` metrics (anchor offset,
 /// `addFrX`/`addFrY`); `env` the `Main` state the branches read.
@@ -856,8 +1008,8 @@ pub fn glow_quads(
     frame_y: i16,
     dd: &TileDrawData,
     env: &FlameEnv,
-) -> Vec<GlowQuad> {
-    let mut out = Vec::new();
+) -> GlowQuads {
+    let mut out = GlowQuads::new();
     // `dx`/`dy` are cell-origin-relative: the renderer's anchor already
     // applies `-(tileWidth - 16) / 2` and `tileTop`
     // (`crates/tr-app/src/render/tiles.rs:4730-4733`), so a plain quad sits on
@@ -1398,6 +1550,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a5_c0145_tile_frame_seed_caches_per_time_step() {
+        // 123.0 s → steps = 1 + 123*12 = 1477. Verify the cached result equals
+        // the straight LCG chain, then that repeat per-tile calls in a frame
+        // (and sub-step times in the same 12 Hz bucket) neither recompute nor
+        // change the value, while the next bucket does recompute.
+        let t = 123.0f32;
+        let mut expected = TILE_FRAME_SEED_INIT;
+        for _ in 0..1477 {
+            expected = random_next_seed(expected);
+        }
+        let before = TILE_FRAME_SEED_TEST_COMPUTES.load(Ordering::Relaxed);
+        assert_eq!(tile_frame_seed_at(t), expected);
+        assert_eq!(
+            TILE_FRAME_SEED_TEST_COMPUTES.load(Ordering::Relaxed),
+            before + 1,
+            "first call for a time step computes the jump"
+        );
+        for _ in 0..1000 {
+            assert_eq!(tile_frame_seed_at(t), expected);
+        }
+        assert_eq!(tile_frame_seed_at(t + 0.01), expected);
+        assert_eq!(
+            TILE_FRAME_SEED_TEST_COMPUTES.load(Ordering::Relaxed),
+            before + 1,
+            "repeat calls at one anim_time must hit the cache"
+        );
+        for _ in 0..12 {
+            expected = random_next_seed(expected);
+        }
+        assert_eq!(tile_frame_seed_at(124.0), expected);
+        assert_eq!(TILE_FRAME_SEED_TEST_COMPUTES.load(Ordering::Relaxed), before + 1);
+    }
+
     fn env() -> FlameEnv {
         FlameEnv {
             tile_frame_seed: TILE_FRAME_SEED_INIT,
@@ -1408,6 +1594,48 @@ mod tests {
             sundial_cooldown: 0,
             moondial_cooldown: 0,
         }
+    }
+
+    /// AUDIT-5 C0633 — the flame/glow branches return inline stack buffers
+    /// (no per-tile `Vec` heap allocation) and still iterate by value/reference.
+    #[test]
+    fn a5_c0633_quad_buffers_are_inline_not_heap_vecs() {
+        let f = std::mem::size_of::<FlameQuad>();
+        let g = std::mem::size_of::<GlowQuad>();
+        assert!(
+            std::mem::size_of::<FlameQuads>() >= 16 * f,
+            "FlameQuads must hold 16 quads inline, not a Vec header"
+        );
+        assert!(
+            std::mem::size_of::<GlowQuads>() >= 16 * g,
+            "GlowQuads must hold 16 quads inline, not a Vec header"
+        );
+        let q = flame_quads(4, 10, 10, 0, 0, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [255, 0, 0]);
+        assert_eq!(q.len(), 7);
+        let mut seen = 0;
+        for quad in q {
+            assert_eq!(quad.color, col(100, 100, 100, 0));
+            seen += 1;
+        }
+        assert_eq!(seen, 7, "by-value IntoIterator yields every quad");
+        let dd = TileDrawData::default();
+        let e = env();
+        let gq = glow_quads(356, 10, 10, 36, 54, &dd, &e);
+        assert_eq!(gq.len(), 7);
+        assert_eq!((&gq).into_iter().count(), 7, "by-ref IntoIterator yields every quad");
+        let mut borrowed = 0;
+        for quad in &gq {
+            assert_eq!(quad.sheet, GlowSheet::GlowMask(325));
+            borrowed += 1;
+        }
+        assert_eq!(borrowed, 7);
+        // A by-value renderer loop consumes the inline buffer without a Vec.
+        let mut drawn = 0;
+        for quad in glow_quads(613, 10, 10, 36, 54, &dd, &e) {
+            assert_eq!(quad.sheet, GlowSheet::GlowMask(298));
+            drawn += 1;
+        }
+        assert_eq!(drawn, 1);
     }
 
     #[test]
@@ -1512,5 +1740,23 @@ mod tests {
         assert_eq!(q[0].color, [m, m, m, 0.0]);
         // Non-zero rows (`num136 == 2`) draw nothing.
         assert!(glow_quads(658, 10, 10, 0, 108, &dd, &e).is_empty());
+    }
+
+    /// C1078/C0635 — `tile_flame`/`has_glow_branch` are O(1) `match` lookups
+    /// and stay identical to the `Main.tileFlame` / `GLOW_BRANCH` tables.
+    #[test]
+    fn a5_c1078_flame_lookups_match_their_tables_for_all_ids() {
+        for kind in 0..=1024u16 {
+            assert_eq!(
+                tile_flame(kind),
+                TILE_FLAME.contains(&kind),
+                "tile_flame({kind})"
+            );
+            assert_eq!(
+                has_glow_branch(kind),
+                GLOW_BRANCH.contains(&kind),
+                "has_glow_branch({kind})"
+            );
+        }
     }
 }

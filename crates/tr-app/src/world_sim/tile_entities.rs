@@ -6,10 +6,34 @@
 
 use crate::app::App;
 
+/// Whether any `RequiresUpdates` tile entity is present: only
+/// `TELogicSensor` (`TELogicSensor.cs:165`) and `TETrainingDummy`
+/// (`TETrainingDummy.cs:105`) set the flag, so the `UpdateEntities` walk of
+/// `TileEntity.PerformUpdates` (`TileEntity.cs:52-60`) is empty otherwise.
+fn has_updating_tile_entities(world: &tr_core::world::World) -> bool {
+    world.tile_entities.entities().any(|e| {
+        matches!(
+            &e.data,
+            tr_core::tile_entities::TeData::Logic { .. }
+                | tr_core::tile_entities::TeData::Dummy(_)
+        )
+    })
+}
+
 /// Fixed 60 Hz TE stepping. The sensors scan their state; the trips fire
 /// through `HitSwitch` after the scan (`UpdateEndInternal`'s order), the
 /// PlayerAbove trips blocking the teleporter iteration for their hit.
 pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
+    // C1055 — `TileEntity.PerformUpdates` (`TileEntity.cs:52-60`) only walks
+    // `UpdateEntities` (`RequiresUpdates` = TELogicSensor / TETrainingDummy).
+    // A world with neither has an empty pass: keep the fixed-stepper
+    // accumulator/catch-up contract but skip building player boxes and the
+    // entity/projectile snapshots.
+    if !has_updating_tile_entities(&app.world) {
+        app.te_step.tick(dt.min(0.25), |_| {});
+        app.te_step.cap_backlog();
+        return;
+    }
     // `TELogicSensor.FillPlayerHitboxes` (`TELogicSensor.cs:71-78`): every
     // active `!dead && !ghost` player's `getRect()` (`Player.cs:42518-42521`
     // = `new Rectangle((int)position.X, (int)position.Y, width, height)`) —
@@ -57,10 +81,18 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
     let mut tile_entity_sends: Vec<u32> = Vec::new();
     let mut switch_sends: Vec<(i16, i16)> = Vec::new();
     app.te_step.tick(dt.min(0.25), |_| {
-        let day = app.world.day_time;
-        let boxes = player_boxes.clone();
-        let dummy_player_boxes = dummy_boxes.clone();
         let world = &mut app.world;
+        // C1055 — an earlier step of this catch-up frame may have removed the
+        // last sensor (`SanityCheck` → `Kill`); the rest of the frame is an
+        // empty pass.
+        if !has_updating_tile_entities(world) {
+            return;
+        }
+        let day = world.day_time;
+        // C1056 — the outer player-box slices are read-only here; borrow them
+        // directly instead of cloning two Vecs on every fixed step.
+        let boxes = &player_boxes;
+        let dummy_player_boxes = &dummy_boxes;
         let wiring = &mut app.wiring;
         // `TileEntity.PerformUpdates` (`TileEntity.cs:52-60`): `UpdateStart`
         // (the sensor boxes, built above) → EVERY TE's `Update` → `UpdateEnd`.
@@ -81,7 +113,7 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             &mut *wiring,
             &app.projectiles,
         );
-        let mut pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, &boxes);
+        let mut pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, boxes);
         // A05-0083 — `ChangeState` (`TELogicSensor.cs:141-144`): the host
         // sends `SendTileSquare(-1, Position.X, Position.Y)` (1×1) for every
         // sensor whose LED/`On` changed.
@@ -126,7 +158,7 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         let (dummy_spawns, dummy_deactivated) =
             tr_core::tile_entities::update_training_dummies_full(
                 world,
-                &dummy_player_boxes,
+                dummy_player_boxes,
                 |tie| {
                     app.npcs.iter().any(|n| {
                         n.kind == crate::npc::NpcKind::TargetDummy && n.uid as i32 == tie
@@ -156,7 +188,6 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // Position.Y*16+48, 488, 100)` — the bottom-centre spawn, the anchor
         // copied into `ai[0]`/`ai[1]`, `netUpdate = true`, then the tie id
         // poked back into the entity.
-        let npc_cap = crate::npc_ai_style59::MAX_NPCS as usize;
         let ftw = world
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
@@ -175,10 +206,6 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
                     .stream(crate::app::RngKey::UpdateWorldGen)
                     .next_max(3);
             }
-            if app.npcs.len() >= npc_cap {
-                // `:132-136`: the capped `NewNPC` leaves this dummy untied.
-                break;
-            }
             let (w, h) = crate::npc::NpcKind::TargetDummy.size();
             let mut n = crate::npc::Npc::new(
                 crate::npc::NpcKind::TargetDummy,
@@ -189,12 +216,19 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             );
             let (ax, ay) = ((px - 16) / 16, (py - 48) / 16);
             let uid = next_uid;
-            next_uid += 1;
             n.ai[0] = ax as f32; // `:137`
             n.ai[1] = ay as f32; // `:138`
             n.net_update = true; // `:139`
             n.uid = uid;
-            app.npcs.push(n);
+            // `NPC.GetAvailableNPCSlot` (`NPC.cs:81776-81807`): dead rows are
+            // not live occupants and a `CanBeReplacedByOtherNPCs` row is
+            // overwritten — `place_new_npc` is the port's exact slot search; a
+            // full roster returns `Main.maxNPCs` (`:132-136`), leaving this
+            // dummy untied without consuming the uid. C0614.
+            if !crate::npc::place_new_npc(&mut app.npcs, n) {
+                break;
+            }
+            next_uid += 1;
             tr_core::tile_entities::set_dummy_npc(world, ax as i16, ay as i16, uid as i32);
             // A05-0082 — `Activate` (`:140-144`): after `npc = num`, the host
             // broadcasts `86` for this dummy's `ID`.
@@ -727,6 +761,125 @@ mod w4_c42_final_tests {
         assert!(
             flush + push < switch_send,
             "59 is emitted from the per-trip record after the flush"
+        );
+    }
+
+    /// C0614 — `TETrainingDummy.Activate` → `NPC.NewNPC` uses
+    /// `GetAvailableNPCSlot` (`NPC.cs:81776-81807`), the port's
+    /// `place_new_npc`: a dead row (`hp <= 0`) is not counted against
+    /// `Main.maxNPCs`, and a `CanBeReplacedByOtherNPCs` row is overwritten in
+    /// place. The old `npcs.len() >= cap` gate treated both as full slots and
+    /// left the dummy untied with no `86` record.
+    #[test]
+    fn a5_c0614_dummy_activation_uses_free_or_replaceable_slot() {
+        let run = |fill: fn(&mut Vec<crate::npc::Npc>)| {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut w = tr_core::world::World::new("t".into(), 64, 64);
+            let i = w.index(20, 30);
+            w.tiles[i] = Tile {
+                kind: 378,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tile_entities
+                .place_unchecked(TeKind::TrainingDummy, 20, 30);
+            app.world = w;
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 20.0 * 16.0;
+            p.y = 30.0 * 16.0;
+            app.player = Some(p);
+            for _ in 0..200 {
+                app.npcs.push(crate::npc::Npc::new(
+                    crate::npc::NpcKind::Bunny,
+                    0.0,
+                    0.0,
+                    1,
+                    0.0,
+                ));
+            }
+            fill(&mut app.npcs);
+            update_tile_entities(&mut app, 1.0 / 60.0);
+            app
+        };
+        let tied = |app: &crate::app::App, uid: u32| {
+            matches!(
+                &app.world.tile_entities.get_at(20, 30).unwrap().data,
+                tr_core::tile_entities::TeData::Dummy(npc) if *npc == uid as i32
+            )
+        };
+
+        // 200 rows, one of them dead (hp == 0): live count is 199, so NewNPC
+        // appends the dummy into the free slot.
+        let app = run(|npcs| npcs[0].hp = 0);
+        let uid = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == crate::npc::NpcKind::TargetDummy)
+            .expect("dummy spawns over a dead row")
+            .uid;
+        assert_eq!(app.npcs.len(), 201, "the dead row does not occupy a live slot");
+        assert!(tied(&app, uid), "the dummy TE is tied to the spawned NPC");
+
+        // 200 live rows, one replaceable: the dummy overwrites that row.
+        let app = run(|npcs| npcs[0].can_be_replaced_by_other_npcs = true);
+        let uid = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == crate::npc::NpcKind::TargetDummy)
+            .expect("dummy spawns over the replaceable row")
+            .uid;
+        assert_eq!(app.npcs.len(), 200, "the replaceable row is overwritten in place");
+        assert!(
+            !app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::Bunny && n.can_be_replaced_by_other_npcs),
+            "the replaceable bunny row was the slot replaced"
+        );
+        assert!(tied(&app, uid), "the dummy TE is tied to the replacement NPC");
+    }
+
+    /// C1055/C1056 — with no `RequiresUpdates` tile entity (no LogicSensor or
+    /// TrainingDummy) the TE pass must skip the player-box clones and the
+    /// entity/projectile snapshots (`TileEntity.PerformUpdates` walks an empty
+    /// `UpdateEntities`), while still advancing the fixed stepper and capping
+    /// its backlog.
+    #[test]
+    fn a5_c1055_c1056_empty_te_pass_skips_snapshots_and_clones() {
+        let src = include_str!("tile_entities.rs");
+        let body = &src[..src.find("#[cfg(test)]").expect("test module")];
+        assert!(
+            !body.contains("player_boxes.clone()") && !body.contains("dummy_boxes.clone()"),
+            "no per-step Vec clones of the player boxes"
+        );
+        let early = body
+            .find("if !has_updating_tile_entities(&app.world) {")
+            .expect("empty-pass early return");
+        let snapshot = body.find("collect_entity_boxes(").expect("entity snapshot");
+        assert!(
+            early < snapshot,
+            "the empty pass returns before the entity/projectile snapshots"
+        );
+
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        assert!(!has_updating_tile_entities(&app.world));
+        update_tile_entities(&mut app, 1.0);
+        let cap = 8.0 / 60.0;
+        let residual = app.te_step.residual();
+        assert!(
+            residual <= cap + 1e-4 && residual > 0.0,
+            "the empty pass still advances and caps the TE stepper: {residual}"
+        );
+
+        let mut w = tr_core::world::World::new("t".into(), 32, 32);
+        w.tile_entities.place_unchecked(TeKind::ItemFrame, 5, 5);
+        assert!(
+            !has_updating_tile_entities(&w),
+            "an ItemFrame is not RequiresUpdates"
+        );
+        w.tile_entities.place_unchecked(TeKind::LogicSensor, 6, 6);
+        assert!(
+            has_updating_tile_entities(&w),
+            "a LogicSensor requires updates"
         );
     }
 }

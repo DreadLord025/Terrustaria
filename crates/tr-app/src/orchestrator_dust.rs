@@ -61,6 +61,7 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 use crate::bow_launch::{rotated_by, safe_normalize};
+use crate::lightning_generator::{Lcg32Random, LightningGenerator};
 use crate::ui::color::hsl_to_rgb;
 
 /// `ParticleOrchestraSettings` (`ParticleOrchestraSettings.cs:6-14`):
@@ -1162,13 +1163,23 @@ fn pet_exchange(
     }
 }
 
-/// `Spawn_GasTrap` (byte 23, `:2924-2968`): the sound is the call-site lane's
-/// (`Item16`, no draws). Loop `i < 12`: radius `NextFloat` (`:2938`),
+/// `Spawn_GasTrap` (byte 23, `:2924-2968`): `SoundEngine.PlaySound(SoundID.Item16,
+/// PositionInWorld)` runs FIRST (`:2926`) — `(2,16)`; its case-2 default pitch
+/// roll `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) fires after the
+/// attenuation gate and BEFORE the particle draws (C0045). Loop `i < 12`:
+/// radius `NextFloat` (`:2938`),
 /// `RotatedByRandom(π/20)` (2 `NextDouble`, `Utils.cs:1777-1780`),
 /// `50 + Next(20)` (`:2946`), `1 + NextFloat*0.35` (`:2947`). Loop `j < 10`:
 /// radius `NextFloat` (`:2952`), `RotatedByRandom(π/15)` (2 `NextDouble`,
 /// `:2953`), `80 + Next(30)` (`:2964`), `1 + NextFloat*0.5` (`:2965`).
-fn gas_trap(rng: &mut UnifiedRandom) {
+fn gas_trap(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    audio: Option<&mut crate::audio::Audio>,
+) {
+    if let Some(audio) = audio {
+        let _ = audio.play_proj_sound((2, 16), s.position.x, s.position.y, 0.0, 1.0, rng);
+    }
     let num5 = (std::f32::consts::PI / 20.0) as f64; // `:2934`
     let num6 = (std::f32::consts::PI / 15.0) as f64; // `:2935`
     for _ in 0..12 {
@@ -1365,13 +1376,16 @@ fn stormlightning_windup(rng: &mut UnifiedRandom) {
 /// `NextVector2Circular(2,2)` (2 floats), `Next(61,64)` — then
 /// `Gore.NewGorePerfect` (`Gore.cs:1347-1353` → `NewGore` kicks
 /// `Next(10,31)`, `Next(-20,21)` unless paused/generating), then
-/// `scale *= 1f; position -= velocity * 5f` (`:892-893`).
+/// `scale *= 1f; position -= velocity * 5f` (`:892-893`). After the loop the
+/// `:895` `SoundEngine.PlaySound(NpcsByNetId[info].HitSound, (int)X, (int)Y)`
+/// plays the spawned NPC's hit cue (C0840).
 fn in_screen_dungeon_spawn(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
     gore: &mut tr_core::gore::GorePool,
     ctx: &SpawnCtx,
     world: &World,
+    audio: Option<&mut crate::audio::Audio>,
 ) {
     let vector = s.position + Vec2::new(-0.5, -1.0) * s.movement; // `:887`
     let num = rng.next_range(2, 5); // `:888`
@@ -1390,6 +1404,17 @@ fn in_screen_dungeon_spawn(
         g.scale *= 1.0; // `:892`
         let v = g.velocity;
         g.position -= v * 5.0; // `:893`
+    }
+    // C0840 / `:895` — `SoundEngine.PlaySound(ContentSamples.NpcsByNetId[
+    // uniqueInfoPiece].HitSound, (int)settings.PositionInWorld.X,
+    // (int)settings.PositionInWorld.Y)`: the legacy-style façade draws the
+    // case-3 pitch roll on the caller's stream after the gore loop.
+    if let Some(audio) = audio {
+        if let Some((kind, _)) = crate::npc::kind_from_net_id(s.info) {
+            if let Some(cue) = kind.hit_sound() {
+                let _ = audio.play_npc_hit_sound(cue, s.position.x, s.position.y, rng);
+            }
+        }
     }
 }
 
@@ -1414,13 +1439,178 @@ pub(crate) fn cattiva_hit(rng: &mut UnifiedRandom) {
     }
 }
 
-/// `Spawn_ArcLightning` (byte 71, `:1245-1321`): `num2 = 1`, so each of the
-/// two sparkle loops runs once. Draw order: the `SoundID.ArcSurge` pitch
-/// `NextFloatDirection` (`:1268`); loop 1 — discarded `Next(4,9)` (`:1274`),
-/// `NextVector2Circular(6,6)` (`:1275`), `Next(6)` frame (`:1278`); loop 2 —
-/// `Next(4,9)` (`:1293`), `NextVector2Circular(6,6)` (`:1294`).
-fn arc_surge(rng: &mut UnifiedRandom) {
-    let _pitch = rng.next_float_direction(); // `:1268`
+/// `LCG32Random.Next(int maxValue)` (`LCG32Random.cs:14-27`): advance, then
+/// `(uint)((ulong)((long)state * (long)maxValue) >> 32)`.
+fn lcg_next_int(lcg: &mut Lcg32Random, max_value: u32) -> u32 {
+    lcg.state = lcg
+        .state
+        .wrapping_mul(-1856014347i32 as u32)
+        .wrapping_add(1);
+    ((lcg.state as u64 * max_value as u64) >> 32) as u32
+}
+
+/// `StormLightningParticle.EmitSpawnDust` (`StormLightningParticle.cs:78-135`)
+/// for the `Spawn_ArcLightning` `Prepare` overload (`AnchorToPlayerHand >= 0`,
+/// `SteadyLight = true`): `flag` true picks type 278, `num4 = Remap(dist(last,
+/// first), 100, 500, 2, 5)`, `color *= 1.2f`, `num = 1.2`, `num2 = 0.7`,
+/// `num3 = 2`. Per LCG hit: `NewDustPerfect(position, 278)` + `HackFrame(278)`
+/// + the field writes, `noLight = noLightEmittance = true`, the
+/// `lcg.Next(positions.Length) >= i` anchor customData roll, then
+/// `Dust.CloneDust` and the `flag` overwrites (velocity = dust.velocity,
+/// scale = dust.scale * 0.66, color = (255,255,255,0)). The per-hit
+/// `LCG32Random(seed)` is NOT `Main.rand`; the `Main.rand` draws are only the
+/// NewDustPerfect/HackFrame/CloneDust internals.
+#[allow(clippy::too_many_arguments)]
+fn emit_arc_surge_spawn_dust(
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    seed: u32,
+    color: Color,
+    positions: &[Vec2],
+    rotations: Option<&[f32]>,
+) {
+    let mut lcg = Lcg32Random::new(seed); // `:80`
+    let first = positions.first().copied().unwrap_or_default();
+    let last = positions.last().copied().unwrap_or_default();
+    // XNA `Vector2.Distance`: f32 sum of squares, double sqrt cast to f32.
+    let dx = last.x - first.x;
+    let dy = last.y - first.y;
+    let distance = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+    let num4 = crate::projectile::remap(distance, 100.0, 500.0, 2.0, 5.0); // `:85-88`
+    // XNA `color *= 1.2f` (`:89`): truncating per channel, clamped to 255.
+    let mul = crate::ui::color::mul([color.r, color.g, color.b, color.a], 1.2);
+    let color = Color::new(mul[0], mul[1], mul[2], mul[3]);
+    let dust_type = 278; // `:88`
+    let num = 1.2f32; // `:90`
+    let num2 = 0.7f32; // `:87`
+    let num3 = 2.0f32; // `:91`
+    let len = positions.len();
+    let max_value = (len as f32 / num4).ceil() as i32; // `:95`
+    for i in 5..len.saturating_sub(5) {
+        if lcg_next_int(&mut lcg, max_value.max(0) as u32) != 0 { // `:98`
+            continue;
+        }
+        let position = positions[i]; // `:99`
+        let velocity = match rotations {
+            Some(r) => -to_rotation_vector2(r[i]), // `:100-105`
+            None => Vec2::Y,
+        };
+        let idx = dust.new_dust_perfect(
+            rng,
+            ctx,
+            world,
+            position,
+            dust_type,
+            None,
+            0,
+            Color::default(),
+            1.0,
+        ); // `:107`
+        let d = dust.slot_mut(idx);
+        d.hack_frame(rng, 278); // `:108`
+        d.color = color; // `:109`
+        d.velocity = velocity; // `:110-111`
+        d.velocity *= (3.0 + lcg.next_float() * 6.5) * num; // `:112-113`
+        d.fade_in = 0.0; // `:114`
+        d.scale = num2 + lcg.next_float() * 0.5; // `:115`
+        d.no_gravity = true; // `:116`
+        d.no_light = true; // `:118-120` steadyLight
+        d.no_light_emittance = true;
+        d.position -= d.velocity * num3; // `:121`
+        if lcg_next_int(&mut lcg, len as u32) >= i as u32 { // `:122-125`
+            d.custom_player = true;
+        }
+        let clone = dust.clone_dust(rng, ctx, world, idx); // `:126`
+        {
+            let c = dust.slot_mut(clone);
+            c.velocity *= 0.5; // `:127`
+            c.scale -= 0.3; // `:128`
+        }
+        // `:129-134` — flag (AnchorToPlayerHand >= 0) is always true on this lane.
+        let (v, sc) = {
+            let d = dust.slot(idx);
+            (d.velocity, d.scale)
+        };
+        let c = dust.slot_mut(clone);
+        c.velocity = v;
+        c.scale = sc * 0.66;
+        c.color = Color::new(255, 255, 255, 0);
+    }
+}
+
+/// `Spawn_ArcLightning`'s `Prepare` half (`ParticleOrchestrator.cs:1248-1266`):
+/// `white` is `Color.White` unless `info != 0` packs it; `flag = movement.y == 1`
+/// only scales the (renderer-only) lifetime `num = 16/48`; `seed = (int)movement.x`;
+/// `stormLightningParticle.Prepare(LightningGenerator.GetArcSurgeWeaponGenerator(
+/// playerAnchorPos, positionInWorld), seed, playerAnchorPos, positionInWorld, ...,
+/// steadyLight: true)` -> `Generate(bolts, seed, position, position - anchor)` +
+/// `EmitSpawnDust`; then `PositionInWorld = EndPosition` and `Lighting.AddLight(
+/// EndPosition, white.R/255f, white.G/255f, white.B/255f)` (queued on
+/// `DustPool::pending_lights` like Spawn_LightningSmall, A05-0115).
+fn arc_surge_emit(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    anchor: Vec2,
+) {
+    let white = if s.info != 0 {
+        let packed = s.info as u32;
+        Color::new(
+            (packed & 0xFF) as u8,
+            ((packed >> 8) & 0xFF) as u8,
+            ((packed >> 16) & 0xFF) as u8,
+            ((packed >> 24) & 0xFF) as u8,
+        )
+    } else {
+        Color::WHITE
+    };
+    let seed = s.movement.x as i32 as u32; // `:1260`
+    let generator = LightningGenerator::arc_surge_weapon(anchor, s.position); // `:1262`
+    let mut bolts = Vec::new();
+    let main_bolt = generator.generate(
+        Some(&mut bolts),
+        seed,
+        s.position,
+        s.position - anchor,
+        world,
+        true,
+        true,
+    );
+    emit_arc_surge_spawn_dust(
+        rng,
+        dust,
+        ctx,
+        world,
+        seed,
+        white,
+        &main_bolt.positions,
+        main_bolt.rotations.as_deref(),
+    );
+    // `:1264-1266` — settings.PositionInWorld = stormLightningParticle.EndPosition;
+    // Lighting.AddLight(settings.PositionInWorld, white.R/255f, white.G/255f,
+    // white.B/255f): the Vector2 overload truncates `position / 16f` (`Lighting.cs:139-142`).
+    let end_position = main_bolt.positions.last().copied().unwrap_or(s.position);
+    dust.pending_lights.push((
+        (end_position.x / 16.0) as i32,
+        (end_position.y / 16.0) as i32,
+        [
+            white.r as f32 / 255.0,
+            white.g as f32 / 255.0,
+            white.b as f32 / 255.0,
+        ],
+    ));
+}
+
+/// `Spawn_ArcLightning`'s sparkle loops (`ParticleOrchestrator.cs:1269-1320`):
+/// `num2 = 1`, so each loop runs once. Loop 1: discarded `Next(4,9)` (`:1274`),
+/// `NextVector2Circular(6,6)` (`:1275`), `Next(6)` frame (`:1278`); loop 2:
+/// `Next(4,9)` (`:1293`), `NextVector2Circular(6,6)` (`:1294`). The Fading /
+/// RandomizedFrame particle stores are the renderer skip.
+fn arc_surge_loops(rng: &mut UnifiedRandom) {
     for _ in 0..1 {
         let _num4 = rng.next_range(4, 9); // `:1274`
         let _circ = next_vector2_circular(rng, 6.0, 6.0) * 0.7; // `:1275`
@@ -1430,6 +1620,42 @@ fn arc_surge(rng: &mut UnifiedRandom) {
         let _num6 = rng.next_range(4, 9); // `:1293`
         let _circ = next_vector2_circular(rng, 6.0, 6.0) * 0.7; // `:1294`
     }
+}
+
+/// `Spawn_ArcLightning` (byte 71, `ParticleOrchestrator.cs:1245-1321`, C0046):
+/// the full C# order — `Prepare` (hand-anchored bolt + `EmitSpawnDust` on
+/// `Main.rand` + `AddLight`) FIRST, then `SoundEngine.PlaySound(SoundID.Item15,
+/// playerAnchorPos)` `(2,15)` (case-2 pitch roll `Next(-6,7)` after the
+/// attenuation gate), then the `SoundID.ArcSurge` `(2,203)` pitch ARGUMENT
+/// `Main.rand.NextFloatDirection() * 0.2f - 0.05f` (drawn unconditionally, even
+/// when muted), then its `(2,203)` play with volume-scale 0.6 (second
+/// attenuation-gated `Next(-6,7)`), then the two sparkle loops. `playerAnchorPos`
+/// is `StormLightningParticle.GetPlayerAnchorPos(player)` = `HandPosition`
+/// rotated relative to the player; an unresolved invoker falls back to
+/// `settings.position` (zero-length bolt: zero EmitSpawnDust draws, loops intact).
+fn arc_surge(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    players: &crate::orch_dispatch::D54Players<'_>,
+    mut audio: Option<&mut crate::audio::Audio>,
+) {
+    let anchor = players
+        .get(s.invoker as usize)
+        .and_then(|p| *p)
+        .map(|p| p.hand_position())
+        .unwrap_or(s.position);
+    arc_surge_emit(s, rng, dust, ctx, world, anchor);
+    if let Some(audio) = audio.as_deref_mut() {
+        let _ = audio.play_proj_sound((2, 15), anchor.x, anchor.y, 0.0, 1.0, rng); // `:1267`
+    }
+    let pitch = rng.next_float_direction() * 0.2 - 0.05; // `:1268` argument
+    if let Some(audio) = audio.as_deref_mut() {
+        let _ = audio.play_proj_sound((2, 203), anchor.x, anchor.y, pitch, 0.6, rng); // `:1268`
+    }
+    arc_surge_loops(rng);
 }
 
 /// `ParticleOrchestrator.SpawnParticlesDirect` (`ParticleOrchestrator.cs:162-
@@ -1514,7 +1740,7 @@ pub(crate) fn spawn_orchestra(
         PET_EXCHANGE => pet_exchange(s, rng, gore, ctx, world),
         // `Spawn_VampireOnFire` (`:2919-2922`): sound only (Item20), no draws.
         VAMPIRE_ON_FIRE => {}
-        GAS_TRAP => gas_trap(rng),
+        GAS_TRAP => gas_trap(s, rng, audio),
         ITEM_TRANSFER => item_transfer(s, rng),
         SHIMMER_TOWN_NPC_SEND => shimmer_town_npc_send(s, rng),
         DEAD_CELLS_MUSHROOM_BOI_EXPLOSION => dead_cells_mushroom_boi_explosion(rng),
@@ -1529,9 +1755,9 @@ pub(crate) fn spawn_orchestra(
         STORMLIGHTNING_WINDUP => stormlightning_windup(rng),
         // `Spawn_HeroicisSetSpawnSound` (`:898-901`): sound only, no draws.
         HEROICIS_SET_SPAWN_SOUND => {}
-        IN_SCREEN_DUNGEON_SPAWN => in_screen_dungeon_spawn(s, rng, gore, ctx, world),
+        IN_SCREEN_DUNGEON_SPAWN => in_screen_dungeon_spawn(s, rng, gore, ctx, world, audio),
         CATTIVA_HIT => cattiva_hit(rng),
-        ARC_SURGE => arc_surge(rng),
+        ARC_SURGE => arc_surge(s, rng, dust, ctx, world, players, audio),
         // The d54 half of the ONE composed router (research/131 §8.5):
         // its 31 kind bytes (24 arms) own the remaining ported bodies.
         _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha, audio, Some(gore)),
@@ -2234,6 +2460,7 @@ mod tests {
             }
         });
         // 23 GasTrap (`:2936-2967`): NextFloat + RotatedByRandom pair + Next + NextFloat.
+        // Audio lane None: the `:2926` Item16 play (and its pitch roll) is skipped.
         same(orchestra_kind::GAS_TRAP, &s, |m: &mut UnifiedRandom| {
             for _ in 0..12 {
                 m.next_float();
@@ -2266,7 +2493,10 @@ mod tests {
                 num3 += 1.0 / 6.0;
             }
         });
-        // 71 ArcSurge (`:1268-1294`): one iteration of each loop (num2 = 1).
+        // 71 ArcSurge (`:1245-1320`): empty players slice -> anchor falls back to
+        // settings.position (zero-length bolt, no EmitSpawnDust rolls) and audio
+        // None skips both item plays: the unconditional pitch argument + loops.
+        // The full hand-anchored bolt/dust/sound shape is pinned in a5_c0046 below.
         same(orchestra_kind::ARC_SURGE, &s, |m: &mut UnifiedRandom| {
             m.next_float_direction();
             m.next_range(4, 9);
@@ -2456,5 +2686,322 @@ mod tests {
         )));
         assert!(!here.contains(concat!("s.movement.normalize_or", "_zero()")));
         assert!(!here.contains(concat!("let num = s.movement.", "length();")));
+    }
+
+    /// C0045 — `Spawn_GasTrap` (`ParticleOrchestrator.cs:2924-2968`): the
+    /// `:2926` `SoundEngine.PlaySound(SoundID.Item16, PositionInWorld)`
+    /// `(2,16)` runs BEFORE the 12+10 particle draws; its case-2 default pitch
+    /// roll `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) fires after
+    /// the attenuation gate, so an audible lane consumes exactly one extra
+    /// draw ahead of the particle stream and a muted lane consumes none.
+    #[test]
+    fn a5_c0045_gas_trap_item16_pitch_precedes_particle_draws() {
+        let mut s = settings();
+        s.position = Vec2::new(8.0, 8.0); // audible at the default listener (0,0)
+        let base = UnifiedRandom::new(23);
+        // Audio lane None: the 110 particle draws only.
+        let mut bare = base.clone();
+        gas_trap(&s, &mut bare, None);
+        // Audible: Item16 pitch roll first, then the untouched particle draws.
+        let mut probe = base.clone();
+        probe.next_range(-6, 7);
+        gas_trap(&s, &mut probe, None);
+        let mut with_audio = base.clone();
+        let mut audio = crate::audio::Audio::new(None);
+        gas_trap(&s, &mut with_audio, Some(&mut audio));
+        assert_eq!(
+            with_audio.peek(),
+            probe.peek(),
+            "Item16 pitch draw precedes the particle draws"
+        );
+        assert_eq!(with_audio.draws(), probe.draws());
+        assert_eq!(with_audio.draws(), bare.draws() + 1, "exactly one Next(-6, 7)");
+        assert_eq!(audio.played_count(), 1, "Item_16 play counted");
+        // Muted: the attenuation gate refuses before the pitch roll (no draw).
+        let mut muted = crate::audio::Audio::new(None);
+        let mut l = muted.listener();
+        l.sound_volume = 0.0;
+        muted.set_listener(l);
+        let mut r_muted = base.clone();
+        gas_trap(&s, &mut r_muted, Some(&mut muted));
+        assert_eq!(r_muted.peek(), bare.peek(), "muted gate: no draw");
+        assert_eq!(r_muted.draws(), bare.draws());
+        assert_eq!(muted.played_count(), 0);
+        // Router path threads the audio lane the same way (C0045's reachable arm).
+        let w = world();
+        let c = ctx();
+        let players: &[Option<&crate::player::Player>] = &[];
+        let mut dust = DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut rng_router = base.clone();
+        let mut audio2 = crate::audio::Audio::new(None);
+        spawn_orchestra(
+            orchestra_kind::GAS_TRAP,
+            &s,
+            &mut rng_router,
+            [0, 0, 0],
+            &mut dust,
+            &mut gore,
+            &c,
+            &w,
+            players,
+            false,
+            0.0,
+            Some(&mut audio2),
+        );
+        let mut rng_router_probe = base.clone();
+        rng_router_probe.next_range(-6, 7);
+        let mut dust2 = DustPool::new();
+        let mut gore2 = tr_core::gore::GorePool::new();
+        spawn_orchestra(
+            orchestra_kind::GAS_TRAP,
+            &s,
+            &mut rng_router_probe,
+            [0, 0, 0],
+            &mut dust2,
+            &mut gore2,
+            &c,
+            &w,
+            players,
+            false,
+            0.0,
+            None,
+        );
+        assert_eq!(rng_router.peek(), rng_router_probe.peek(), "router GAS_TRAP audio/rng");
+        assert_eq!(rng_router.draws(), rng_router_probe.draws());
+        assert_eq!(audio2.played_count(), 1, "router GAS_TRAP plays Item_16");
+    }
+
+    /// C0046 — `Spawn_ArcLightning` (`ParticleOrchestrator.cs:1245-1321`):
+    /// C# statement order is Prepare (`arc_surge_weapon` hand-anchored bolt +
+    /// `EmitSpawnDust` on Main.rand: type 278, SteadyLight, anchor clone, then
+    /// AddLight at EndPosition), Item15 `(2,15)` pitch roll, the unconditional
+    /// ArcSurge pitch argument, ArcSurge `(2,203)` pitch roll, then both
+    /// 7-draw sparkle loops. Audible / muted / audio-None lanes are replayed
+    /// against `arc_surge_emit` + `arc_surge_loops`.
+    #[test]
+    fn a5_c0046_arc_surge_prepare_dust_sounds_and_loops() {
+        let w = world();
+        let c = ctx();
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 590.0;
+        p.y = 870.0;
+        p.full_rotation = 0.0;
+        p.sleeping = false;
+        p.sitting = false;
+        p.facing = 1;
+        p.grav_dir = 1.0;
+        p.body_frame = 0;
+        let anchor = p.hand_position();
+        let players = [Some(&p)];
+        let s = OrchestraSettings {
+            position: Vec2::new(900.0, 900.0),
+            movement: Vec2::new(7.0, 0.0), // seed 7
+            info: 0,
+            invoker: 0,
+        };
+        // Pick a seed whose ~300 px bolt produces at least one EmitSpawnDust hit.
+        let mut chosen = None;
+        for seed in 1..=32 {
+            let mut r = UnifiedRandom::new(seed);
+            let mut d = DustPool::new();
+            arc_surge_emit(&s, &mut r, &mut d, &c, &w, anchor);
+            if !active(&d).is_empty() {
+                chosen = Some(seed);
+                break;
+            }
+        }
+        let seed = chosen.expect("a bolt seed with EmitSpawnDust hits");
+        let base = UnifiedRandom::new(seed);
+        // Audible lane: Prepare dust, Item15 roll, pitch, ArcSurge roll, loops.
+        let mut rng_audio = base.clone();
+        let mut audio = crate::audio::Audio::new(None);
+        let mut dust_audio = DustPool::new();
+        arc_surge(&s, &mut rng_audio, &mut dust_audio, &c, &w, &players, Some(&mut audio));
+        assert_eq!(
+            audio.played_count(),
+            2,
+            "Item_15 + Item_203 plays (`played_cues` only witnesses play_at)"
+        );
+        let slots = active(&dust_audio);
+        assert!(!slots.is_empty());
+        assert_eq!(slots.len() % 2, 0, "each hit spawns a primary + CloneDust pair");
+        let white120 = crate::ui::color::mul([255, 255, 255, 255], 1.2);
+        let white120 = Color::new(white120[0], white120[1], white120[2], white120[3]);
+        for pair in slots.chunks(2) {
+            let a = dust_audio.slot(pair[0]);
+            let b = dust_audio.slot(pair[1]);
+            assert_eq!(a.dust_type, 278);
+            assert_eq!(b.dust_type, 278);
+            assert_eq!(a.color, white120, "color *= 1.2f truncating/clamped");
+            assert_eq!(b.color, Color::new(255, 255, 255, 0));
+            assert_eq!(a.fade_in, 0.0);
+            assert!(a.no_gravity && a.no_light && a.no_light_emittance);
+            assert!(a.scale >= 0.7 && a.scale <= 1.2, "scale = 0.7 + lcg*0.5");
+            assert_eq!(b.velocity, a.velocity, "flag clone keeps dust.velocity");
+            assert!(
+                (b.scale - a.scale * 0.66).abs() < 1e-4,
+                "flag clone scale = dust.scale * 0.66"
+            );
+        }
+        // AddLight at EndPosition with white/255 per channel.
+        assert_eq!(dust_audio.pending_lights.len(), 1);
+        let (lx, ly, rgb) = dust_audio.pending_lights[0];
+        assert!((lx - 56).abs() <= 1 && (ly - 56).abs() <= 1, "tile of EndPosition");
+        assert_eq!(rgb, [1.0f32, 1.0, 1.0]);
+        // Probe replay: emit + Item15 roll + pitch + ArcSurge roll + loops.
+        let mut rng_probe = base.clone();
+        let mut dust_probe = DustPool::new();
+        arc_surge_emit(&s, &mut rng_probe, &mut dust_probe, &c, &w, anchor);
+        rng_probe.next_range(-6, 7);
+        let _pitch = rng_probe.next_float_direction();
+        rng_probe.next_range(-6, 7);
+        arc_surge_loops(&mut rng_probe);
+        assert_eq!(
+            rng_audio.peek(),
+            rng_probe.peek(),
+            "C# order: Prepare, Item15, pitch arg, ArcSurge, loops"
+        );
+        assert_eq!(rng_audio.draws(), rng_probe.draws());
+        let probe_slots = active(&dust_probe);
+        assert_eq!(slots, probe_slots);
+        for (&i, &j) in slots.iter().zip(&probe_slots) {
+            assert_eq!(
+                dust_audio.slot(i),
+                dust_probe.slot(j),
+                "Prepare/EmitSpawnDust runs before the item-sound rolls"
+            );
+        }
+        // Muted: both item plays refused (no rolls), pitch argument still drawn.
+        let mut muted = crate::audio::Audio::new(None);
+        let mut l = muted.listener();
+        l.sound_volume = 0.0;
+        muted.set_listener(l);
+        let mut rng_muted = base.clone();
+        let mut dust_muted = DustPool::new();
+        arc_surge(&s, &mut rng_muted, &mut dust_muted, &c, &w, &players, Some(&mut muted));
+        assert_eq!(muted.played_count(), 0);
+        let mut rng_mute_probe = base.clone();
+        let mut dust_mute_probe = DustPool::new();
+        arc_surge_emit(&s, &mut rng_mute_probe, &mut dust_mute_probe, &c, &w, anchor);
+        let _pitch = rng_mute_probe.next_float_direction();
+        arc_surge_loops(&mut rng_mute_probe);
+        assert_eq!(rng_muted.peek(), rng_mute_probe.peek(), "muted: pitch argument only");
+        assert_eq!(rng_muted.draws(), rng_mute_probe.draws());
+        assert_eq!(active(&dust_muted), active(&dust_mute_probe));
+        // Audio lane None: identical stream/dust to the muted probe.
+        let mut rng_none = base.clone();
+        let mut dust_none = DustPool::new();
+        arc_surge(&s, &mut rng_none, &mut dust_none, &c, &w, &players, None);
+        assert_eq!(rng_none.peek(), rng_mute_probe.peek());
+        assert_eq!(rng_none.draws(), rng_mute_probe.draws());
+        assert_eq!(active(&dust_none), active(&dust_mute_probe));
+    }
+
+    /// C0840 / `ParticleOrchestrator.cs:895` — Spawn_InScreenDungeonSpawn plays
+    /// `ContentSamples.NpcsByNetId[info].HitSound` at the truncated position
+    /// AFTER the gore loop: an audible lane draws one case-3 `Next(-10, 11)`
+    /// pitch roll on the caller stream; muted / audio-None / unknown info draw
+    /// none. The router threads the audio lane to the arm.
+    #[test]
+    fn a5_c0840_in_screen_dungeon_spawn_plays_npc_hit_sound() {
+        let w = world();
+        let c = ctx();
+        let mut s = settings();
+        s.position = Vec2::new(8.0, 8.0); // audible at the default listener (0, 0)
+        s.info = 3; // Zombie: NPC_Hit_1 (case 3)
+        assert_eq!(
+            crate::npc::kind_from_net_id(3).and_then(|(k, _)| k.hit_sound()),
+            Some("NPC_Hit_1"),
+            "fixture precondition: net id 3 hits with NPC_Hit_1"
+        );
+        let base = UnifiedRandom::new(41);
+        // Audio lane None: the gore stream only.
+        let mut bare_rng = base.clone();
+        let mut bare_gore = tr_core::gore::GorePool::new();
+        in_screen_dungeon_spawn(&s, &mut bare_rng, &mut bare_gore, &c, &w, None);
+        // Audible: the hit cue's pitch roll follows the gore loop.
+        let mut probe = bare_rng.clone();
+        probe.next_range(-10, 11);
+        let mut with_audio_rng = base.clone();
+        let mut with_audio_gore = tr_core::gore::GorePool::new();
+        let mut audio = crate::audio::Audio::new(None);
+        in_screen_dungeon_spawn(
+            &s,
+            &mut with_audio_rng,
+            &mut with_audio_gore,
+            &c,
+            &w,
+            Some(&mut audio),
+        );
+        assert_eq!(
+            with_audio_rng.peek(),
+            probe.peek(),
+            "pitch draw follows the gore loop"
+        );
+        assert_eq!(with_audio_rng.draws(), probe.draws());
+        assert_eq!(
+            with_audio_rng.draws(),
+            bare_rng.draws() + 1,
+            "one Next(-10, 11)"
+        );
+        assert_eq!(audio.played_count(), 1, "NPC_Hit_1 emitted");
+        assert_eq!(
+            with_audio_gore.slots().iter().filter(|g| g.active).count(),
+            bare_gore.slots().iter().filter(|g| g.active).count()
+        );
+        // Muted: the attenuation gate refuses before the pitch roll (no draw).
+        let mut muted = crate::audio::Audio::new(None);
+        let mut l = muted.listener();
+        l.sound_volume = 0.0;
+        muted.set_listener(l);
+        let mut r_muted = base.clone();
+        let mut g_muted = tr_core::gore::GorePool::new();
+        in_screen_dungeon_spawn(&s, &mut r_muted, &mut g_muted, &c, &w, Some(&mut muted));
+        assert_eq!(r_muted.peek(), bare_rng.peek(), "muted gate: no draw");
+        assert_eq!(r_muted.draws(), bare_rng.draws());
+        assert_eq!(muted.played_count(), 0);
+        // Unknown info piece: no NPC row, no cue and no draw.
+        let mut unknown = s;
+        unknown.info = 99999;
+        let mut r_unknown = base.clone();
+        let mut g_unknown = tr_core::gore::GorePool::new();
+        let mut audio3 = crate::audio::Audio::new(None);
+        in_screen_dungeon_spawn(
+            &unknown,
+            &mut r_unknown,
+            &mut g_unknown,
+            &c,
+            &w,
+            Some(&mut audio3),
+        );
+        assert_eq!(r_unknown.peek(), bare_rng.peek());
+        assert_eq!(audio3.played_count(), 0);
+        // Router threads the audio lane to the arm (`spawn_orchestra`).
+        let mut router_rng = base.clone();
+        let mut dust = DustPool::new();
+        let mut router_gore = tr_core::gore::GorePool::new();
+        let mut audio4 = crate::audio::Audio::new(None);
+        let players: &[Option<&crate::player::Player>] = &[];
+        spawn_orchestra(
+            orchestra_kind::IN_SCREEN_DUNGEON_SPAWN,
+            &s,
+            &mut router_rng,
+            [0, 0, 0],
+            &mut dust,
+            &mut router_gore,
+            &c,
+            &w,
+            players,
+            false,
+            0.0,
+            Some(&mut audio4),
+        );
+        assert_eq!(router_rng.peek(), probe.peek(), "router matches the audible arm");
+        assert_eq!(
+            audio4.played_count(),
+            1,
+            "router IN_SCREEN_DUNGEON_SPAWN plays the NPC hit sound"
+        );
     }
 }

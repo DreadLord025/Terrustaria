@@ -531,7 +531,7 @@ fn wyvern_fly_machine(
     // `:52812` — the head rotation: atan2(vy, vx) + PI/2 (the C#'s
     // `(float)Math.PI / 2f`, NOT the followers' 1.57f literal — the two
     // constants differ in the last ulp and stay distinct).
-    npc.rotation = npc.vy.atan2(npc.vx) + std::f32::consts::FRAC_PI_2;
+    npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 + std::f32::consts::FRAC_PI_2;
 }
 
 /// The shared three-arm accel steer (`NPC.cs:52723-52810`), verbatim —
@@ -697,7 +697,7 @@ pub fn wyvern_follower_step(
     let mut num49 = lcy - cy;
     // `:52489` — the follower rotation: atan2 + the 1.57f LITERAL (the
     // C# uses 1.57f here, Math.PI/2 on the head — distinct constants).
-    npc.rotation = num49.atan2(num48) + 1.57;
+    npc.rotation = (num49 as f64).atan2(num48 as f64) as f32 + 1.57;
     // `:52490-52518` — the spacing snap: num64 = 42 for 87-92
     // (`:52492-52495`), num63 = (dist - 42) / dist.
     let num62 = (num48 * num48 + num49 * num49).sqrt();
@@ -1235,7 +1235,8 @@ mod tests {
         // vy 0 == num49 0: no Y write; the cross-brakes need an opposing
         // sign — none fires.
         assert_eq!(n.vy, 0.0);
-        // The head rotation (`:52812`): atan2(0, 1.25) + PI/2.
+        // The head rotation (`:52812`): atan2(0, 1.25) + PI/2, widened to
+        // f64 before atan2 and rounded back to f32 like `(float)Math.Atan2`.
         assert_eq!(n.rotation, std::f32::consts::FRAC_PI_2);
     }
 
@@ -1307,6 +1308,35 @@ mod tests {
         wyvern_follower_step(&mut u, None, &w, &players, &c);
         assert_eq!(u.vx, 1.0 + 0.07);
         assert_eq!(u.rotation, std::f32::consts::FRAC_PI_2);
+    }
+
+    /// C0830 — head and follower rotations use `(float)Math.Atan2(f64)`
+    /// (`NPC.cs:52812`, `:52489`), not f32 `atan2f`.
+    #[test]
+    fn a5_c0830_rotation_uses_f64_atan2_rounded_to_f32() {
+        let src = include_str!("npc_ai_wyvern.rs");
+        assert!(src.contains(concat!(
+            "(npc.vy as f64).atan2(npc.vx as f64)",
+            " as f32 + std::f32::consts::FRAC_PI_2"
+        )));
+        assert!(src.contains(concat!(
+            "(num49 as f64).atan2(num48 as f64)",
+            " as f32 + 1.57"
+        )));
+        assert!(!src.contains(concat!("npc.vy.", "atan2(npc.vx)")));
+        assert!(!src.contains(concat!("num49.", "atan2(num48)")));
+        // Follower behavioural check on a non-axis delta: rotation equals
+        // the widened atan2 + 1.57f literal.
+        let w = air();
+        let players = [cand(2400.0, 400.0)];
+        let c = ctx();
+        let mut leader = head(1600.0, 400.0);
+        leader.x += 17.0; // delta (17, -100) → non-trivial atan2
+        let mut f = Npc::new(NpcKind::WyvernBody, 1600.0, 500.0, 1, 0.0);
+        f.ai[1] = 1.0;
+        wyvern_follower_step(&mut f, Some(&leader), &w, &players, &c);
+        let want = (-100.0f64).atan2(17.0f64) as f32 + 1.57f32;
+        assert_eq!(f.rotation, want);
     }
 
     /// The follower's step-sign sprite flip (`:52522-52532`): a step

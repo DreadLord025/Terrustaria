@@ -153,7 +153,7 @@
 
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
@@ -369,15 +369,16 @@ fn to_rotation_vector2(f: f32) -> (f32, f32) {
 }
 
 /// The target slot's candidate — the `npc_ai_style55.rs::target_of`
-/// fallback (the C# indexes `Main.player[this.target]`, 255 slots always
-/// exist; an unset/stale slot falls back to slot 0).
+/// fallback: the C# `Main.player[this.target]` has 256 slots, so an
+/// unset/stale/uncovered slot is the inactive stock dummy ([`NO_TARGET`])
+/// rather than slot 0, and a slice that does not cover the slot (including
+/// an empty slice) never indexes out of bounds.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
+    if npc.target >= 0 && npc.target < 255 {
+        players.get(npc.target as usize).unwrap_or(&NO_TARGET)
     } else {
-        0
-    };
-    &players[i]
+        &NO_TARGET
+    }
 }
 
 /// `Entity.Center` (`Entity.cs:50-55`) for a player candidate.
@@ -2163,5 +2164,25 @@ mod tests {
                 "state 4 spawns inside the 40x40 (cx-20, cy-20) box (seed {seed})"
             );
         }
+    }
+
+    /// C0823/C0824 — `target_of` must not index an empty `players` slice:
+    /// the C# `Main.player[target]` has 255 slots, so a missing slot maps
+    /// to the inactive stock dummy instead of panicking.
+    #[test]
+    fn a5_c0823_target_of_empty_players_returns_no_target() {
+        let n = drone(100.0, 100.0);
+        let p = target_of(&n, &[]);
+        assert!(!p.active, "empty slice yields the NO_TARGET dummy");
+        assert_eq!((p.x, p.y, p.width, p.height), (0.0, 0.0, 20, 42));
+        let c = cand(300.0, 200.0);
+        let only = [c];
+        let mut n2 = drone(100.0, 100.0);
+        n2.target = 0;
+        let p2 = target_of(&n2, &only);
+        assert_eq!((p2.x, p2.y), (c.x, c.y), "an in-range slot is returned");
+        n2.target = 5;
+        let p3 = target_of(&n2, &only);
+        assert!(!p3.active, "a stale out-of-range target falls back safely");
     }
 }

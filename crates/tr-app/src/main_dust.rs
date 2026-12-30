@@ -670,6 +670,7 @@ fn leinfors_color_head_rgb(
     social_ghost: bool,
     base_light: [f32; 3],
     held_kind: i32,
+    allow_emit: bool,
 ) -> [u8; 3] {
     let mut color = [0u8; 3];
     for i in 0..3 {
@@ -737,15 +738,15 @@ fn leinfors_color_head_rgb(
         g *= 0.9;
         b *= 0.9;
     }
-    if player.luck_state.stinky {
+    if player.luck_state.stinky && allow_emit {
         r *= 0.7;
         b *= 0.55;
     }
-    if player.slow_ogre_spit {
+    if player.slow_ogre_spit && allow_emit {
         r *= 0.6;
         b *= 0.45;
     }
-    if player.withered_armor {
+    if player.withered_armor && allow_emit {
         g *= 0.5;
         r *= 0.75;
     }
@@ -804,8 +805,14 @@ fn leinfors_color_head_rgb(
 /// - `velocity.X != 0 && backHairDraw && rand.Next(15) == 0` → 4x30 rect
 ///   14 px behind the facing side.
 /// Each spawn is `NewDust(rect.TopLeft(), w, h, 204, 0, 0, 150, default, 0.3)`
-/// then `fadeIn = 1`, `velocity *= 0.1`, `noLight = true` (`DustCache.Add` has
-/// no port; `shader` is a dropped Dust field, `tr_core::particles`).
+/// then `fadeIn = 1`, `velocity *= 0.1`, `noLight = true`, `shader =
+/// GetSecondaryShader(cLeinShampoo, drawPlayer)` (`DustCache.Add` has no
+/// port; the shader rides `Dust::shader` as the 3929 slot's dye item id).
+///
+/// C0760 — the caller's `FocusHelper.AllowPlayerToEmitEffects` (=
+/// `!stepper.drawn_this_update`) is threaded through
+/// [`leinfors_hair_feed_with_emit`]; [`leinfors_hair_feed`] keeps the
+/// pre-existing signature for the call sites that have not passed it yet.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn leinfors_hair_feed(
     player: &crate::player::Player,
@@ -818,6 +825,57 @@ pub(crate) fn leinfors_hair_feed(
     rng: &mut UnifiedRandom,
     pool: &mut DustPool,
     ctx: &SpawnCtx,
+) {
+    leinfors_hair_feed_with_emit(
+        player, held, armor, light, style, anim_time, world, rng, pool, ctx, true,
+    );
+}
+
+/// `Player.cLeinShampoo` (`Player.cs:2970`, `:9818-9821`) — the dye item kind
+/// of the LAST `UpdateItemDye` row holding accessory 3929: functional slots
+/// 3..10 (unlocked, non-hidden; 3929 is not a wing/934/4341/5126/4563/1987
+/// carve-out, so the hidden-functional early return `:9691-9700` applies),
+/// then vanity slots 13..20 (dye index slot − 10), matching `UpdateDyes`
+/// (`:9674-9681`). `0` = no dye / non-dye item.
+fn leinfors_shader_dye(player: &crate::player::Player) -> u16 {
+    let mut dye = 0u16;
+    for i in 3..10usize {
+        if !player.is_item_slot_unlocked_and_usable(i) || player.equipped[i] == 0 {
+            continue;
+        }
+        if player.hide_visible_accessory[i] {
+            continue;
+        }
+        if player.equipped[i] == 3929 {
+            dye = player.dye_slots[i];
+        }
+    }
+    for j in 13..20usize {
+        if !player.is_item_slot_unlocked_and_usable(j) || player.equipped[j] == 0 {
+            continue;
+        }
+        if player.equipped[j] == 3929 {
+            dye = player.dye_slots[j - 10];
+        }
+    }
+    dye
+}
+
+/// The `AllowPlayerToEmitEffects`-aware body of [`leinfors_hair_feed`]
+/// (`FocusHelper.cs:29`: `!WorldUpdateStepper.DrawnThisUpdate`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn leinfors_hair_feed_with_emit(
+    player: &crate::player::Player,
+    held: Option<(u16, f32, u16)>,
+    armor: crate::render::entities::ArmorKinds,
+    light: &tr_core::lighting::LightMap,
+    style: &tr_core::lighting::LightStyle,
+    anim_time: f32,
+    world: &World,
+    rng: &mut UnifiedRandom,
+    pool: &mut DustPool,
+    ctx: &SpawnCtx,
+    allow_emit: bool,
 ) {
     // `Player.leinforsHair` (`Player.cs:37317-37320`): only a VISIBLE 3929
     // sets it (`UpdateVisibleAccessory`).
@@ -904,7 +962,8 @@ pub(crate) fn leinfors_hair_feed(
     );
     let light_head = style.shade_plain(light.get(tx, ty_head), tx, ty_head, anim_time);
     let held_kind = held.map_or(0, |(kind, _, _)| kind as i32);
-    let color_head = leinfors_color_head_rgb(player, social_ghost, light_head, held_kind);
+    let color_head =
+        leinfors_color_head_rgb(player, social_ghost, light_head, held_kind, allow_emit);
     let lo = color_head[0].min(color_head[1]).min(color_head[2]) as f32 / 255.0;
     let hi = color_head[0].max(color_head[1]).max(color_head[2]) as f32 / 255.0;
     if (lo + hi) * 0.5 <= 0.2 {
@@ -932,6 +991,7 @@ pub(crate) fn leinfors_hair_feed(
             size.y as i32,
         )
     };
+    let shader_dye = leinfors_shader_dye(player);
     let spawn = |(pos, w, h): (Vec2, i32, i32),
                  rng: &mut UnifiedRandom,
                  pool: &mut DustPool| {
@@ -944,6 +1004,7 @@ pub(crate) fn leinfors_hair_feed(
         d.fade_in = 1.0; // `:406`
         d.velocity *= 0.1; // `:407`
         d.no_light = true; // `:408`
+        d.shader = shader_dye; // `:409`/`:419`/`:429` — `GetSecondaryShader(cLeinShampoo, player)`
     };
     // `:402-411` — the RNG draw is unconditional once the outer gate passes
     // (`rand.Next(20) == 0` then `!hatHair`).
@@ -1324,19 +1385,30 @@ fn retro_liquid_dust_pass(
     for i in num9..(num10 + 4) {
         for j in (num7 - 2)..(num8 + 2) {
             let Some(t) = world.tile(j, i).copied() else { continue };
-            // `:59211` — the liquid / solid / brightness pre-gate.
+            // `:59211` — the liquid / solid pre-gate short-circuits before any
+            // light sample (C# `liquid <= 0 || (nactive && solid && !solidTop)`).
+            if t.liquid == 0 {
+                continue;
+            }
             let nactive_solid = t.active()
                 && !t.inactive()
                 && tr_core::tiledata::TILE_SOLID.has(t.kind)
                 && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind);
-            let lit = {
-                let c = light.get(j, i);
-                brightness * (c[0] + c[1] + c[2]) / 3.0 > 0.0
-            };
-            if t.liquid == 0 || nactive_solid || !(lit || bg) {
+            if nactive_solid {
                 continue;
             }
-            let color = light_color_bytes(light, brightness, j, i);
+            // One `light.get` feeds both the brightness gate and the RGB
+            // bytes (`:59211-59215`, C# `Brightness` + `GetColor`).
+            let c = light.get(j, i);
+            let lit = brightness * (c[0] + c[1] + c[2]) / 3.0 > 0.0;
+            if !(lit || bg) {
+                continue;
+            }
+            let color = {
+                let num = brightness * 255.0;
+                let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
+                (byte(c[0]), byte(c[1]), byte(c[2]))
+            };
             let num11 = (256.0 - t.liquid as f32) / 32.0;
             let kind = t.liquid_kind();
             // `:59220-59261` — the per-cell style `num12`: lava/honey/shimmer
@@ -2677,12 +2749,12 @@ mod tests {
         // Base: 0.1 * 255 = 25 (Z 0.098 <= 0.2); 0.3 * 255 = 76 (Z 0.298).
         let dark = [0.1f32, 0.1, 0.1];
         let lit = [0.3f32, 0.3, 0.3];
-        assert_eq!(leinfors_color_head_rgb(&p, false, dark, 0), [25, 25, 25]);
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [76, 76, 76]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, dark, 0, true), [25, 25, 25]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0, true), [76, 76, 76]);
         // On Fire!: skinColor without lighting, even in the dark.
         p.on_fire = true;
         assert_eq!(
-            leinfors_color_head_rgb(&p, false, dark, 0),
+            leinfors_color_head_rgb(&p, false, dark, 0, true),
             [255, 255, 255],
             "onFire arm uses skinColor"
         );
@@ -2692,28 +2764,143 @@ mod tests {
         p.blind = true;
         p.no_items = true;
         p.ichor = true;
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [34, 39, 0]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0, true), [34, 39, 0]);
         p.blind = false;
         p.no_items = false;
         p.ichor = false;
         // socialGhost -> Color.Transparent (Z 0).
-        assert_eq!(leinfors_color_head_rgb(&p, true, lit, 0), [0, 0, 0]);
+        assert_eq!(leinfors_color_head_rgb(&p, true, lit, 0, true), [0, 0, 0]);
         // Shroomite stealth: 0.03^2 * 255 = 0.2295 -> 0 bytes; stealth 1.0
         // keeps the bytes.
         p.shroomite_stealth = true;
         p.stealth = 0.03;
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [0, 0, 0]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0, true), [0, 0, 0]);
         p.stealth = 1.0;
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [76, 76, 76]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0, true), [76, 76, 76]);
         p.shroomite_stealth = false;
         p.set_vortex = true;
         p.stealth = 0.03;
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [0, 0, 0]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0, true), [0, 0, 0]);
         p.set_vortex = false;
         // Held item 3106 (Psycho Knife) takes the heldItem stealth arm.
         p.stealth = 0.03;
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 3106), [0, 0, 0]);
-        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [76, 76, 76]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 3106, true), [0, 0, 0]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0, true), [76, 76, 76]);
+    }
+
+    /// C0760 — `PlayerDrawSet.cs:1337/1354/1432`: the stinky, slowOgreSpit
+    /// and witheredArmor colorHead multipliers are gated on
+    /// `FocusHelper.AllowPlayerToEmitEffects`; on a non-emitting frame the
+    /// base colour passes through unchanged (the `rgbToHsl(colorHead).Z >
+    /// 0.2` gate keeps its un-darkened lightness).
+    #[test]
+    fn a5_c0760_leinfors_color_head_gates_debuff_darkening_on_allow_emit() {
+        let (_, world, _) = rig();
+        let mut p = crate::player::Player::spawn(&world);
+        p.skin_color = [255, 255, 255];
+        let lit = [0.4f32, 0.4, 0.4]; // 0.4 * 255 = 102
+        let base = leinfors_color_head_rgb(&p, false, lit, 0, false);
+        assert_eq!(base, [102, 102, 102], "un-darkened base colour");
+        // Stinky: r*=0.7, b*=0.55.
+        p.luck_state.stinky = true;
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, lit, 0, true),
+            [71, 102, 56],
+            "stinky darkens when effects are allowed"
+        );
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, lit, 0, false),
+            base,
+            "stinky leaves colorHead undarkened on a non-emitting frame"
+        );
+        p.luck_state.stinky = false;
+        // SlowOgreSpit: r*=0.6, b*=0.45.
+        p.slow_ogre_spit = true;
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, lit, 0, true),
+            [61, 102, 45],
+            "slowOgreSpit darkens when effects are allowed"
+        );
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, lit, 0, false),
+            base,
+            "slowOgreSpit leaves colorHead undarkened on a non-emitting frame"
+        );
+        p.slow_ogre_spit = false;
+        // WitheredArmor: r*=0.75, g*=0.5.
+        p.withered_armor = true;
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, lit, 0, true),
+            [76, 51, 102],
+            "witheredArmor darkens when effects are allowed"
+        );
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, lit, 0, false),
+            base,
+            "witheredArmor leaves colorHead undarkened on a non-emitting frame"
+        );
+    }
+
+    /// C0761 — `PlayerDrawLayers.cs:409/419/429`: the type-204 hair dust
+    /// carries `GetSecondaryShader(cLeinShampoo, drawPlayer)`, i.e. the dye
+    /// item kind of the last visible 3929 row (`Player.cs:9818-9821`).
+    /// `leinfors_shader_dye` folds functional 3..10 (hidden skipped) then
+    /// vanity 13..20 (dye index slot − 10), and the feed writes it to
+    /// `Dust::shader` on every spawned dust.
+    #[test]
+    fn a5_c0761_leinfors_hair_dust_sets_secondary_dye_shader() {
+        let (_, world, ctx) = rig();
+        let mut p = crate::player::Player::spawn(&world);
+        p.x = 300.0;
+        p.y = 300.0;
+        p.hair = 1;
+        p.skin_color = [255, 255, 255];
+        p.equipped[4] = 3929;
+        p.dye_slots[4] = 1007; // Red Dye
+        assert_eq!(leinfors_shader_dye(&p), 1007, "functional 3929 slot dye");
+        p.hide_visible_accessory[4] = true;
+        assert_eq!(leinfors_shader_dye(&p), 0, "hidden functional 3929 skips its dye");
+        p.hide_visible_accessory[4] = false;
+        p.equipped[13] = 3929;
+        p.dye_slots[3] = 1015; // vanity slot 13 uses dye index 13 − 10 = 3
+        assert_eq!(leinfors_shader_dye(&p), 1015, "vanity slot 13 overrides later");
+
+        let light = tr_core::lighting::LightMap::compute(
+            &world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let style =
+            tr_core::lighting::LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let armor = [0u16; 3];
+        // Find the first deterministic seed whose feed spawns a type-204
+        // dust; its shader must be the 3929 dye item kind.
+        let mut found = None;
+        for seed in 0..500i32 {
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            leinfors_hair_feed(
+                &p,
+                None,
+                armor,
+                &light,
+                &style,
+                0.0,
+                &world,
+                &mut rng,
+                &mut pool,
+                &ctx,
+            );
+            let spawned = live(&pool);
+            if let Some(d) = spawned.iter().find(|d| d.dust_type == 204) {
+                found = Some(d.shader);
+                break;
+            }
+        }
+        assert_eq!(found, Some(1015), "spawned type-204 dust carries the 3929 dye shader");
     }
 
     /// The retro feed's rect machinery: a full liquid cell with a full cell
@@ -3268,6 +3455,33 @@ mod tests {
             draw_src.matches("style.brightness, *camera, screen").count(),
             2,
             "both retro feed call sites pass the view centre (A05-0112)"
+        );
+    }
+
+    /// C0759 / `Main.cs:59211-59215` — the retro liquid pass short-circuits
+    /// the liquid/solid gates before sampling light and reads `light.get`
+    /// once per passing cell (no unconditional pre-sample, no `light_color_bytes`
+    /// second read).
+    #[test]
+    fn a5_c0759_retro_liquid_pass_samples_light_once_after_gates() {
+        let src = include_str!("main_dust.rs").replace("\r\n", "\n");
+        let start = src.find("fn retro_liquid_dust_pass(").expect("pass fn");
+        let end = start + src[start..].find("\n}\n").expect("fn end");
+        let body = &src[start..end];
+        let liquid_gate = body.find("if t.liquid == 0").expect("liquid gate");
+        let light_get = body.find("let c = light.get(j, i);").expect("light sample");
+        assert!(
+            liquid_gate < light_get,
+            "the liquid gate must precede the light sample"
+        );
+        assert_eq!(
+            body.matches("light.get(j, i)").count(),
+            1,
+            "one light sample per passing cell"
+        );
+        assert!(
+            !body.contains("light_color_bytes(light, brightness, j, i)"),
+            "no second light sample for the RGB bytes"
         );
     }
 }

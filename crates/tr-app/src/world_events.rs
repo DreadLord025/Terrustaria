@@ -852,7 +852,9 @@ fn mystic_scan_overworld(world: &tr_core::World, ev: &mut WorldEvents) {
 }
 
 /// `MysticLogFairiesEvent.StartWorld` (`:26-32`, `WorldGen.cs:3259`'s
-/// `OnWorldLoad` hook): the load-time overworld scan (`netMode != 1`).
+/// `OnWorldLoad` hook): the load-time overworld scan. C# gates it on
+/// `Main.netMode != 1` (`:28`), so callers must skip it on a client
+/// (C1006: caller-side `is_client` gate pending in `app/mod.rs`).
 pub(crate) fn start_world_mystic_log(world: &tr_core::World, ev: &mut WorldEvents) {
     mystic_scan_overworld(world, ev);
 }
@@ -867,6 +869,9 @@ pub(crate) fn start_night_mystic_log(world: &tr_core::World, ev: &mut WorldEvent
 
 /// `MysticLogFairiesEvent.FallenLogDestroyed` (`:127-133`,
 /// `WorldGen.cs:50370-50373`): a broken 488 triggers the overworld rescan.
+/// C# gates it on `Main.netMode != 1` (`:129`), so callers must skip it on a
+/// client (C1006: caller-side `is_client` gate pending in
+/// `world_sim/editing.rs`).
 pub(crate) fn fallen_log_destroyed(world: &tr_core::World, ev: &mut WorldEvents) {
     mystic_scan_overworld(world, ev);
 }

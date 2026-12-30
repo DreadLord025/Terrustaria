@@ -377,7 +377,11 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
 /// `Item.cs:1206-1362`): the negative legacy-id switch is non-linear —
 /// `-1..=-18` map 3521..3504, `-19..=-24` map 3764..3769, `-25..=-48` map
 /// 3503..3480 (the same table `tile_entities::net_defaults_kind` carries).
-/// Any other negative matches no case and stays the fresh default type 0; a
+/// Any other negative matches no case and leaves the fresh `new Item()` (type
+/// 0, `maxStack == 0`), so `FixAgainstExploit` clamps the loaded stack to 0:
+/// air. The codec keeps the raw negative marker (`kind < 0`) for that case so
+/// the app's `slot_from_wld` (`crates/tr-app/src/chest.rs`) folds the slot to
+/// `EMPTY_SLOT` instead of keeping a phantom type-0 stack (C1106). A
 /// non-negative id at or past `ItemID.Count` is folded to 0 by `SetDefaults`
 /// (`Item.cs:40861-40864`).
 fn net_defaults_kind(kind: i32) -> i32 {
@@ -394,7 +398,9 @@ fn net_defaults_kind(kind: i32) -> i32 {
         if (1..=48).contains(&idx) {
             NEGATIVE[(idx - 1) as usize]
         } else {
-            0
+            // Unmatched negative: keep the marker (`< 0`) so `slot_from_wld`
+            // treats it like the fresh `new Item()` (maxStack 0 → air).
+            kind
         }
     } else if kind >= ITEM_COUNT {
         0
@@ -419,7 +425,9 @@ fn read_slot(r: &mut Reader) -> Option<WldChestSlot> {
         return Some(WldChestSlot {
             stack,
             kind,
-            prefix: if kind == 0 { 0 } else { stored_prefix },
+            // A negative marker is the unmatched-negative fresh type-0 item
+            // (`maxStack == 0`): `Item.Prefix` leaves 0.
+            prefix: if kind <= 0 { 0 } else { stored_prefix },
         });
     }
     if stack < 0 {
@@ -428,7 +436,7 @@ fn read_slot(r: &mut Reader) -> Option<WldChestSlot> {
         return Some(WldChestSlot {
             stack: 1,
             kind,
-            prefix: if kind == 0 { 0 } else { stored_prefix },
+            prefix: if kind <= 0 { 0 } else { stored_prefix },
         });
     }
     Some(WldChestSlot::default()) // bare `i16 0` — air (or a banned item)
@@ -825,9 +833,10 @@ mod tests {
     /// c3200 (a20-103/a20-104, `WorldFile.cs:2791-2801`, `Item.cs:1206-1362`,
     /// `Item.cs:40861-40864`): the read materialises the item type like
     /// `item.netDefaults` — legacy negative ids -1..-48 map to their real
-    /// items, a type at/past `ItemID.Count` (or an unmatched negative) folds
-    /// to type 0 with the loaded stack kept, and a type-0 slot cannot carry a
-    /// prefix (`Item.Prefix(byte)` returns false on `CanHavePrefixes`).
+    /// items, a type at/past `ItemID.Count` folds to type 0 with the loaded
+    /// stack kept, an unmatched negative keeps its `< 0` marker for the app's
+    /// air fold (C1106), and a type-0 slot cannot carry a prefix
+    /// (`Item.Prefix(byte)` returns false on `CanHavePrefixes`).
     #[test]
     fn c3200_chest_slot_types_materialize_like_net_defaults() {
         let mut b = Vec::new();
@@ -848,7 +857,8 @@ mod tests {
         b.extend_from_slice(&3i16.to_le_bytes());
         b.extend_from_slice(&ITEM_COUNT.to_le_bytes());
         b.push(9);
-        // slot 3: stack 4, type -49 (no netDefaults case) -> type 0, prefix 0
+        // slot 3: stack 4, type -49 (no netDefaults case) keeps the negative
+        // marker; the app's `slot_from_wld` folds it to air (C1106).
         b.extend_from_slice(&4i16.to_le_bytes());
         b.extend_from_slice(&(-49i32).to_le_bytes());
         b.push(7);
@@ -867,10 +877,50 @@ mod tests {
         );
         assert_eq!(
             s[3],
-            slot(0, 4, 0),
-            "an unmatched negative stays type 0 with the stack kept"
+            slot(-49, 4, 0),
+            "an unmatched negative keeps its marker and drops the prefix"
         );
         assert_eq!(s[4], WldChestSlot::default(), "the bare air slot");
+    }
+
+    /// C1106 — `Item.netDefaults` (`Item.cs:1206-1362`) has no default arm for
+    /// an unknown negative id, so a fresh `new Item()` keeps `maxStack == 0`
+    /// and `FixAgainstExploit` (`:41687-41690`) clamps the stack to 0 (air).
+    /// The codec must keep the negative marker (`kind < 0`) for `slot_from_wld`
+    /// to fold it to `EMPTY_SLOT`, not normalize it to type 0 with a stack.
+    #[test]
+    fn a5_c1106_unmatched_negative_item_keeps_marker_for_air() {
+        let mut b = Vec::new();
+        b.extend_from_slice(&1i16.to_le_bytes());
+        b.extend_from_slice(&10i32.to_le_bytes());
+        b.extend_from_slice(&18i32.to_le_bytes());
+        b.extend(cs_string(""));
+        b.extend_from_slice(&4i32.to_le_bytes()); // maxItems
+        // slot 0: positive stack, unknown negative -49, prefix 7 dropped.
+        b.extend_from_slice(&4i16.to_le_bytes());
+        b.extend_from_slice(&(-49i32).to_le_bytes());
+        b.push(7);
+        // slot 1: legacy negative stack, i32::MIN (outside the i16 switch).
+        b.extend_from_slice(&(-5i16).to_le_bytes());
+        b.extend_from_slice(&i32::MIN.to_le_bytes());
+        b.push(3);
+        // slot 2: mapped legacy id -1 still resolves to 3521.
+        b.extend_from_slice(&2i16.to_le_bytes());
+        b.extend_from_slice(&(-1i32).to_le_bytes());
+        b.push(0);
+        // slot 3: bare air.
+        b.extend_from_slice(&0i16.to_le_bytes());
+        let mut r = Reader::new(&b);
+        let back = read(&mut r, VER).expect("reads");
+        assert_eq!(r.pos(), b.len(), "every record is consumed");
+        let s = &back[0].slots;
+        assert_eq!(s[0], slot(-49, 4, 0), "unknown negative keeps marker, prefix 0");
+        assert_eq!(s[1], slot(i32::MIN, 1, 0), "legacy negative stack keeps marker");
+        assert_eq!(s[2], slot(3521, 2, 0), "known legacy id still maps");
+        assert!(
+            s[0].kind < 0 && s[1].kind < 0,
+            "slot_from_wld's `rec.kind < 0` arm must see the marker"
+        );
     }
 
     #[test]

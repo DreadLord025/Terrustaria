@@ -97,7 +97,10 @@ pub(crate) fn do_error_world_get_random_block(
     rng: &mut super::Rng,
 ) -> u16 {
     let mut num = rng.range(0, crate::tiledata::TILE_COUNT as i32);
-    while !TILE_SOLID.has(num as u16)
+    // `:1075` — `Main.tileSolid[num]` is the LIVE table: Reset cleared 659
+    // and the settle/smooth windows cleared 484/481-483/190/192/162/...
+    // (`A06-0015`), so the live-false kinds are re-rolled here too.
+    while !world.tile_solid_live(num as u16)
         || TILE_SOLID_TOP.has(num as u16)
         || frame_important(world, num as u16)
         || super::dungeon_features::is_dungeon_tile(num as u16)
@@ -146,12 +149,15 @@ fn set_flag(t: &mut crate::tile::Tile, flag: u8, on: bool) {
 
 /// The error-world shuffle's cell gate — `!tileSolid || tileSolidTop ||
 /// frameImportant` (the re-roll condition, `WorldGen.cs:1098`), plus the
-/// per-loop extra terms the callers add.
+/// per-loop extra terms the callers add. `Main.tileSolid` is the LIVE table
+/// `A06-0015` (`tile_solid_live`: 659 cleared by Reset `:11511`, 481-483 /
+/// 190-192 / 484 / 162 cleared by the SmoothWorld/Gems tails `:16709`/
+/// `:16303`); the shuffle runs at the LifeCrystals head (`:16865-16867`).
 fn shuffle_rejects(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind) || frame_important(world, t.kind)
+    !world.tile_solid_live(t.kind) || TILE_SOLID_TOP.has(t.kind) || frame_important(world, t.kind)
 }
 
 /// `SecretSeed.DoErrorWorldShuffleBlocks` (`WorldGen.cs:1082-1269`) - the
@@ -756,15 +762,16 @@ fn any_hurting_tiles(
 }
 
 /// `Main.tileSolid || (Main.tileSolidTop && frameY == 0)` — the `Collision.TileCollision`
-/// per-tile gate (active, not actuated; leaf 192 is solid at runtime).
-fn tc_solid(t: &Tile) -> bool {
+/// per-tile gate (active, not actuated; leaf 192 is solid at runtime). A5
+/// C1139: the solid term reads the live `Main.tileSolid` (`Collision.cs:2330`).
+fn tc_solid(world: &World, t: &Tile) -> bool {
     if !t.active() || t.inactive() {
         return false;
     }
     if (t.kind as usize) >= crate::tiledata::TILE_COUNT {
         return false;
     }
-    TILE_SOLID.has(t.kind) || (TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
+    world.tile_solid_live(t.kind) || (TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
 }
 
 /// `Collision.TileCollision` (`Collision.cs:2299-2460`) with `gravDir = 1`,
@@ -791,7 +798,7 @@ fn teleport_tile_collision(world: &World, pos: [f32; 2], vel: [f32; 2], width: f
     for i in cx0..cx1 {
         for j in cy0..cy1 {
             let Some(t) = world.tile(i, j) else { continue };
-            if !tc_solid(t) {
+            if !tc_solid(world, t) {
                 continue;
             }
             let rx = i as f32 * 16.0;
@@ -2095,6 +2102,38 @@ mod tests {
         assert!(teleport_check_no_invalid_tiles(&w, 50, 50, &[60], 1));
     }
 
+    /// A5 C1139 (`Collision.cs:2330`): the teleport-spot probe's per-tile
+    /// solid gate reads the live `Main.tileSolid` — at the FinalCleanup tail
+    /// 481-483/484/659 are live-false while the boot `TILE_SOLID` keeps them
+    /// solid.
+    #[test]
+    fn a5_c1139_tc_solid_reads_live_tile_solid() {
+        let mut w = World::new("tc".into(), 96, 96);
+        let idx = w.index(20, 20);
+        for kind in [481u16, 484, 659] {
+            w.tiles[idx] = Tile {
+                kind,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+            assert!(TILE_SOLID.has(kind));
+            assert!(tc_solid(&w, &w.tiles[idx]), "boot-solid {kind} blocks");
+        }
+        w.tile_solid_481 = false;
+        w.tile_solid_484 = false;
+        w.tile_solid_659 = false;
+        for kind in [481u16, 484, 659] {
+            w.tiles[idx].kind = kind;
+            assert!(
+                !tc_solid(&w, &w.tiles[idx]),
+                "live-false {kind} must not block the teleport probe"
+            );
+        }
+        // Plain stone stays solid regardless of the live slots.
+        w.tiles[idx].kind = 1;
+        assert!(tc_solid(&w, &w.tiles[idx]));
+    }
+
     /// A06-0058 / `Collision.cs:2388-2391`: `TileCollision` with
     /// `fallThrough = false` blocks the down branch on an active solid-top
     /// tile (`frameY == 0`), while the left branch still ignores solid-top.
@@ -2154,5 +2193,37 @@ mod tests {
         assert_eq!(ra, rb);
         assert!(a.tiles == b.tiles);
         assert!(a.tiles.iter().filter(|t| t.active() && t.kind == 4).count() > 0);
+    }
+
+    /// A5 C0665 — `DoErrorWorldShuffleBlocks`' re-roll gate and
+    /// `DoErrorWorldGetRandomBlock` read the LIVE `Main.tileSolid`
+    /// (`WorldGen.cs:1075,1098,1114,1121,1161,1183,1222`): at the LifeCrystals
+    /// head 659 (Reset `:11511`) and 481-483/190/192/484 (SmoothWorld/Gems
+    /// tails `:16709`/`:16707-16708`/`:16303`) are live-false while the boot
+    /// `TILE_SOLID` keeps them solid.
+    #[test]
+    fn a5_c0665_error_world_shuffle_reads_live_tile_solid() {
+        let mut w = World::new("ew".into(), 64, 64);
+        assert!(TILE_SOLID.has(659) && TILE_SOLID.has(481) && TILE_SOLID.has(190));
+        for (x, kind) in [(5, 659u16), (6, 481), (7, 190)] {
+            w.tile_mut(x, 5).unwrap().kind = kind;
+            assert!(!shuffle_rejects(&w, x, 5), "boot-solid admits {kind}");
+        }
+        w.tile_solid_659 = false;
+        w.tile_solid_481 = false;
+        w.tile_solid_190 = false;
+        assert!(shuffle_rejects(&w, 5, 5), "live-false 659 re-rolls");
+        assert!(shuffle_rejects(&w, 6, 5), "live-false 481 re-rolls");
+        assert!(shuffle_rejects(&w, 7, 5), "live-false 190 re-rolls");
+        w.tile_solid_659 = true;
+        assert!(!shuffle_rejects(&w, 5, 5), "restored 659 is admitted");
+        // The random-block sampler never returns a live-false kind.
+        w.tile_solid_659 = false;
+        let mut rng = super::super::Rng::from_seed(9);
+        for _ in 0..200 {
+            let k = do_error_world_get_random_block(&w, &mut rng);
+            assert!(w.tile_solid_live(k), "live-false {k} was sampled");
+            assert!(!matches!(k, 190 | 481..=483 | 659), "live-false {k} was sampled");
+        }
     }
 }

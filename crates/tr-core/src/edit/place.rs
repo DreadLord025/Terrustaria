@@ -107,18 +107,33 @@ pub fn place_tile_with_entities(
     rng: &mut UnifiedRandom,
     forced: bool,
 ) -> bool {
-    place_tile_with_entities_collect(world, x, y, kind, entity_free, rng, &mut Vec::new(), forced)
+    place_tile_with_entities_collect(
+        world,
+        x,
+        y,
+        kind,
+        0,
+        entity_free,
+        rng,
+        &mut Vec::new(),
+        forced,
+    )
 }
 
 /// [`place_tile_with_entities`] with the caller's kill collector: the
 /// `SquareTileFrame` tail `CheckTorch` removals (`WorldGen.cs:87772`
 /// `KillTile(x, y)`) ride back as `ObjectDrop` records so the torch item
-/// still spawns (the `edit/kill.rs:604-612` contract).
+/// still spawns (the `edit/kill.rs:604-612` contract). `style` is the
+/// `WorldGen.PlaceTile(..., style)` placement style (0 on the legacy
+/// [`place_tile`]/[`place_tile_with_entities`] wrappers, the item/packet
+/// style on [`place_legacy_tile`]).
+#[allow(clippy::too_many_arguments)]
 fn place_tile_with_entities_collect(
     world: &mut World,
     x: i32,
     y: i32,
     kind: u16,
+    style: i32,
     entity_free: bool,
     rng: &mut UnifiedRandom,
     kills: &mut Vec<super::TileKill>,
@@ -139,7 +154,7 @@ fn place_tile_with_entities_collect(
     // support gate and frameY 0; the dev `TR_PLACE` hook and the liquid-merge
     // caller now judge a torch the same way vanilla does.
     if kind == 4 {
-        return place_torch_collect(world, x, y, 0, kills);
+        return place_torch_collect(world, x, y, style, kills);
     }
     let Some(t) = world.tile(x, y).copied() else {
         return false;
@@ -474,12 +489,12 @@ fn place_tile_with_entities_collect(
         return placed;
     }
     // `:60277-60287` — the crystal shard (129): the multi-directional anchor
-    // gate + style column (style 0 on the legacy wrapper).
+    // gate + style column.
     if num == 129 {
-        return place_crystal_shard(world, x, y, 0, kills);
+        return place_crystal_shard(world, x, y, style, kills);
     }
     // `:60288-60299` — the exposed-gems arm (178): the multi-directional
-    // anchor gate, then `frameY = genRand.Next(3) * 18`.
+    // anchor gate, `frameX = style * 18`, then `frameY = genRand.Next(3) * 18`.
     if num == 178 {
         world.tiles[i] = tile;
         let placed = if check_and_adjust_multi_directional_tile(world, x, y).is_some() {
@@ -487,7 +502,7 @@ fn place_tile_with_entities_collect(
             let cell = &mut world.tiles[i];
             cell.kind = num;
             cell.flags |= crate::tile::FLAG_ACTIVE;
-            cell.frame_x = 0;
+            cell.frame_x = (style * 18) as i16;
             cell.frame_y = fy;
             // A06-0078 / `WorldGen.cs:60296` — the arm's own SquareTileFrame;
             // the common tail (`:60857`) then runs the second 3x3 pass.
@@ -521,7 +536,7 @@ fn place_tile_with_entities_collect(
             let cell = &mut world.tiles[i];
             cell.kind = num;
             cell.flags |= crate::tile::FLAG_ACTIVE;
-            cell.frame_x = 0;
+            cell.frame_x = (style * 18) as i16;
             cell.frame_y = fy;
             square_tile_frame_into(world, x, y, kills);
         }
@@ -535,7 +550,7 @@ fn place_tile_with_entities_collect(
             let cell = &mut world.tiles[i];
             cell.kind = num;
             cell.flags |= crate::tile::FLAG_ACTIVE;
-            cell.frame_x = 0;
+            cell.frame_x = (style * 18) as i16;
             cell.frame_y = fy;
             square_tile_frame_into(world, x, y, kills);
         }
@@ -550,7 +565,7 @@ fn place_tile_with_entities_collect(
     }
     // `:60347-60352` — the trap arm (137).
     if num == 137 {
-        return place_trap(world, x, y, 0, forced, entity_free, kills);
+        return place_trap(world, x, y, style, forced, entity_free, kills);
     }
     // `:60353-60372` / `:60374-60393` — the hanging-decor arms 136/442: a
     // supported side or floor writes the tile; 136 additionally accepts a
@@ -578,16 +593,16 @@ fn place_tile_with_entities_collect(
     // (style 0) reuse the same helpers as the item dispatcher instead of the
     // plain default write.
     if num == 227 {
-        return place_dye_item(world, x, y, 0, kills);
+        return place_dye_item(world, x, y, style, kills);
     }
     if num == 19 {
-        return place_platform(world, x, y, 0, forced, entity_free, kills);
+        return place_platform(world, x, y, style, forced, entity_free, kills);
     }
     if num == 380 {
-        return place_planter_box(world, x, y, 0, forced, entity_free, kills);
+        return place_planter_box(world, x, y, style, forced, entity_free, kills);
     }
     if num == 314 {
-        return place_track(world, x, y, 0, kills);
+        return place_track(world, x, y, style, kills);
     }
     // `:60228-60231` — lily pad (518): `PlaceLilyPad(i, j)`.
     if num == 518 {
@@ -663,7 +678,7 @@ fn place_tile_with_entities_collect(
         return finish_legacy_arm_tail(world, x, y, prev, kills);
     }
     // `:60509-60519` — the 149 multi-directional arm: the anchor gate, then
-    // `frameX = 18 * style` (style 0 on the legacy wrapper), active + type.
+    // `frameX = 18 * style`, active + type.
     if num == 149 {
         let Some(prev) = legacy_pre_clear(world, x, y, 149) else {
             return false;
@@ -673,7 +688,7 @@ fn place_tile_with_entities_collect(
             let cell = &mut world.tiles[idx];
             cell.flags |= crate::tile::FLAG_ACTIVE;
             cell.kind = 149;
-            cell.frame_x = 0;
+            cell.frame_x = (18 * style) as i16;
             ensure_frame_important(world, 149);
         }
         return finish_legacy_arm_tail(world, x, y, prev, kills);
@@ -694,7 +709,7 @@ fn place_tile_with_entities_collect(
     // runtime-ported reserve the cell instead of silently taking the
     // single-tile default write below. The common tail (`:60852-60859`) runs
     // on the cell state the arm left.
-    if legacy_furniture_arm(world, x, y, num, rng, &tile) {
+    if legacy_furniture_arm(world, x, y, num, style, rng, &tile) {
         let placed = world.tiles[i].active();
         if placed || world.tiles[i] != t {
             touch(world, x, y);
@@ -1633,7 +1648,9 @@ fn place_legacy_tile(
         return finish_legacy_arm_tail(world, x, y, prev, kills);
     }
     // Legacy single-tile route (`WorldGen.PlaceTile`).
-    place_tile_with_entities_collect(world, x, y, kind, entity_free, rng, kills, forced)
+    place_tile_with_entities_collect(
+        world, x, y, kind, style, entity_free, rng, kills, forced,
+    )
 }
 
 /// `WorldGen.SquareTileFrame(x, y)` (`WorldGen.cs:81694-81705`, default
@@ -1814,14 +1831,18 @@ fn finish_legacy_arm_tail(
 /// sunflower, `55`/`425`/`510`/`511` signs, `209` cannon) reserve the cleared
 /// cell (the `:60070-60079` pre-Clear the C# mutated before the arm) rather
 /// than silently falling into the single-tile default write; `85`/`376`/`457`
-/// ride `Place2x2Horizontal`. `style` is the direct-wrapper `0`.
-/// `true` = the kind is an arm (handled or reserved); `false` = the generic
-/// default write owns it. The caller runs the `:60852-60859` common tail.
+/// ride `Place2x2Horizontal`. `style` is the `WorldGen.PlaceTile` placement
+/// style, forwarded to the arms C# passes it to (and `0` to the fixed/zero
+/// arms). `true` = the kind is an arm (handled or reserved); `false` = the
+/// generic default write owns it. The caller runs the `:60852-60859` common
+/// tail.
+#[allow(clippy::too_many_arguments)]
 fn legacy_furniture_arm(
     world: &mut World,
     x: i32,
     y: i32,
     kind: u16,
+    style: i32,
     rng: &mut UnifiedRandom,
     cleared: &Tile,
 ) -> bool {
@@ -1830,17 +1851,19 @@ fn legacy_furniture_arm(
     world.tiles[i] = *cleared;
     match kind {
         // `:60319-60322` `PlaceObject(i, j, 485, mute, style)` (plr -1 →
-        // direction -1, random -1; forceStyle = the wrapper style 0).
+        // direction -1, random -1).
         485 => {
-            let _ = place_object_with_landed_rng(world, x, y, 485, 0, -1, -1, rng);
+            let _ = place_object_with_landed_rng(world, x, y, 485, style, -1, -1, rng);
         }
         // `:60327-60330` `Place2x2Style(..., 254, style)`; `:60796-60797` 96.
-        254 | 96 => ph::place_2x2_style(world, x, y, kind, 0),
-        // `:60331-60342` `Place2x2(..., 0)` (335/564/594 and the 2x2 list); the
-        // `:60781-60795` default-switch list `Place2x2(..., style)`.
+        254 | 96 => ph::place_2x2_style(world, x, y, kind, style),
+        // `:60331-60342` `Place2x2(..., 0)` (335/564/594 and the 2x2 list).
         335 | 564 | 594 | 654 | 319 | 132 | 484 | 138 | 664 | 711 | 712 | 142 | 143 | 282
-        | 288..=295 | 316..=318 | 713..=716 | 411 | 94 | 95 | 97 | 98 | 99 | 100 | 125 | 126
-        | 172 | 173 | 287 | 751 | 752 => ph::place_2x2(world, x, y, kind, 0),
+        | 288..=295 | 316..=318 | 713..=716 | 411 => ph::place_2x2(world, x, y, kind, 0),
+        // `:60781-60795` default-switch list `Place2x2(..., style)`.
+        94 | 95 | 97 | 98 | 99 | 100 | 125 | 126 | 172 | 173 | 287 | 751 | 752 => {
+            ph::place_2x2(world, x, y, kind, style)
+        }
         // `:60481-60484` `Place6x3`.
         275..=281 | 296 | 297 | 309 | 358 | 359 | 413 | 414 | 542 => {
             ph::place_6x3(world, x, y, kind)
@@ -1848,54 +1871,54 @@ fn legacy_furniture_arm(
         // `:60485-60488` `Place3x2(i, j, num)` (no style).
         237 | 244 | 285 | 286 | 298 | 299 | 310 | 339 | 538 | 361..=364 | 532 | 533 | 486
         | 488 | 544 | 582 | 619 | 629 => ph::place_3x2(world, x, y, kind, 0),
-        // `:60489-60498` `PlaceMan` / `PlaceWoman` (dir = style 0).
-        128 => ph::place_man(world, x, y, 0),
-        269 => ph::place_woman(world, x, y, 0),
+        // `:60489-60498` `PlaceMan` / `PlaceWoman` (style column).
+        128 => ph::place_man(world, x, y, style),
+        269 => ph::place_woman(world, x, y, style),
         // `:60499-60508` `Place3x3Wall(i, j, 334, style == -1 ? 1 : 0)`.
-        334 => ph::place_3x3_wall(world, x, y, 334, 0),
+        334 => ph::place_3x3_wall(world, x, y, 334, if style == -1 { 1 } else { 0 }),
         // `:60530-60534` `Place3x1`.
         235 => ph::place_3x1(world, x, y, 235, 0),
         // `:60535-60558` `Place3x3Wall` 240/440, `Place2x3Wall` /
         // `Place3x2Wall` / `Place4x3Wall` / `Place6x4Wall`.
-        240 | 440 => ph::place_3x3_wall(world, x, y, kind, 0),
-        245 => ph::place_2x3_wall(world, x, y, 245, 0),
-        246 => ph::place_3x2_wall(world, x, y, 246, 0),
-        241 => ph::place_4x3_wall(world, x, y, 241, 0),
-        242 => ph::place_6x4_wall(world, x, y, 242, 0),
+        240 | 440 => ph::place_3x3_wall(world, x, y, kind, style),
+        245 => ph::place_2x3_wall(world, x, y, 245, style),
+        246 => ph::place_3x2_wall(world, x, y, 246, style),
+        241 => ph::place_4x3_wall(world, x, y, 241, style),
+        242 => ph::place_6x4_wall(world, x, y, 242, style),
         // `:60559-60563` `PlaceChand`.
-        34 => crate::worldgen::dungeon_features::place_chand(world, x, y, 34, 0),
+        34 => crate::worldgen::dungeon_features::place_chand(world, x, y, 34, style),
         // `:60564-60568` `Place3x3`.
         106 | 212 | 219 | 220 | 228 | 231 | 243 | 247 | 283 | 300..=308 | 354 | 355 | 491
-        | 642 | 733 | 753 => ph::place_3x3(world, x, y, kind, 0),
+        | 642 | 733 | 753 => ph::place_3x3(world, x, y, kind, style),
         // `:60525-60529` `PlaceTight(i, j)`.
         165 => crate::worldgen::place_tight(world, rng, x, y, false),
         // `:60705-60709` `TileID.Sets.BasicChest[num]` → `PlaceChest(..., false, style)`.
         21 | 467 => {
-            let _ = place_chest(world, x, y, kind, 0);
+            let _ = place_chest(world, x, y, kind, style);
         }
         // `:60713-60716` `PlaceBanner`.
-        91 => crate::worldgen::dungeon_features::place_banner(world, x, y, 91, 0),
+        91 => crate::worldgen::dungeon_features::place_banner(world, x, y, 91, style),
         // `:60717-60725` `PlaceLogicTiles`.
         419 | 420 | 423 | 424 | 429 | 445 => {
-            ph::place_logic_tiles(world, x, y, kind as i32, 0)
+            ph::place_logic_tiles(world, x, y, kind as i32, style)
         }
         // `:60726-60737` `Place1x1`.
         36 | 135 | 141 | 144 | 210 | 239 | 324 | 476 | 494 => {
-            ph::place_1x1_runtime(world, rng, x, y, kind as i32, 0)
+            ph::place_1x1_runtime(world, rng, x, y, kind as i32, style)
         }
         // `:60738-60748` `Place3x4` / `Place5x4`.
-        101 | 102 | 463 => ph::place_3x4(world, x, y, kind, 0),
-        464 | 466 => ph::place_5x4(world, x, y, kind, 0),
+        101 | 102 | 463 => ph::place_3x4(world, x, y, kind, style),
+        464 | 466 => ph::place_5x4(world, x, y, kind, style),
         // `:60757-60762` `Place1x2Top`.
         42 | 270 | 271 => {
-            crate::worldgen::dungeon_features::place_1x2_top(world, x, y, kind, 0)
+            crate::worldgen::dungeon_features::place_1x2_top(world, x, y, kind, style)
         }
         // `:60774-60777` `Main.tileAlch` → `PlaceAlch` (`:45818-45917`).
         82..=84 => {
-            let _ = place_alch(world, x, y, 0);
+            let _ = place_alch(world, x, y, style);
         }
         // `:60799-60809` `Place4x2` (plr -1 → direction 1).
-        79 | 90 => ph::place_4x2(world, x, y, kind, 1, 0),
+        79 | 90 => ph::place_4x2(world, x, y, kind, 1, style),
         // `:60601-60609` `PlaceJunglePlant` (236/702 roll `Next(3)`, 238 fixed 0).
         236 | 238 | 702 => {
             if kind == 238 {
@@ -1916,11 +1939,11 @@ fn legacy_furniture_arm(
         }
         // `:60570-60698` switch arms: `PlaceOnTable1x1` (13/33/49/50/78/174/372/646).
         13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 => {
-            ph::place_on_table_1x1_runtime(world, rng, x, y, kind as i32, 0)
+            ph::place_on_table_1x1_runtime(world, rng, x, y, kind as i32, style)
         }
         // `:60584-60600` + `:60676-60681` `Place3x2(..., style)`.
         14 | 26 | 86..=89 | 114 | 186 | 187 | 215 | 217 | 218 | 377 | 469 | 17 | 77 | 133 => {
-            ph::place_3x2(world, x, y, kind, 0)
+            ph::place_3x2(world, x, y, kind, style)
         }
         // `:60610-60623` 20: `Place1x2` only over the listed soils.
         20 => {
@@ -1932,25 +1955,25 @@ fn legacy_furniture_arm(
                     )
             });
             if below_ok {
-                ph::place_1x2_runtime(world, rng, x, y, 20, 0);
+                ph::place_1x2_runtime(world, rng, x, y, 20, style);
             }
         }
         // `:60624-60638` `Place1x2`.
-        15 | 216 | 338 | 390 => ph::place_1x2_runtime(world, rng, x, y, kind, 0),
+        15 | 216 | 338 | 390 => ph::place_1x2_runtime(world, rng, x, y, kind, style),
         // `:60647-60655` `Place2x1`.
-        16 | 18 | 29 | 103 | 134 | 462 => ph::place_2x1(world, x, y, kind, 0),
+        16 | 18 | 29 | 103 | 134 | 462 => ph::place_2x1(world, x, y, kind, style),
         // `:60656-60661` `Place1xX`.
-        92 | 93 | 453 => ph::place_1x_x(world, x, y, kind, 0),
+        92 | 93 | 453 => ph::place_1x_x(world, x, y, kind, style),
         // `:60662-60675` + `:60682-60703` `Place2xX`.
         104 | 105 | 320 | 337 | 349 | 356 | 378 | 456 | 506 | 545 | 663 | 207 | 410 | 480
         | 509 | 657 | 658 | 720 | 721 | 725 | 465 | 531 | 591 | 592 => {
-            ph::place_2x_x(world, x, y, kind, 0)
+            ph::place_2x_x(world, x, y, kind, style)
         }
         // `:60342-60345` 457 + `:60768-60771` 85/376 `Place2x2Horizontal(i, j,
         // kind, style)`: a refusal leaves the pre-Cleared cell inactive so the
         // caller's common tail answers `false` (A06-0080).
         85 | 376 | 457 => {
-            let _ = ph::place_2x2_horizontal(world, x, y, kind, 0);
+            let _ = ph::place_2x2_horizontal(world, x, y, kind, style);
         }
         // Arms whose `Place*` helper is not yet ported to the runtime stream:
         // reserve the cell (no single-tile default write).
@@ -4920,6 +4943,92 @@ mod tests {
             w.tile(9, 18).unwrap().frame_x,
             0,
             "TileObject.Place route keeps frameX 0"
+        );
+    }
+
+    /// A5-C0630 — `place_legacy_tile` threads the packet/item `style` into the
+    /// 149 multi-directional arm and the `legacy_furniture_arm` helpers
+    /// (`WorldGen.cs:60514` `frameX = 18 * style`; `:60329`/`:60797`
+    /// `Place2x2Style(..., style)`).
+    #[test]
+    fn a5_c0630_legacy_style_reaches_149_and_furniture_arms() {
+        // 149: frameX = 18 * style.
+        let mut w = object_world();
+        let mut rng = super::super::tests::rng();
+        assert!(
+            place_legacy_tile_kills_with_rng_players_forced(
+                &mut w, 10, 19, 149, 3, &mut rng, &[], false
+            )
+            .is_some(),
+            "149 placed on the floor anchor"
+        );
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 149);
+        assert_eq!(t.frame_x, 54, "frameX = 18 * style (style 3)");
+
+        // 96: Place2x2Style(..., style) -> frameX = 36 * style + col * 18.
+        let mut w = object_world();
+        let mut rng = super::super::tests::rng();
+        assert!(
+            place_legacy_tile_kills_with_rng_players_forced(
+                &mut w, 10, 19, 96, 2, &mut rng, &[], false
+            )
+            .is_some(),
+            "96 placed on the floor anchor"
+        );
+        for (col, row, fx, fy) in [
+            (9i32, 18i32, 72i16, 0i16),
+            (10, 18, 90, 0),
+            (9, 19, 72, 18),
+            (10, 19, 90, 18),
+        ] {
+            let t = *w.tile(col, row).unwrap();
+            assert!(t.active() && t.kind == 96, "96 cell ({col},{row})");
+            assert_eq!((t.frame_x, t.frame_y), (fx, fy), "96 frame ({col},{row})");
+        }
+    }
+
+    /// A5-C0631 — the legacy furniture dispatch forwards `style` to
+    /// `PlaceOnTable1x1` (`WorldGen.cs:60581`): the candle (33) writes
+    /// `frameY = style * 22`, not style 0.
+    #[test]
+    fn a5_c0631_legacy_candle_keeps_its_style() {
+        let mut w = object_world();
+        set_active(&mut w, 10, 20, 14); // wooden table top (`Main.tileTable[14]`)
+        let mut rng = super::super::tests::rng();
+        assert!(
+            place_legacy_tile_kills_with_rng_players_forced(
+                &mut w, 10, 19, 33, 5, &mut rng, &[], false
+            )
+            .is_some(),
+            "candle placed on the table"
+        );
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 33);
+        assert_eq!(t.frame_x, 0);
+        assert_eq!(t.frame_y, 5 * 22, "frameY = style * 22 (style 5)");
+    }
+
+    /// A5-C0632 — the exposed-gem (178) arm keeps `Item.placeStyle`:
+    /// `frameX = style * 18` (`WorldGen.cs:60295`), `frameY = Next(3) * 18`.
+    #[test]
+    fn a5_c0632_legacy_gem_178_keeps_its_style() {
+        let mut w = object_world();
+        let mut rng = super::super::tests::rng();
+        assert!(
+            place_legacy_tile_kills_with_rng_players_forced(
+                &mut w, 10, 19, 178, 4, &mut rng, &[], false
+            )
+            .is_some(),
+            "exposed gem placed on the floor anchor"
+        );
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 178);
+        assert_eq!(t.frame_x, 4 * 18, "frameX = style * 18 (style 4)");
+        assert!(
+            matches!(t.frame_y, 0 | 18 | 36),
+            "frameY is a Next(3) * 18 row (got {})",
+            t.frame_y
         );
     }
 }

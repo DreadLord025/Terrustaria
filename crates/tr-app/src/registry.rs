@@ -831,14 +831,44 @@ fn item_drop_bathtubs(style: i32) -> u16 {
     }
 }
 
-/// Item that places `tile`, if the registry has one.
-pub fn by_tile(tile: u16) -> Option<u16> {
-    ITEMS.iter().find(|d| d.tile == Some(tile)).map(|d| d.id)
+/// Reverse lookup tables `tile -> first item id` / `wall -> first item id`,
+/// built once from [`ITEMS`] in row order (first match wins, same as the old
+/// linear scan). C# `WorldGen` uses O(1) switch tables (`:64619-66800`).
+static TILE_ITEM_INDEX: OnceLock<std::collections::HashMap<u16, u16>> = OnceLock::new();
+static WALL_ITEM_INDEX: OnceLock<std::collections::HashMap<u16, u16>> = OnceLock::new();
+
+fn tile_item_index() -> &'static std::collections::HashMap<u16, u16> {
+    TILE_ITEM_INDEX.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for d in ITEMS.iter() {
+            if let Some(t) = d.tile {
+                map.entry(t).or_insert(d.id);
+            }
+        }
+        map
+    })
 }
 
-/// Item that places `wall`, if the registry has one.
+fn wall_item_index() -> &'static std::collections::HashMap<u16, u16> {
+    WALL_ITEM_INDEX.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for d in ITEMS.iter() {
+            if let Some(w) = d.wall {
+                map.entry(w).or_insert(d.id);
+            }
+        }
+        map
+    })
+}
+
+/// Item that places `tile`, if the registry has one (O(1) cached lookup).
+pub fn by_tile(tile: u16) -> Option<u16> {
+    tile_item_index().get(&tile).copied()
+}
+
+/// Item that places `wall`, if the registry has one (O(1) cached lookup).
 pub fn by_wall(wall: u16) -> Option<u16> {
-    ITEMS.iter().find(|d| d.wall == Some(wall)).map(|d| d.id)
+    wall_item_index().get(&wall).copied()
 }
 
 pub fn place_tile(id: u16) -> Option<u16> {
@@ -1829,5 +1859,30 @@ mod tests {
             assert_eq!(tile_drop(k, 0), Some(2), "kind {k} drops Dirt");
         }
         assert_eq!(tile_drop(633, 0), Some(172));
+    }
+
+    /// C0920 — `by_tile` / `by_wall` use one-time O(1) reverse indexes that
+    /// preserve the old linear scan's first-match result for every tile/wall.
+    #[test]
+    fn a5_c0920_by_tile_and_by_wall_preserve_first_match() {
+        let items = crate::itemdata::ITEMS;
+        let mut seen_tiles = std::collections::HashSet::new();
+        let mut seen_walls = std::collections::HashSet::new();
+        for d in items.iter() {
+            if let Some(t) = d.tile {
+                if seen_tiles.insert(t) {
+                    let want = items.iter().find(|x| x.tile == Some(t)).map(|x| x.id);
+                    assert_eq!(by_tile(t), want, "tile {t} first match");
+                }
+            }
+            if let Some(w) = d.wall {
+                if seen_walls.insert(w) {
+                    let want = items.iter().find(|x| x.wall == Some(w)).map(|x| x.id);
+                    assert_eq!(by_wall(w), want, "wall {w} first match");
+                }
+            }
+        }
+        assert_eq!(by_tile(u16::MAX), None);
+        assert_eq!(by_wall(u16::MAX), None);
     }
 }

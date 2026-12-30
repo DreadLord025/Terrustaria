@@ -914,10 +914,27 @@ pub(crate) fn has_valid_ground_for_abigails_flower_below_spot(
 /// `WorldGen.NoNearbyAbigailsFlower` (`WorldGen.cs:73896-73914`): no active
 /// flower 624 in the `120`-tile box, clamped to the world's `10`-tile margin.
 fn no_nearby_abigails_flower(world: &World, i: i32, j: i32) -> bool {
-    let lo_x = (i - 120).clamp(10, world.width - 11);
-    let hi_x = (i + 120).clamp(10, world.width - 11);
-    let lo_y = (j - 120).clamp(10, world.height - 11);
-    let hi_y = (j + 120).clamp(10, world.height - 11);
+    // `Utils.Clamp` (`Utils.cs`) tests `value > max` first and `value < min`
+    // second, so on a sub-21-tile world (`max < min`) it returns an inverted
+    // box without panicking; the inclusive loop then runs zero times (C1083).
+    let cs_clamp = |value: i32, min: i32, max: i32| {
+        if value > max {
+            max
+        } else if value < min {
+            min
+        } else {
+            value
+        }
+    };
+    let max_x = world.width - 11;
+    let max_y = world.height - 11;
+    let lo_x = cs_clamp(i - 120, 10, max_x);
+    let hi_x = cs_clamp(i + 120, 10, max_x);
+    let lo_y = cs_clamp(j - 120, 10, max_y);
+    let hi_y = cs_clamp(j + 120, 10, max_y);
+    if hi_x < lo_x || hi_y < lo_y {
+        return true;
+    }
     for x in lo_x..=hi_x {
         for y in lo_y..=hi_y {
             if world.tile(x, y).is_some_and(|t| t.active() && t.kind == 624) {
@@ -2147,6 +2164,47 @@ mod tests {
             assert!(
                 w.tile(4190, ny).is_some_and(|t| t.active() && t.kind == 624),
                 "seed {seed}: flower at (4190, {ny})"
+            );
+            placed = true;
+            break;
+        }
+        assert!(placed, "some seed hits the Next(30) gate");
+    }
+
+    /// C1083: `WorldGen.NoNearbyAbigailsFlower` (`WorldGen.cs:73896-73914`)
+    /// uses `Utils.Clamp` (max tested first, no panic), so a sub-21-tile world
+    /// collapses the 120-tile box without panicking; the `try_growing` reach
+    /// path also completes and places the flower at the collapsed spot.
+    #[test]
+    fn a5_c1083_tiny_world_abigail_scan_uses_csharp_clamp() {
+        for (width, height) in [(20, 20), (20, 64), (64, 20), (13, 13), (1, 1), (21, 21)] {
+            let w = World::new("tiny".into(), width, height);
+            for x in 0..=width {
+                for y in 0..=height {
+                    let _ = no_nearby_abigails_flower(&w, x, y);
+                }
+            }
+        }
+        // 20x20: `Utils.Clamp(10 - 120, 10, 9) = 10`, `Utils.Clamp(10 + 120, 10, 9) = 9`
+        // (max wins first), so the box is empty and even a flower at (10, 10)
+        // is outside it — exactly the C# loop's zero iterations.
+        let mut w = World::new("tiny".into(), 20, 20);
+        put(&mut w, 10, 11, 2, 0); // mushroom grass under the spot
+        assert!(no_nearby_abigails_flower(&w, 10, 10));
+        // A gate-hitting seed reaches `no_nearby_abigails_flower` through
+        // `try_growing_abigails_flower` (was an Ord::clamp panic) and places.
+        let mut placed = false;
+        for seed in 1..4000i32 {
+            let mut gate = UnifiedRandom::new(seed);
+            if gate.next_max(30) != 0 {
+                continue;
+            }
+            let mut rng = UnifiedRandom::new(seed);
+            let ok = try_growing_abigails_flower(&mut w, 10, 10, &mut rng, None);
+            assert!(ok, "seed {seed}: collapsed box places the flower");
+            assert!(
+                w.tile(10, 10).is_some_and(|t| t.active() && t.kind == 624),
+                "seed {seed}: flower at the collapsed spot"
             );
             placed = true;
             break;

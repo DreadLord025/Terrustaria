@@ -162,6 +162,16 @@ pub(crate) fn draw_waters(
             if !d.visible || d.src_w <= 0 || d.src_h <= 0 {
                 continue;
             }
+            // `Main.cs:59147`: only an ACTIVE type-518 cell redraws, and the
+            // C# tests that gate BEFORE `Lighting.GetColor` (`:59159`). Skip
+            // every other liquid record before paying `light.get` /
+            // `style.shade` (C0938).
+            let is_pad = world
+                .tile(d.x, d.y)
+                .is_some_and(|t| t.active() && t.kind == 518);
+            if !is_pad {
+                continue;
+            }
             quads += draw_tile_in_water(
                 r,
                 world,
@@ -1539,6 +1549,27 @@ mod tests {
         // `style.shade` stand-in, with the zero world-pixel draw offset.
         assert!(waters.contains("style.shade(light.get(d.x, d.y)"));
         assert!(waters.contains("[0.0, 0.0]"));
+    }
+
+    /// C0938 / `Main.cs:59147`: the active type-518 pad gate runs BEFORE the
+    /// `Lighting.GetColor` tint work (`style.shade(light.get(..))`), so
+    /// non-pad liquid records never pay `light.get`/`style.shade`.
+    #[test]
+    fn a5_c0938_draw_waters_gates_pads_before_light_tint() {
+        let src = include_str!("liquids.rs");
+        let waters = &src[src.find("pub(crate) fn draw_waters(").unwrap()..];
+        let waters = &waters[..waters.find("pub(crate) fn draw_liquids(").unwrap()];
+        let gate = waters
+            .find("t.active() && t.kind == 518")
+            .expect("the active type-518 gate in draw_waters");
+        let shade = waters
+            .find("style.shade(light.get(d.x, d.y)")
+            .expect("the pad tint computation");
+        let call = waters.find("draw_tile_in_water(").expect("pad call");
+        assert!(
+            gate < shade && gate < call,
+            "the 518 gate must precede style.shade and the pad draw"
+        );
     }
 
     /// W4-g12 render-sweep-2: the tile pass's twin of `DrawSingleTile`'s

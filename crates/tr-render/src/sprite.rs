@@ -407,6 +407,161 @@ fn is_between_tiles_key(sort: [u32; 2]) -> bool {
     ((sort[0] >> 16) & 0xFF) == BETWEEN_TILES_STACK as u32
 }
 
+/// AUDIT-5 (C0673): remove the inter-layer outline quads from the `world`
+/// range. `tagged` is the number of outline quads pushed since the last strip
+/// (`SpriteRenderer::between_tiles_len`): zero returns before touching the
+/// range, so a G6-kept frame with no outline avoids the O(N) `retain` over
+/// the whole world buffer. Returns whether the range changed.
+fn strip_between_tiles(world: &mut Vec<SpriteInstance>, tagged: usize) -> bool {
+    if tagged == 0 {
+        return false;
+    }
+    let before = world.len();
+    world.retain(|i| !is_between_tiles_key(i.sort));
+    world.len() != before
+}
+
+/// Grid cell edge (virtual atlas pixels) of [`SheetIndex`].
+const SHEET_INDEX_CELL: u32 = 64;
+
+/// AUDIT-5 (C0006/C0007/C0008): O(1) uv0 -> sheet point-location index — the
+/// port's stand-in for the C# `Texture2D` reference comparison in
+/// `TileBatch.GetNextSpriteIndex` (`TileBatch.cs:421-439`, `:513-521`).
+///
+/// The atlas sheets are rasterised once at construction into a uniform grid
+/// over the virtual atlas pixel space: `cell_offsets` (CSR offsets of length
+/// `cols * rows + 1`) index `candidates`, the sheet indices whose rect can
+/// contain a uv0 inside that cell. A lookup probes only those few candidates
+/// (exact `batch::sheet_rect_contains`, lowest id on the impossible overlap,
+/// `None` when no sheet claims the uv) instead of scanning every sheet of the
+/// atlas with a `String` HashMap hash per candidate — the old reverse-uv scan
+/// ran on every tile push whose sheet differed from the previous one.
+struct SheetIndex {
+    cols: u32,
+    rows: u32,
+    cell_offsets: Vec<u32>,
+    candidates: Vec<u32>,
+    rects: Vec<[f32; 4]>,
+    ids: Vec<u32>,
+}
+
+impl SheetIndex {
+    fn build(
+        sheets: &HashMap<String, [f32; 4]>,
+        sheet_ids: &HashMap<String, u32>,
+        atlas: (u32, u32),
+    ) -> Self {
+        let mut rects = Vec::with_capacity(sheets.len());
+        let mut ids = Vec::with_capacity(sheets.len());
+        for (name, rect) in sheets {
+            rects.push(*rect);
+            ids.push(sheet_ids.get(name).copied().unwrap_or(0));
+        }
+        let cols = atlas.0.max(1).div_ceil(SHEET_INDEX_CELL);
+        let rows = atlas.1.max(1).div_ceil(SHEET_INDEX_CELL);
+        let cells = (cols as usize) * (rows as usize);
+        let mut offsets = vec![0u32; cells + 1];
+        for rect in &rects {
+            if let Some((c0, r0, c1, r1)) = Self::cell_span(rect, atlas, cols, rows) {
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        offsets[(r * cols + c) as usize + 1] += 1;
+                    }
+                }
+            }
+        }
+        for i in 0..cells {
+            offsets[i + 1] += offsets[i];
+        }
+        let mut candidates = vec![0u32; offsets[cells] as usize];
+        let mut cursor = offsets.clone();
+        for (idx, rect) in rects.iter().enumerate() {
+            if let Some((c0, r0, c1, r1)) = Self::cell_span(rect, atlas, cols, rows) {
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        let cell = (r * cols + c) as usize;
+                        candidates[cursor[cell] as usize] = idx as u32;
+                        cursor[cell] += 1;
+                    }
+                }
+            }
+        }
+        Self {
+            cols,
+            rows,
+            cell_offsets: offsets,
+            candidates,
+            rects,
+            ids,
+        }
+    }
+
+    /// The grid cells a sheet rect can claim: `[rect[0]*aw - 0.5, rect[2]*aw)`
+    /// virtual pixels (`batch::sheet_rect_contains`'s half-texel low slack,
+    /// exclusive high edge), widened by one cell on both sides so float
+    /// rounding at a cell boundary can never drop a sheet from the cell of a
+    /// uv it contains (`sheet_rect_contains` still decides membership).
+    fn cell_span(
+        rect: &[f32; 4],
+        atlas: (u32, u32),
+        cols: u32,
+        rows: u32,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let aw = atlas.0.max(1) as f32;
+        let ah = atlas.1.max(1) as f32;
+        let cell = SHEET_INDEX_CELL as f32;
+        let lo_x = rect[0] * aw - 0.5;
+        let lo_y = rect[1] * ah - 0.5;
+        let hi_x = rect[2] * aw;
+        let hi_y = rect[3] * ah;
+        if !(hi_x > lo_x && hi_y > lo_y) {
+            return None;
+        }
+        if !lo_x.is_finite() || !lo_y.is_finite() || !hi_x.is_finite() || !hi_y.is_finite() {
+            return None;
+        }
+        let max_c = cols as i64 - 1;
+        let max_r = rows as i64 - 1;
+        let c0 = ((lo_x / cell).floor() as i64 - 1).clamp(0, max_c) as u32;
+        let r0 = ((lo_y / cell).floor() as i64 - 1).clamp(0, max_r) as u32;
+        let c1 = ((hi_x / cell).floor() as i64).clamp(0, max_c) as u32;
+        let r1 = ((hi_y / cell).floor() as i64).clamp(0, max_r) as u32;
+        Some((c0, r0, c1, r1))
+    }
+
+    /// The grid cell a uv0 falls in (clamped to the grid; `sheet_rect_contains`
+    /// rejects out-of-atlas uvs and NaNs).
+    fn cell_of(&self, uv0: [f32; 2], atlas: (u32, u32)) -> (u32, u32) {
+        let aw = atlas.0.max(1) as f32;
+        let ah = atlas.1.max(1) as f32;
+        let cell = SHEET_INDEX_CELL as f32;
+        let c = ((uv0[0] * aw / cell).floor() as i64)
+            .clamp(0, self.cols as i64 - 1) as u32;
+        let r = ((uv0[1] * ah / cell).floor() as i64)
+            .clamp(0, self.rows as i64 - 1) as u32;
+        (c, r)
+    }
+
+    fn lookup(&self, uv0: [f32; 2], atlas: (u32, u32)) -> Option<(u32, [f32; 4])> {
+        let (c, r) = self.cell_of(uv0, atlas);
+        let cell = (r * self.cols + c) as usize;
+        let start = self.cell_offsets[cell] as usize;
+        let end = self.cell_offsets[cell + 1] as usize;
+        let mut best: Option<(u32, [f32; 4])> = None;
+        for &idx in &self.candidates[start..end] {
+            let idx = idx as usize;
+            let rect = &self.rects[idx];
+            let id = self.ids[idx];
+            if crate::batch::sheet_rect_contains(rect, uv0, atlas)
+                && best.map_or(true, |(b, _)| id < b)
+            {
+                best = Some((id, *rect));
+            }
+        }
+        best
+    }
+}
+
 pub struct SpriteRenderer {
     /// One pipeline per [`BlendMode`], indexed by the mode's discriminant
     /// (S1-G-3): alpha-blend (the default), additive, reverse-subtract
@@ -503,6 +658,20 @@ pub struct SpriteRenderer {
     /// Ring cursor.
     frame_index: usize,
     capacity: u32,
+    /// AUDIT-5 (C0157): the `world` range's dedicated GPU buffer. The ring
+    /// buffers rotate every frame, so an unchanged G6-kept world range can
+    /// only skip re-upload when it owns a stable buffer; it is written only
+    /// while `world_dirty` is set (every world mutation marks it).
+    world_gpu: wgpu::Buffer,
+    /// Capacity in instances of [`Self::world_gpu`].
+    world_capacity: u32,
+    /// Whether `self.world` changed since the last upload to `world_gpu`.
+    world_dirty: bool,
+    /// AUDIT-5 (C0673): number of inter-layer outline quads
+    /// (`push_sprite_between_tiles_and_entities`) currently inside `self.world`.
+    /// Lets `clear_world_between_tiles_and_entities` skip the O(N) strip on the
+    /// common no-outline frame.
+    between_tiles_len: usize,
     /// Always-rebuilt background range, drawn before the cached world range.
     pub back: Vec<SpriteInstance>,
     pub world: Vec<SpriteInstance>,
@@ -534,9 +703,13 @@ pub struct SpriteRenderer {
     /// pass-local first-use ordinal (`TileBatch.cs:513-521`) assigned in
     /// `TileBatchState::texture_id`.
     sheet_ids: HashMap<String, u32>,
-    /// Reverse-lookup cache for [`Self::sheet_id_at`]: the last resolved
-    /// `(normalized rect, id)`. Consecutive tile draws ride the same sheet,
-    /// so the linear scan almost never runs.
+    /// AUDIT-5 (C0006/C0007/C0008): precomputed O(1) uv0 -> sheet-id index
+    /// for [`Self::sheet_id_at`] (replaces the O(#sheets) reverse-uv scan).
+    sheet_index: SheetIndex,
+    /// One-slot reverse-lookup cache for [`Self::sheet_id_at`]: the last
+    /// resolved `(normalized rect, id)`. Consecutive tile draws ride the same
+    /// sheet; a miss probes the O(1) [`SheetIndex`] cell instead of the
+    /// atlas-wide scan.
     last_sheet: Option<([f32; 4], u32)>,
     /// The world range's `TileBatch` pass state (`TileBatch.cs:117-119`):
     /// `cursor` is `None` until layered sorting is armed — every world
@@ -565,6 +738,10 @@ pub struct SpriteRenderer {
 }
 
 const RING: usize = 3;
+/// Initial instance capacity per ring buffer. The grow path in `draw_ranges`
+/// recreates the ring at `next_power_of_two`, so starting at 64k (3 x 64k x
+/// 156 B ~ 29 MiB) instead of 262k avoids ~117 MiB of idle startup VRAM.
+const INITIAL_RING_CAPACITY: u32 = 64 * 1024;
 
 /// XNA `SamplerState` variants the atlas batches can request — the C#
 /// exceptions to the `PointClamp` default. Discriminants index the
@@ -613,7 +790,7 @@ pub const MOUNTED_SAMPLER_TAG: u32 = 1 << 8;
 /// [`MOUNTED_SAMPLER_TAG`]).
 pub const POINT_CLAMP_TAG: u32 = 1 << 9;
 
-/// The sampler bits `world_draw_runs` splits runs on.
+/// The sampler bits `for_each_world_run` splits runs on.
 const SAMPLER_TAG_MASK: u32 = MOUNTED_SAMPLER_TAG | POINT_CLAMP_TAG;
 
 impl AtlasSampler {
@@ -703,7 +880,7 @@ pub fn overlay_ui_sampler() -> AtlasSampler {
 ///   otherwise, `LegacyPlayerRenderer.cs:22-32`), selected at
 ///   `LegacyPlayerRenderer.cs:265-268`. The player batch tags its world pushes
 ///   with [`MOUNTED_SAMPLER_TAG`] and `draw_ranges` splits the `world` range on
-///   that bit (`world_draw_runs`), binding [`player_sampler`]'s family for
+///   that bit (`for_each_world_run`), binding [`player_sampler`]'s family for
 ///   those runs.
 /// Every other draw uses `PointClamp` and is unaffected.
 pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
@@ -1161,7 +1338,7 @@ impl SpriteRenderer {
             make_pipeline(BlendMode::Multiply, "sprite-pipeline-multiply"),
         ];
 
-        let capacity = 262_144u32;
+        let capacity = INITIAL_RING_CAPACITY;
         let make_instances = |cap: u32| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("instances"),
@@ -1171,6 +1348,13 @@ impl SpriteRenderer {
             })
         };
         let instances = (0..RING).map(|_| make_instances(capacity)).collect();
+        let world_capacity = 64 * 1024u32;
+        let world_gpu = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world-instances"),
+            size: world_capacity as u64 * std::mem::size_of::<SpriteInstance>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let mut sheets = HashMap::with_capacity(atlas.sheets.len());
         for (k, v) in &atlas.sheets {
@@ -1195,6 +1379,9 @@ impl SpriteRenderer {
             .enumerate()
             .map(|(i, n)| (n.clone(), i as u32 + 1))
             .collect();
+        // AUDIT-5 (C0006/C0007/C0008): O(1) uv0 -> sheet index, built once
+        // from the same rects/ids the TileBatch sort keys use.
+        let sheet_index = SheetIndex::build(&sheets, &sheet_ids, (atlas.width, atlas.height));
 
         let font = atlas.sheet("__font").expect("font sheet");
         let font_uv0 = [
@@ -1241,6 +1428,10 @@ impl SpriteRenderer {
             instances,
             frame_index: 0,
             capacity,
+            world_gpu,
+            world_capacity,
+            world_dirty: true,
+            between_tiles_len: 0,
             back: Vec::with_capacity(1024),
             world: Vec::with_capacity(64 * 1024),
             overlay_map: Vec::with_capacity(8),
@@ -1251,6 +1442,7 @@ impl SpriteRenderer {
             ui: Vec::with_capacity(8 * 1024),
             sheets,
             sheet_ids,
+            sheet_index,
             last_sheet: None,
             tile_batch: TileBatchState::default(),
             atlas_size: (atlas.width, atlas.height),
@@ -1569,21 +1761,21 @@ impl SpriteRenderer {
 
     /// The sheet id whose atlas rect contains `uv0` — the reverse of
     /// [`Self::uv`], so a push that only carries UVs still lands on its
-    /// source sheet's batch. Cached on the last hit (tile runs ride one
-    /// sheet); the scan ([`crate::batch::sheet_at`]) picks the lowest id on
-    /// the impossible overlap so the result never depends on `HashMap`
-    /// iteration order.
+    /// source sheet's batch. The one-slot cache covers consecutive draws of
+    /// one sheet; on a miss the precomputed [`SheetIndex`] resolves the uv's
+    /// grid cell in O(1) (a handful of candidate rects, no `String` hash
+    /// lookups, no scan over the thousands of atlas sheets — AUDIT-5
+    /// C0006/C0007/C0008, the port's stand-in for the C# `Texture2D`
+    /// reference compare, `TileBatch.cs:421-439`). The lowest id wins on the
+    /// impossible overlap so the result never depends on `HashMap` iteration
+    /// order.
     fn sheet_id_at(&mut self, uv0: [f32; 2]) -> u32 {
         if let Some((rect, id)) = self.last_sheet {
             if crate::batch::sheet_rect_contains(&rect, uv0, self.atlas_size) {
                 return id;
             }
         }
-        let entries = self
-            .sheets
-            .iter()
-            .map(|(name, rect)| (self.sheet_batch_id(name), rect));
-        match crate::batch::sheet_at(entries, uv0, self.atlas_size) {
+        match self.sheet_index.lookup(uv0, self.atlas_size) {
             Some((id, rect)) => {
                 self.last_sheet = Some((rect, id));
                 id
@@ -1661,12 +1853,20 @@ impl SpriteRenderer {
         }
     }
 
+    /// Every world-range push marks [`Self::world_dirty`] so the next
+    /// `draw_ranges` re-sorts and re-uploads the dedicated world buffer
+    /// (AUDIT-5/C0157).
+    fn push_world(&mut self, inst: SpriteInstance) {
+        self.world_dirty = true;
+        self.world.push(inst);
+    }
+
     pub fn push_sprite(&mut self, pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
         probe(pos, size, uv, color);
         let sort = self.world_sort(uv);
         let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.world.push(SpriteInstance {
+        self.push_world(SpriteInstance {
             pos,
             size,
             uv0,
@@ -1708,7 +1908,8 @@ impl SpriteRenderer {
         probe(pos, size, uv, color);
         let (atlas_page, uv0, uv1) = self.atlas_sample(uv);
         let key = between_tiles_key(self.tile_batch.epoch, layer);
-        self.world.push(SpriteInstance {
+        self.between_tiles_len += 1;
+        self.push_world(SpriteInstance {
             pos,
             size,
             uv0,
@@ -1736,7 +1937,16 @@ impl SpriteRenderer {
     /// reserved [`BETWEEN_TILES_STACK`] stack byte, a pattern no real
     /// `TileBatch` push produces (they only arm stack 0/1).
     pub fn clear_world_between_tiles_and_entities(&mut self) {
-        self.world.retain(|i| !is_between_tiles_key(i.sort));
+        // AUDIT-5 (C0673): no outline quad was pushed since the last strip ->
+        // nothing to remove; skip the O(N) retain over the kept world range.
+        let tagged = self.between_tiles_len;
+        self.between_tiles_len = 0;
+        // Cached G6 frames keep `world`: only a strip that actually removed
+        // outline quads changed the range (AUDIT-5/C0157); an empty strip
+        // leaves the cached order and GPU upload intact.
+        if strip_between_tiles(&mut self.world, tagged) {
+            self.world_dirty = true;
+        }
     }
 
     /// Background-range sprite (sky, parallax layers, clouds, cave fade).
@@ -1852,7 +2062,7 @@ impl SpriteRenderer {
         let sort = self.world_sort(uv);
         let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.world.push(SpriteInstance {
+        self.push_world(SpriteInstance {
             pos,
             size,
             uv0,
@@ -1956,7 +2166,7 @@ impl SpriteRenderer {
         let sort = self.world_sort(uv);
         let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.world.push(SpriteInstance {
+        self.push_world(SpriteInstance {
             pos,
             size,
             uv0,
@@ -1990,7 +2200,7 @@ impl SpriteRenderer {
         let sort = self.world_sort(uv);
         let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.world.push(SpriteInstance {
+        self.push_world(SpriteInstance {
             pos,
             size,
             uv0,
@@ -2080,7 +2290,7 @@ impl SpriteRenderer {
         let sort = self.world_sort(uv);
         let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.world.push(SpriteInstance {
+        self.push_world(SpriteInstance {
             pos,
             size,
             uv0,
@@ -2229,7 +2439,7 @@ impl SpriteRenderer {
     /// A07-0134: ORs [`POINT_CLAMP_TAG`] onto every `fx` instance pushed since
     /// `from` (a [`Self::fx_len`] snapshot taken at the head of the
     /// `Main.DrawDust` slot walk). `draw_ranges` splits the `fx` range on the
-    /// sampler tags through [`world_draw_runs`], so the dust runs bind
+    /// sampler tags through [`for_each_world_run`], so the dust runs bind
     /// `PointClamp` under `drawToScreen` while rain, gore and the smart-cursor
     /// box keep [`default_sampler`].
     pub fn pin_fx_point_clamp(&mut self, from: usize) {
@@ -2590,7 +2800,11 @@ impl SpriteRenderer {
         for &range in ranges {
             match range {
                 SpriteRange::Back => self.back.clear(),
-                SpriteRange::World => self.world.clear(),
+                SpriteRange::World => {
+                    self.world.clear();
+                    self.world_dirty = true;
+                    self.between_tiles_len = 0;
+                }
                 SpriteRange::OverlayMap => self.overlay_map.clear(),
                 SpriteRange::OverlayUi => self.overlay_ui.clear(),
                 SpriteRange::Fx => self.fx.clear(),
@@ -2617,6 +2831,8 @@ impl SpriteRenderer {
     /// calls this.
     pub fn begin_world_batch(&mut self) {
         self.world.clear();
+        self.world_dirty = true;
+        self.between_tiles_len = 0;
         // `TileBatch.End` resets the pass state (`TileBatch.cs:538-555`,
         // `:718-725`): a new per-callback batch cannot inherit the previous
         // pass's armed layer stack or epoch, so the next unarmed push starts
@@ -2639,12 +2855,21 @@ impl SpriteRenderer {
     /// (`WorldSceneLayerTarget.UpdateContent`, `Main.cs:58886-58935`) — the
     /// port multiplexes one range.
     pub fn take_world(&mut self) -> Vec<SpriteInstance> {
+        self.between_tiles_len = 0;
         std::mem::take(&mut self.world)
     }
 
-    /// [`Self::take_world`]'s restore half.
+    /// [`Self::take_world`]'s restore half. Marks the world range dirty so
+    /// the next world draw re-sorts and re-uploads the restored range
+    /// (AUDIT-5/C0157). Recounts the parked inter-layer outline quads
+    /// (AUDIT-5/C0673) so a later strip still finds them.
     pub fn restore_world(&mut self, world: Vec<SpriteInstance>) {
+        self.between_tiles_len = world
+            .iter()
+            .filter(|i| is_between_tiles_key(i.sort))
+            .count();
         self.world = world;
+        self.world_dirty = true;
     }
 
     /// S1-G-13 consumers: park the frame's background range (the sky quads)
@@ -2928,9 +3153,18 @@ impl SpriteRenderer {
     ) -> RenderStats {
         let back = std::mem::take(&mut self.back);
         let world = std::mem::take(&mut self.world);
+        // AUDIT-5 (C0674): the style-2 overlay ranges are neither world nor fx
+        // content; park them like `render_world_only` so a Projectiles-prefix
+        // or post-entity fx pass never paints the map overlay (or draws it
+        // twice): C# runs `DrawMap` once before `DrawProjectiles`
+        // (`Main.cs:63940`/`:63956`).
+        let overlay_map = std::mem::take(&mut self.overlay_map);
+        let overlay_ui = std::mem::take(&mut self.overlay_ui);
         let stats = self.draw_ranges(gpu, view, camera, zoom, time, None, true, false);
         self.back = back;
         self.world = world;
+        self.overlay_map = overlay_map;
+        self.overlay_ui = overlay_ui;
         stats
     }
 
@@ -3051,6 +3285,19 @@ impl SpriteRenderer {
             self.capacity = new_cap;
             self.frame_index = 0;
         }
+        // AUDIT-5 (C0157): the dedicated world buffer grows on its own; a
+        // fresh buffer's contents are undefined, so the world is re-uploaded.
+        if self.world.len() as u32 > self.world_capacity {
+            let new_cap = (self.world.len() as u32).next_power_of_two();
+            self.world_gpu = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("world-instances"),
+                size: new_cap as u64 * std::mem::size_of::<SpriteInstance>() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.world_capacity = new_cap;
+            self.world_dirty = true;
+        }
 
         // S1-G-11 (research/41 D-3/D-11): the TileBatch layered flush
         // (`TileBatch.cs:673-726`) — stably reorder each range by the
@@ -3059,11 +3306,16 @@ impl SpriteRenderer {
         // push order). All-zero keys (the frozen default: no SetLayer ever
         // armed) short-circuit to the identity — the upload stays
         // byte-identical to the pre-S1-G-11 straight copy. In-place so the
-        // offsets and `draw_blend_runs` below see the final order; a stable
-        // sort of an already-sorted range is the identity, so the G6-kept
-        // world range is safe to re-run.
+        // offsets and `draw_blend_runs` below see the final order.
         reorder_layered(&mut self.back);
-        reorder_layered(&mut self.world);
+        // AUDIT-5 (C0156/C0157/C0158): the fused world range is only
+        // re-sorted when it changed since the last upload — a G6 cache-hit
+        // frame (`begin_frame_keep_world`) keeps the already-sorted range and
+        // skips both the O(N) descending-key scan and the sort. Every world
+        // mutation (clear/push/strip/restore) sets `world_dirty`.
+        if self.world_dirty && world_half {
+            reorder_layered(&mut self.world);
+        }
         reorder_layered(&mut self.overlay_map);
         reorder_layered(&mut self.overlay_ui);
         reorder_layered(&mut self.fx);
@@ -3094,10 +3346,19 @@ impl SpriteRenderer {
                 .write_buffer(buffer, 0, bytemuck::cast_slice(&self.back));
             uploaded += back_bytes as u64;
         }
-        if world_half && !self.world.is_empty() {
+        // AUDIT-5 (C0157): the world range lives in its own persistent buffer
+        // (`world_gpu`) and is uploaded only when it changed since the last
+        // upload — a clean G6-kept world (`begin_frame_keep_world`) skips the
+        // multi-MB copy (the ring buffers rotate every frame, so the same
+        // slot cannot simply be reused). The ring slot at
+        // `back_bytes..back_bytes + world_bytes` stays unused, keeping the
+        // offsets and first-instance indices of the later ranges unchanged.
+        let upload_world = world_needs_upload(self.world_dirty, world_half, self.world.len());
+        if upload_world {
             gpu.queue
-                .write_buffer(buffer, back_bytes as u64, bytemuck::cast_slice(&self.world));
+                .write_buffer(&self.world_gpu, 0, bytemuck::cast_slice(&self.world));
             uploaded += world_bytes as u64;
+            self.world_dirty = false;
         }
         // c1710: the style-2 map overlay batch (map quad then its icons),
         // laid out between `world` and `fx`.
@@ -3218,15 +3479,19 @@ impl SpriteRenderer {
                 );
             }
             if world_half && !self.world.is_empty() {
-                let start = self.back.len() as u32;
+                // AUDIT-5 (C0157): the world range draws from its own
+                // persistent buffer (first instance 0); rebind the ring
+                // buffer afterwards for the ranges that follow.
+                pass.set_vertex_buffer(0, self.world_gpu.slice(..));
                 stats.draw_calls += draw_world_runs(
                     &mut pass,
                     &self.pipelines,
                     &self.bind_world,
                     &self.world,
-                    start,
+                    0,
                     self.draw_to_screen,
                 );
+                pass.set_vertex_buffer(0, buffer.slice(..));
             }
             // c1710: the style-2 map overlay batch — the map-texture quad
             // (`overlay_map`, C# `MapRenderer.DrawMap` at `Main.cs:57127`
@@ -3264,7 +3529,7 @@ impl SpriteRenderer {
                     + self.overlay_ui.len()) as u32;
                 // A07-0134: `Main.DrawDust`'s quads carry `POINT_CLAMP_TAG`
                 // (`SamplerState.PointClamp`, `Main.cs:39884`); every other fx
-                // draw keeps `default_sampler` — `world_draw_runs` splits.
+                // draw keeps `default_sampler` — `for_each_world_run` splits.
                 stats.draw_calls += draw_world_runs(
                     &mut pass,
                     &self.pipelines,
@@ -3542,17 +3807,21 @@ fn for_each_blend_run(range: &[SpriteInstance], mut visit: impl FnMut(u32, u32, 
     }
 }
 
-/// The `world`/`back`/`fx`-range draw runs as `(sampler index, blend mode,
-/// start, end)`: contiguous instances sharing the [`MOUNTED_SAMPLER_TAG`] /
-/// [`POINT_CLAMP_TAG`] bits and the [`BlendMode`] discriminant. Runs tagged
-/// with [`POINT_CLAMP_TAG`] always bind [`AtlasSampler::PointClamp`] (A07-0133
-/// `TileBatch.FlushRenderState`, `TileBatch.cs:199`; A07-0134 `Main.DrawDust`,
-/// `Main.cs:39884`); [`MOUNTED_SAMPLER_TAG`] runs take
-/// `player_sampler(draw_to_screen, true)` (`MountedSamplerState`,
-/// `LegacyPlayerRenderer.cs:264-269`); untagged runs take the camera sampler
-/// ([`default_sampler`]). Pure so the split is unit-testable without a GPU.
-fn world_draw_runs(range: &[SpriteInstance], draw_to_screen: bool) -> Vec<(usize, u32, u32, u32)> {
-    let mut runs = Vec::new();
+/// Allocation-free (`C1154`) walk of the `world`/`back`/`fx`-range draw runs
+/// as `(sampler index, blend mode, start, end)`: contiguous instances sharing
+/// the [`MOUNTED_SAMPLER_TAG`] / [`POINT_CLAMP_TAG`] bits and the [`BlendMode`]
+/// discriminant. Runs tagged with [`POINT_CLAMP_TAG`] always bind
+/// [`AtlasSampler::PointClamp`] (A07-0133 `TileBatch.FlushRenderState`,
+/// `TileBatch.cs:199`; A07-0134 `Main.DrawDust`, `Main.cs:39884`);
+/// [`MOUNTED_SAMPLER_TAG`] runs take `player_sampler(draw_to_screen, true)`
+/// (`MountedSamplerState`, `LegacyPlayerRenderer.cs:264-269`); untagged runs
+/// take the camera sampler ([`default_sampler`]). Pure so the split is
+/// unit-testable without a GPU.
+fn for_each_world_run(
+    range: &[SpriteInstance],
+    draw_to_screen: bool,
+    mut visit: impl FnMut(usize, u32, u32, u32),
+) {
     let mut run_start = 0usize;
     while run_start < range.len() {
         let tag = range[run_start].blend & SAMPLER_TAG_MASK;
@@ -3571,14 +3840,23 @@ fn world_draw_runs(range: &[SpriteInstance], draw_to_screen: bool) -> Vec<(usize
         } else {
             player_sampler(draw_to_screen, tag & MOUNTED_SAMPLER_TAG != 0)
         };
-        runs.push((sampler.index(), mode, run_start as u32, run_end as u32));
+        visit(sampler.index(), mode, run_start as u32, run_end as u32);
         run_start = run_end;
     }
+}
+
+/// Test-only collector over [`for_each_world_run`] (mirrors [`blend_runs`]).
+#[cfg(test)]
+fn world_draw_runs(range: &[SpriteInstance], draw_to_screen: bool) -> Vec<(usize, u32, u32, u32)> {
+    let mut runs = Vec::new();
+    for_each_world_run(range, draw_to_screen, |sampler, mode, start, end| {
+        runs.push((sampler, mode, start, end));
+    });
     runs
 }
 
 /// One range draw with its per-run sampler bind group: each
-/// [`world_draw_runs`] run sets its [`AtlasSampler`] family (`bind_world`) and
+/// [`for_each_world_run`] run sets its [`AtlasSampler`] family (`bind_world`) and
 /// its blend pipeline, then draws its instances. An untagged range yields the
 /// exact pre-`MOUNTED_SAMPLER_TAG` draws (one bind group, one pipeline per blend
 /// run). Shared by the `back`, `world` (A07-0133) and `fx` (A07-0134) ranges.
@@ -3591,7 +3869,7 @@ fn draw_world_runs(
     draw_to_screen: bool,
 ) -> u32 {
     let mut draws = 0;
-    for (sampler, mode, run_start, run_end) in world_draw_runs(range, draw_to_screen) {
+    for_each_world_run(range, draw_to_screen, |sampler, mode, run_start, run_end| {
         pass.set_bind_group(0, &bind_world[sampler], &[]);
         // c32273: unknown blend id → AlphaBlend (the default batch state).
         pass.set_pipeline(
@@ -3601,7 +3879,7 @@ fn draw_world_runs(
         );
         pass.draw(0..6, (start + run_start)..(start + run_end));
         draws += 1;
-    }
+    });
     draws
 }
 
@@ -3615,10 +3893,18 @@ fn draw_world_runs(
 /// pushed after the crack pass still sort together into the closed tile pass
 /// (and under the cracks' `epoch << 48` key). The flush is inlined here: the
 /// leading `windows(2).any` scan skips an already-ascending range (the frozen
-/// all-zero default) without allocating or sorting, and `sort_by_key` (the
-/// stable sort of `TileBatch.cs:675`, pinned by
-/// `crate::batch::sorted_draw_order`) orders a layered run. The run walk is in
-/// place (`c32275`/`c32277`: no `Vec` per range per frame).
+/// all-zero default) without allocating or sorting, and the stable key order
+/// of `TileBatch.cs:675` (pinned by `crate::batch::sorted_draw_order`) orders
+/// a layered run. The run walk is in place (`c32275`/`c32277`: no `Vec` per
+/// range per frame).
+///
+/// AUDIT-5 (C0156/C0157/C0158): the C# sorts only its small `LayerBatch`
+/// descriptor array (`Array.Sort(_batches, 0, _batchCount)`,
+/// `TileBatch.cs:675`), never the queued sprites. [`reorder_run`] does the
+/// same: it stably sorts lightweight `(key, index)` descriptors and applies
+/// the permutation to the 156-byte [`SpriteInstance`]s in place with O(N)
+/// moves (one cycle walk, no instance-sized scratch, no O(N log N) moves of
+/// full instances).
 fn reorder_layered(range: &mut [SpriteInstance]) {
     let key = |i: &SpriteInstance| (i.sort[1] as u64) << 32 | i.sort[0] as u64;
     let mode = |i: &SpriteInstance| i.blend & !SAMPLER_TAG_MASK;
@@ -3637,14 +3923,62 @@ fn reorder_layered(range: &mut [SpriteInstance]) {
         while run_end < range.len() && mode(&range[run_end]) == m {
             run_end += 1;
         }
-        let run = &mut range[run_start..run_end];
-        if run.windows(2).any(|w| key(&w[0]) > key(&w[1])) {
-            // `sort_by_key` is stable: equal keys (one batch) keep push
-            // order — the C#'s per-bucket slice chain (`TileBatch.cs:686-715`).
-            run.sort_by_key(key);
-        }
+        reorder_run(&mut range[run_start..run_end]);
         run_start = run_end;
     }
+}
+
+/// One blend run's stable key order (AUDIT-5/C0156/C0158): sort `(key, index)`
+/// pairs stably (equal keys keep push order — the C#'s per-bucket slice chain,
+/// `TileBatch.cs:686-715`), then permute the instances in place by following
+/// the permutation's cycles. Each instance moves at most once per cycle it
+/// belongs to instead of O(log N) times as a 156-byte stable-sort element.
+fn reorder_run(run: &mut [SpriteInstance]) {
+    let key = |i: &SpriteInstance| (i.sort[1] as u64) << 32 | i.sort[0] as u64;
+    if !run.windows(2).any(|w| key(&w[0]) > key(&w[1])) {
+        return;
+    }
+    let mut order: Vec<(u64, u32)> = run
+        .iter()
+        .enumerate()
+        .map(|(i, inst)| (key(inst), i as u32))
+        .collect();
+    // Stable: equal keys stay in ascending source-index order (push order).
+    order.sort_by_key(|&(k, _)| k);
+    // `order[j]` names the source instance for destination `j`; the high bit
+    // marks entries whose cycle has already been applied.
+    const DONE: u32 = 1 << 31;
+    let len = order.len();
+    for start in 0..len {
+        if order[start].1 & DONE != 0 {
+            continue;
+        }
+        if order[start].1 as usize == start {
+            order[start].1 |= DONE;
+            continue;
+        }
+        let mut carried = run[start];
+        let mut j = start;
+        loop {
+            let src = (order[j].1 & !DONE) as usize;
+            order[j].1 |= DONE;
+            if src == start {
+                run[j] = carried;
+                break;
+            }
+            run[j] = run[src];
+            j = src;
+        }
+    }
+}
+
+/// AUDIT-5 (C0157): whether `draw_ranges` must upload the world range this
+/// call — only when it changed since the last upload (`dirty`), this call
+/// draws the world half (`world_half`), and the range is non-empty. Pure so
+/// the G6 cache-hit contract (an unchanged kept world skips the upload) is
+/// unit-testable without a GPU.
+fn world_needs_upload(dirty: bool, world_half: bool, world_len: usize) -> bool {
+    dirty && world_half && world_len > 0
 }
 
 /// `TR_PROBE=x,y`: log every sprite whose rect covers that world point, in draw
@@ -5175,5 +5509,441 @@ mod tests {
         // The old form (linear alpha encoded as colour) drifted to ~188.
         let old = (srgb_encode(a) * 255.0).round() as i32;
         assert_ne!(old, 128, "the pre-fix formula really was wrong");
+    }
+
+    // ---- AUDIT-5: sprite.rs perf package (ch-43) ----
+
+    /// AUDIT-5 (C0006/C0007/C0008): the uv0 -> sheet-id reverse lookup is a
+    /// precomputed grid index, not an O(#sheets) scan with a `String` HashMap
+    /// hash per candidate (`TileBatch.cs:421-439` compares `Texture2D`
+    /// references in O(1)). The index must return exactly what the
+    /// brute-force `batch::sheet_at` scan returns (lowest id on overlap,
+    /// half-texel slack on the low edges, exclusive high edges, `None`
+    /// outside) while probing only the handful of sheets touching the queried
+    /// cell.
+    #[test]
+    fn a5_c0006_sheet_index_matches_linear_lookup_in_o1() {
+        let atlas = (8192u32, 8192u32);
+        let aw = atlas.0 as f32;
+        let ah = atlas.1 as f32;
+        let mut sheets: HashMap<String, [f32; 4]> = HashMap::new();
+        let mut sheet_ids: HashMap<String, u32> = HashMap::new();
+        let mut entries: Vec<(u32, [f32; 4])> = Vec::new();
+        let mut placed = 0usize;
+        'slots: for gy in 0..100u32 {
+            for gx in 0..100u32 {
+                if (gx * 7 + gy * 13) % 5 == 0 {
+                    continue; // holes so "outside every sheet" queries exist too
+                }
+                if placed >= 7000 {
+                    break 'slots;
+                }
+                let x = 8 + gx * 74;
+                let y = 8 + gy * 74;
+                let w = 58 + (gx % 9);
+                let h = 61 + (gy % 7);
+                let name = format!("Tiles_{placed}");
+                let rect = [
+                    x as f32 / aw,
+                    y as f32 / ah,
+                    (x + w) as f32 / aw,
+                    (y + h) as f32 / ah,
+                ];
+                // Ids deliberately independent of name/insertion order.
+                let id = (placed as u32 * 3) % 7000 + 1;
+                sheets.insert(name.clone(), rect);
+                sheet_ids.insert(name, id);
+                entries.push((id, rect));
+                placed += 1;
+            }
+        }
+        assert_eq!(placed, 7000, "a ~7000-sheet atlas like the real one");
+        let index = SheetIndex::build(&sheets, &sheet_ids, atlas);
+        let brute = |uv0: [f32; 2]| -> Option<(u32, [f32; 4])> {
+            crate::batch::sheet_at(
+                entries.iter().map(|(id, rect)| (*id, rect)),
+                uv0,
+                atlas,
+            )
+        };
+        let mut checked = 0usize;
+        let mut max_candidates = 0usize;
+        for &(_, rect) in entries.iter().step_by(7) {
+            let cx = (rect[0] + rect[2]) * 0.5;
+            let cy = (rect[1] + rect[3]) * 0.5;
+            for uv in [
+                [rect[0], rect[1]],                            // exact low corner
+                [cx, cy],                                      // inside
+                [rect[2] - 0.2 / aw, rect[3] - 0.2 / ah],      // just inside high
+                [rect[0] - 0.25 / aw, rect[1] - 0.25 / ah],    // inside low slack
+                [rect[0] - 0.8 / aw, rect[1] - 0.8 / ah],      // past the slack
+                [rect[2] + 0.25 / aw, rect[3] + 0.25 / ah],    // just outside high
+            ] {
+                assert_eq!(index.lookup(uv, atlas), brute(uv), "uv {uv:?} rect {rect:?}");
+                checked += 1;
+                let (c, r) = index.cell_of(uv, atlas);
+                let cell = (r * index.cols + c) as usize;
+                let n = (index.cell_offsets[cell + 1] - index.cell_offsets[cell]) as usize;
+                max_candidates = max_candidates.max(n);
+            }
+        }
+        // Points outside every sheet / outside the atlas.
+        for uv in [[0.0001f32, 0.0001], [0.9999, 0.9999], [1.5, 1.5], [-0.2, -0.2]] {
+            assert_eq!(index.lookup(uv, atlas), brute(uv), "outside uv {uv:?}");
+            checked += 1;
+        }
+        assert!(checked > 5000, "checked {checked} queries");
+        assert!(
+            max_candidates > 0 && max_candidates < 32,
+            "lookup probed {max_candidates} candidates — not an O(1) cell probe"
+        );
+
+        // Overlap: the lowest id wins regardless of map order; outside -> None.
+        let mut ov = HashMap::new();
+        ov.insert("b".to_string(), [0.2f32, 0.2, 0.6, 0.6]);
+        ov.insert("a".to_string(), [0.0f32, 0.0, 0.4, 0.4]);
+        let mut ov_ids = HashMap::new();
+        ov_ids.insert("b".to_string(), 7u32);
+        ov_ids.insert("a".to_string(), 3u32);
+        let ov_idx = SheetIndex::build(&ov, &ov_ids, (100, 100));
+        assert_eq!(
+            ov_idx.lookup([0.3, 0.3], (100, 100)),
+            Some((3, [0.0, 0.0, 0.4, 0.4]))
+        );
+        assert_eq!(
+            ov_idx.lookup([0.5, 0.5], (100, 100)),
+            Some((7, [0.2, 0.2, 0.6, 0.6]))
+        );
+        assert_eq!(ov_idx.lookup([0.9, 0.9], (100, 100)), None);
+
+        // Wiring guard: the hot path resolves through the index, never the
+        // per-push atlas-wide scan / per-candidate String hash lookup.
+        let src = include_str!("sprite.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("tests module")];
+        let at = prod.find("fn sheet_id_at(").expect("sheet_id_at");
+        let body = &prod[at..];
+        let body = &body[..body.find("\n    }\n").expect("sheet_id_at end")];
+        assert!(body.contains("self.sheet_index.lookup(uv0, self.atlas_size)"));
+        assert!(!body.contains("self.sheets.iter"), "no O(#sheets) scan on the hot path");
+        assert!(!body.contains("sheet_batch_id"), "no String hash lookup per candidate");
+    }
+
+    /// AUDIT-5 (C0156/C0157/C0158): the layered flush sorts only lightweight
+    /// `(key, index)` pairs and applies the permutation to the 156-byte
+    /// instances in O(N) moves (equal-key order is kept), so the draw order
+    /// equals the stable key order of `TileBatch.cs:675` while avoiding the
+    /// O(N log N) moves of full instances.
+    #[test]
+    fn a5_c0156_layered_flush_sorts_key_index_pairs_and_permutes_once() {
+        use crate::batch::{LAYER_BEHIND_TILES, LAYER_OVER_TILES, LAYER_TILES};
+        let key = |k: u64| [k as u32, (k >> 32) as u32];
+        let inst = |id: f32, blend: u32, k: u64| SpriteInstance {
+            pos: [id, 0.0],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend,
+            sort: key(k),
+        };
+        // 300 instances across three blend runs with pseudo-random keys in
+        // the real tile shape: epoch << 48 | (layer << 8 | stack) << 16 | tex.
+        let mut state = 0x1234_5678u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            state
+        };
+        let mut range: Vec<SpriteInstance> = Vec::new();
+        let mut keys: Vec<(u64, u32)> = Vec::new();
+        for i in 0..300u32 {
+            let blend = if i < 190 {
+                0
+            } else if i < 220 {
+                BlendMode::Multiply as u32
+            } else {
+                POINT_CLAMP_TAG
+            };
+            let r = next();
+            let epoch = (r % 3) as u64;
+            let layer = [LAYER_BEHIND_TILES, LAYER_TILES, LAYER_OVER_TILES][((r >> 4) % 3) as usize]
+                as u64;
+            let stack = ((r >> 8) % 2) as u64;
+            let tex = ((r >> 12) % 3) as u64;
+            let k = (epoch << 48) | (((layer << 8) | stack) << 16) | tex;
+            range.push(inst(i as f32, blend, k));
+            keys.push((k, i));
+        }
+        let mode = |b: u32| b & !SAMPLER_TAG_MASK;
+        let mut expected: Vec<u32> = Vec::new();
+        let mut start = 0usize;
+        while start < range.len() {
+            let m = mode(range[start].blend);
+            let mut end = start + 1;
+            while end < range.len() && mode(range[end].blend) == m {
+                end += 1;
+            }
+            let mut run: Vec<(u64, u32)> = keys[start..end].to_vec();
+            run.sort_by_key(|&(k, _)| k); // stable: equal keys keep push order
+            expected.extend(run.iter().map(|&(_, i)| i));
+            start = end;
+        }
+        reorder_layered(&mut range);
+        let got: Vec<u32> = range.iter().map(|i| i.pos[0] as u32).collect();
+        assert_eq!(got, expected, "stable key order inside each blend run");
+        // Idempotent re-flush.
+        let before = range.clone();
+        reorder_layered(&mut range);
+        assert_eq!(
+            bytemuck::cast_slice::<SpriteInstance, u8>(&range),
+            bytemuck::cast_slice::<SpriteInstance, u8>(&before)
+        );
+        // One 3-cycle (keys [2, 0, 1] -> order [1, 2, 0]).
+        let mut cycle = vec![inst(0.0, 0, 2), inst(1.0, 0, 0), inst(2.0, 0, 1)];
+        reorder_layered(&mut cycle);
+        assert_eq!(
+            cycle.iter().map(|i| i.pos[0] as u32).collect::<Vec<_>>(),
+            vec![1, 2, 0]
+        );
+        // Duplicate keys keep push order (stability).
+        let mut dup = vec![
+            inst(0.0, 0, 5),
+            inst(1.0, 0, 1),
+            inst(2.0, 0, 5),
+            inst(3.0, 0, 1),
+            inst(4.0, 0, 5),
+        ];
+        reorder_layered(&mut dup);
+        assert_eq!(
+            dup.iter().map(|i| i.pos[0] as u32).collect::<Vec<_>>(),
+            vec![1, 3, 0, 2, 4]
+        );
+        // Degenerate runs.
+        let mut empty: Vec<SpriteInstance> = Vec::new();
+        reorder_layered(&mut empty);
+        let mut one = vec![inst(5.0, 0, 9)];
+        reorder_layered(&mut one);
+        assert_eq!(one[0].pos[0], 5.0);
+    }
+
+    /// AUDIT-5 (C0157): an unchanged G6-kept world range (`dirty == false`)
+    /// skips both the layered re-sort and the GPU copy; it is uploaded only
+    /// when a world mutation marked it dirty and this call draws the world
+    /// half of a non-empty range. The wiring in `draw_ranges` and the world
+    /// mutators is pinned by the production-source scan.
+    #[test]
+    fn a5_c0157_clean_world_skips_sort_and_upload() {
+        assert!(world_needs_upload(true, true, 10), "dirty world is uploaded");
+        assert!(
+            !world_needs_upload(false, true, 10),
+            "a clean kept world skips the upload"
+        );
+        assert!(
+            !world_needs_upload(true, false, 10),
+            "a map/ui-only half leaves the world dirty"
+        );
+        assert!(!world_needs_upload(true, true, 0), "empty world uploads nothing");
+        assert!(!world_needs_upload(false, false, 0));
+
+        let src = include_str!("sprite.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("tests module")];
+        // World reorder is gated by the dirty flag; the upload goes to the
+        // dedicated persistent `world_gpu` buffer and clears the flag.
+        assert!(prod.contains(
+            "if self.world_dirty && world_half {\n            reorder_layered(&mut self.world);"
+        ));
+        assert_eq!(prod.matches("reorder_layered(&mut self.world)").count(), 1);
+        assert!(prod.contains(
+            "let upload_world = world_needs_upload(self.world_dirty, world_half, self.world.len());"
+        ));
+        assert!(prod.contains("write_buffer(&self.world_gpu, 0, bytemuck::cast_slice(&self.world));"));
+        assert_eq!(prod.matches("self.world_dirty = false;").count(), 1);
+        // The world is drawn from its own buffer at first instance 0.
+        assert!(prod.contains("pass.set_vertex_buffer(0, self.world_gpu.slice(..));"));
+        // Every internal world push routes through `push_world` (marks dirty);
+        // clear / batch / restore / strip / grow mark it too.
+        assert!(prod.contains(
+            "fn push_world(&mut self, inst: SpriteInstance) {\n        self.world_dirty = true;\n        self.world.push(inst);\n    }"
+        ));
+        assert!(
+            !prod.contains("self.world.push(SpriteInstance"),
+            "all world pushes must go through push_world"
+        );
+        assert!(prod.contains("world.retain(|i| !is_between_tiles_key(i.sort));"));
+        assert!(prod.contains("strip_between_tiles(&mut self.world, tagged)"));
+        assert!(
+            prod.matches("world_dirty = true;").count() >= 6,
+            "clear_ranges, begin_world_batch, restore_world, strip, grow, push_world"
+        );
+    }
+
+    /// AUDIT-5 (C0673): the per-frame outline strip is skipped when no
+    /// inter-layer outline quad was pushed (`between_tiles_len == 0`), so a
+    /// G6-kept frame with no outline never runs the O(N) `retain` over the
+    /// whole world range; with outline quads the strip removes exactly those
+    /// and reports the change. The counter is kept in sync by every world
+    /// clear / park / restore.
+    #[test]
+    fn a5_c0673_outline_strip_skips_clean_world_scan() {
+        let sort = |k: u64| [k as u32, (k >> 32) as u32];
+        let inst = |id: f32, k: u64| SpriteInstance {
+            pos: [id, 0.0],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend: 0,
+            sort: sort(k),
+        };
+        let tile = 2u64 << 48;
+        let entity = 3u64 << 48;
+        let outline = |layer: u32| between_tiles_key(3, layer);
+        let mut world = vec![
+            inst(0.0, tile),
+            inst(1.0, outline(2)),
+            inst(2.0, outline(3)),
+            inst(3.0, entity),
+        ];
+        // tagged == 0: the fast path returns before scanning, even though the
+        // range happens to hold outline-shaped keys.
+        assert!(!strip_between_tiles(&mut world, 0));
+        assert_eq!(world.len(), 4, "fast path leaves the range untouched");
+        // tagged == 2: exactly the outline quads are stripped, order kept.
+        assert!(strip_between_tiles(&mut world, 2));
+        assert_eq!(
+            world.iter().map(|i| i.pos[0] as u32).collect::<Vec<_>>(),
+            vec![0, 3]
+        );
+        // Nothing tagged in a fresh range: no change, no dirty mark.
+        let mut plain = vec![inst(0.0, tile), inst(1.0, entity)];
+        assert!(!strip_between_tiles(&mut plain, 1));
+        assert_eq!(plain.len(), 2);
+
+        let src = include_str!("sprite.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("tests module")];
+        assert!(prod.contains(
+            "pub fn clear_world_between_tiles_and_entities(&mut self) {\n        // AUDIT-5 (C0673)"
+        ));
+        assert_eq!(prod.matches("strip_between_tiles(&mut self.world, tagged)").count(), 1);
+        assert_eq!(prod.matches("self.between_tiles_len += 1;").count(), 1);
+        assert_eq!(
+            prod.matches("self.between_tiles_len = 0;").count(),
+            4,
+            "clear_ranges(World), begin_world_batch, take_world, strip"
+        );
+        assert!(prod.contains(
+            "self.between_tiles_len = world\n            .iter()\n            .filter(|i| is_between_tiles_key(i.sort))\n            .count();"
+        ));
+    }
+
+    /// AUDIT-5 (C0674): `render_fx_only` parks `back`, `world` AND the style-2
+    /// overlay ranges (`overlay_map`/`overlay_ui`) before `draw_ranges`, like
+    /// `render_world_only`, and restores them after — a fx-only pass (the
+    /// layer path's `DrawProjectiles` prefix or the post-entity tail) must not
+    /// paint or duplicate the map overlay (`Main.cs:63940` runs `DrawMap` once
+    /// before `DrawProjectiles` :63956).
+    #[test]
+    fn a5_c0674_fx_only_parks_overlay_ranges() {
+        let src = include_str!("sprite.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("tests module")];
+        let body = |name: &str| {
+            let at = prod.find(name).unwrap_or_else(|| panic!("{name}"));
+            let tail = &prod[at..];
+            let end = tail.find("\n    }\n").expect("fn end");
+            &tail[..end]
+        };
+        let fx = body("pub fn render_fx_only(");
+        let draw = fx.find("self.draw_ranges(").expect("draw_ranges call");
+        for range in ["overlay_map", "overlay_ui", "back", "world"] {
+            let take = format!("let {range} = std::mem::take(&mut self.{range});");
+            let restore = format!("self.{range} = {range};");
+            let take_at = fx.find(take.as_str()).unwrap_or_else(|| panic!("missing {take}"));
+            let restore_at = fx.find(restore.as_str()).unwrap_or_else(|| panic!("missing {restore}"));
+            assert!(take_at < draw, "{range} parked before draw_ranges");
+            assert!(restore_at > draw, "{range} restored after draw_ranges");
+        }
+        // `render_world_only` keeps the same parking contract.
+        let world_only = body("pub fn render_world_only(");
+        assert!(world_only.contains("let overlay_map = std::mem::take(&mut self.overlay_map);"));
+        assert!(world_only.contains("let overlay_ui = std::mem::take(&mut self.overlay_ui);"));
+    }
+
+    /// AUDIT-5 (C1153): the instance ring starts at 64k per buffer instead of
+    /// 262k — the grow path in `draw_ranges` recreates the ring whenever a
+    /// scene exceeds it, so startup no longer reserves ~117 MiB of VRAM.
+    #[test]
+    fn a5_c1153_smaller_initial_ring_capacity() {
+        assert_eq!(INITIAL_RING_CAPACITY, 64 * 1024);
+        assert!(INITIAL_RING_CAPACITY < 262_144);
+        let src = include_str!("sprite.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("tests module")];
+        assert!(prod.contains("let capacity = INITIAL_RING_CAPACITY;"));
+        assert!(!prod.contains("let capacity = 262_144"));
+        assert!(prod.contains("(0..RING).map(|_| make_instances(capacity))"));
+    }
+
+    /// AUDIT-5 (C1154): `world_draw_runs` no longer allocates a `Vec` per
+    /// range per frame — `for_each_world_run` is the allocation-free visitor
+    /// (mirrors `for_each_blend_run`), and `draw_world_runs` visits it
+    /// directly; the `Vec` collector is test-only.
+    #[test]
+    fn a5_c1154_world_runs_visited_without_vec() {
+        let inst = |blend: u32| SpriteInstance {
+            pos: [0.0; 2],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend,
+            sort: [0, 0],
+        };
+        let mul = BlendMode::Multiply as u32;
+        let range = [
+            inst(0),
+            inst(POINT_CLAMP_TAG),
+            inst(POINT_CLAMP_TAG | mul),
+        ];
+        let mut visited = Vec::new();
+        for_each_world_run(&range, false, |sampler, mode, start, end| {
+            visited.push((sampler, mode, start, end));
+        });
+        assert_eq!(
+            visited,
+            vec![
+                (AtlasSampler::PointClamp.index(), 0, 0, 1),
+                (AtlasSampler::PointClamp.index(), 0, 1, 2),
+                (AtlasSampler::PointClamp.index(), mul, 2, 3),
+            ]
+        );
+        let src = include_str!("sprite.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").expect("tests module")];
+        assert!(prod.contains("fn for_each_world_run("));
+        let draw = prod.find("fn draw_world_runs(").expect("draw_world_runs");
+        let tail = &prod[draw..];
+        let draw_body = &tail[..tail.find("\n}\n").expect("fn end")];
+        assert!(draw_body.contains("for_each_world_run(range, draw_to_screen,"));
+        let old_loop = [
+            "for (sampler, mode, run_start, run_end) in ",
+            "world_draw_runs(range, draw_to_screen) {",
+        ]
+        .concat();
+        assert!(!prod.contains(&old_loop));
     }
 }

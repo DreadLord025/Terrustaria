@@ -2698,7 +2698,9 @@ pub fn town_shimmer_step(
             .micro_seeds
             .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
         only_shimmer_ocean: false,
-        x_mas: false,
+        // `Main.xMas` (`NPC.cs:53771-53774`): the state-25 head skips the
+        // Santa (142) 9999 strike in Christmas worlds (AUDIT-5 C0328).
+        x_mas: world.xmas,
         town_damage_multiplier: town_npc_damage_multiplier(world),
         downed_slime_king: world.downed_slime_king,
         downed_boss1: world.downed_eoc,
@@ -7468,5 +7470,53 @@ mod tests {
             "base rect: no player nearby → teleport_to_home to (60, 120), got x={}",
             t.x
         );
+    }
+
+    /// AUDIT-5 C0328 / `NPC.cs:53771-53774`: the live state-25 shimmer seam
+    /// feeds the world's `Main.xMas` into its solo TownEnv. A shimmering
+    /// Santa (142) in a Christmas world must NOT receive the deferred 9999
+    /// strike (the head's `env.x_mas` gate), while a non-Christmas world
+    /// still emits it.
+    #[test]
+    fn a5_c0328_shimmer_step_xmas_env_spares_santa() {
+        let mut w = ground();
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 60.0 * 16.0;
+        p.y = 120.0 * 16.0 - 42.0;
+        let ctx = tr_core::particles::SpawnCtx {
+            screen_position: Vec2::new(0.0, 0.0),
+            screen_size: Vec2::new(1920.0, 1080.0),
+            max_dust_to_draw: 6000,
+            ..tr_core::particles::SpawnCtx::default()
+        };
+        let mut run = |xmas: bool| -> bool {
+            w.xmas = xmas;
+            let mut santa = Npc::new(NpcKind::SantaClaus, 60.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            santa.hp = santa.max_hp;
+            // ai[1] = 1 skips the landing scan (`:53817`) and stays below
+            // the `:53864` completion threshold (ai[1] becomes 2).
+            santa.ai = [25.0, 1.0, 0.0, 0.0];
+            let mut rng = UnifiedRandom::new(21);
+            let mut dust = tr_core::particles::DustPool::new();
+            let mut lights = crate::entity_lights::EntityLights::default();
+            let mut audio = crate::audio::Audio::default();
+            let _ = town_shimmer_step(
+                &mut santa,
+                &w,
+                &p,
+                0.0,
+                &mut rng,
+                &mut dust,
+                &ctx,
+                &mut lights,
+                &mut audio,
+            );
+            santa
+                .town_out
+                .as_ref()
+                .is_some_and(|o| !o.strikes.is_empty())
+        };
+        assert!(run(false), "non-Christmas world still strikes Santa 142");
+        assert!(!run(true), "Main.xMas skips the state-25 Santa strike");
     }
 }

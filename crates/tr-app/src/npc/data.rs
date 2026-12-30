@@ -12190,11 +12190,36 @@ pub const PORT_WIRE_BASE: i16 = 10_000;
 /// `NPC.netID` (`NPC.type`) for a kind — exactly what `23 SyncNPC` writes
 /// (`NetMessage.cs:705`'s `(short)npc.netID`). Unlike [`NpcKind::cs_id`] this
 /// is the kind's OWN vanilla type for the folded segment families.
+fn wire_net_id_by_kind() -> &'static std::collections::HashMap<u16, i16> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<u16, i16>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for &(kind, id) in WIRE_IDS {
+            // First row wins, matching the old linear `find`.
+            map.entry(kind.to_u16()).or_insert(id);
+        }
+        map
+    })
+}
+
+fn wire_kind_by_id() -> &'static std::collections::HashMap<i16, NpcKind> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<i16, NpcKind>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for &(kind, id) in WIRE_IDS {
+            // First row wins, matching the old linear `find`.
+            map.entry(id).or_insert(kind);
+        }
+        map
+    })
+}
+
 pub fn wire_net_id(kind: NpcKind) -> i16 {
-    WIRE_IDS
-        .iter()
-        .find(|(k, _)| *k == kind)
-        .map(|(_, id)| *id)
+    wire_net_id_by_kind()
+        .get(&kind.to_u16())
+        .copied()
         // A kind added without a table row still syncs: the port band keeps
         // the identity (never -1, which the client would drop).
         .unwrap_or(PORT_WIRE_BASE + kind.to_u16() as i16)
@@ -12260,10 +12285,9 @@ pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
     if wire == 0 {
         return None;
     }
-    WIRE_IDS
-        .iter()
-        .find(|(_, id)| *id == wire)
-        .map(|(kind, _)| *kind)
+    wire_kind_by_id()
+        .get(&wire)
+        .copied()
         .or_else(|| {
             (wire >= PORT_WIRE_BASE)
                 .then(|| NpcKind::from_u16((wire - PORT_WIRE_BASE) as u16))
@@ -12322,6 +12346,20 @@ fn net_kind_map() -> &'static std::collections::HashMap<i32, NpcKind> {
     })
 }
 
+fn bestiary_net_map() -> &'static std::collections::HashMap<i32, (NpcKind, SlimeVariant)> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<i32, (NpcKind, SlimeVariant)>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for e in crate::bestiary::ENTRIES {
+            // First row wins, matching the old linear `find`.
+            map.entry(e.net_id)
+                .or_insert((e.kind, e.variant.unwrap_or(SlimeVariant::Blue)));
+        }
+        map
+    })
+}
+
 pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
     // C# `SetDefaults(Type < 0)` -> `SetDefaultsFromNetId` (`NPC.cs:8472-8476`,
     // `:7688-7691`): `NPCID.FromNetId` (`NPCID.cs:12478-12484`) maps the legacy
@@ -12356,10 +12394,9 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
     if net_id == 661 {
         return Some((NpcKind::PrismaticLacewing, SlimeVariant::Blue));
     }
-    crate::bestiary::ENTRIES
-        .iter()
-        .find(|e| e.net_id == net_id)
-        .map(|e| (e.kind, e.variant.unwrap_or(SlimeVariant::Blue)))
+    bestiary_net_map()
+        .get(&net_id)
+        .copied()
         // I4-7 - `NPC.SetDefaults(int netID)` keys on the vanilla
         // `NPC.type`, but not every ported kind owns a bestiary row: the
         // hand `cs_id` table (and the `WIRE_IDS` vanilla id of the folded
@@ -12380,14 +12417,11 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         // This runs AFTER `net_kind_map` so the curated/folded resolution
         // keeps precedence.
         .or_else(|| {
-            WIRE_IDS
-                .iter()
-                .find(|(_, id)| {
-                    (*id as i32) == net_id
-                        && (*id as i32) > 0
-                        && (*id as i32) < PORT_WIRE_BASE as i32
-                })
-                .map(|&(kind, _)| (kind, SlimeVariant::Blue))
+            let wire = i16::try_from(net_id).ok()?;
+            if wire <= 0 || i32::from(wire) >= PORT_WIRE_BASE as i32 {
+                return None;
+            }
+            wire_kind_by_id().get(&wire).map(|&kind| (kind, SlimeVariant::Blue))
         })
 }
 
@@ -13094,6 +13128,38 @@ mod wire_id_tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), WIRE_IDS.len(), "WIRE_IDS ids are unique");
+    }
+
+    /// C0811 — the O(1) lookup tables agree with the old linear scans.
+    #[test]
+    fn a5_c0811_wire_and_net_lookups_match_linear_tables() {
+        for &(kind, id) in WIRE_IDS {
+            let want_id = WIRE_IDS
+                .iter()
+                .find(|(k, _)| *k == kind)
+                .map(|(_, id)| *id)
+                .unwrap_or(PORT_WIRE_BASE + kind.to_u16() as i16);
+            assert_eq!(wire_net_id(kind), want_id, "{kind:?}");
+            let want_kind = WIRE_IDS
+                .iter()
+                .find(|(_, i)| *i == id)
+                .map(|(kind, _)| *kind);
+            assert_eq!(kind_from_wire_id(id), want_kind, "wire {id}");
+        }
+        for e in crate::bestiary::ENTRIES {
+            let mapped = bestiary_net_map().get(&e.net_id).copied();
+            let want = crate::bestiary::ENTRIES
+                .iter()
+                .find(|x| x.net_id == e.net_id)
+                .map(|x| (x.kind, x.variant.unwrap_or(SlimeVariant::Blue)));
+            assert_eq!(mapped, want, "bestiary net id {}", e.net_id);
+        }
+        assert_eq!(
+            kind_from_net_id(661),
+            Some((NpcKind::PrismaticLacewing, SlimeVariant::Blue))
+        );
+        assert_eq!(kind_from_wire_id(0), None);
+        assert_eq!(kind_from_net_id(0), None);
     }
 
     /// The fold families carry their OWN C# `NPC.type`, not the bestiary

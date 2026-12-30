@@ -123,55 +123,16 @@ impl CursorState {
 }
 
 /// `Main.hslToRgb` (`Main.cs:49226-49253` / `hue2rgb` `:49255-49278`). K10-29.
+/// C0982: delegate to the C#-exact `ui::color::hsl_to_rgb` (the float → double
+/// widening and `(byte)` wrapping live there) instead of duplicating it.
 pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
-    let hue2rgb = |mut c: f64, t1: f64, t2: f64| -> f64 {
-        if c < 0.0 {
-            c += 1.0;
-        }
-        if c > 1.0 {
-            c -= 1.0;
-        }
-        if 6.0 * c < 1.0 {
-            return t1 + (t2 - t1) * 6.0 * c;
-        }
-        if 2.0 * c < 1.0 {
-            return t2;
-        }
-        if 3.0 * c < 2.0 {
-            return t1 + (t2 - t1) * (2.0 / 3.0 - c) * 6.0;
-        }
-        t1
-    };
-    let (r, g, b) = if saturation == 0.0 {
-        // `Math.Round` (`Main.cs:49233-49235`) is midpoint-to-even.
-        let v = (luminosity as f64 * 255.0).round_ties_even() as u8;
-        (v, v, v)
-    } else {
-        let h = hue as f64;
-        let s = saturation as f64;
-        let l = luminosity as f64;
-        let t2 = if l < 0.5 {
-            l * (1.0 + s)
-        } else {
-            l + s - l * s
-        };
-        let t1 = 2.0 * l - t2;
-        let r = hue2rgb(h + 1.0 / 3.0, t1, t2);
-        let g = hue2rgb(h, t1, t2);
-        let b = hue2rgb(h - 1.0 / 3.0, t1, t2);
-        (
-            // `r = (byte)Math.Round(c * 255.0);` (`Main.cs:49248-49250`).
-            (r * 255.0).round_ties_even() as u8,
-            (g * 255.0).round_ties_even() as u8,
-            (b * 255.0).round_ties_even() as u8,
-        )
-    };
-    [
-        r as f32 / 255.0,
-        g as f32 / 255.0,
-        b as f32 / 255.0,
-        1.0,
-    ]
+    let [r, g, b, _] = super::color::hsl_to_rgb(
+        hue as f64,
+        saturation as f64,
+        luminosity as f64,
+        255,
+    );
+    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
 }
 
 /// The normal cursor's two passes (`Main.cs:49385-49386`): the shadow at
@@ -1150,6 +1111,29 @@ mod tests {
             hsl_to_rgb(0.0, 0.0, 0.25),
             [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, 1.0]
         );
+    }
+
+    /// C0982 — the l >= 0.5 branch evaluates `Luminosity + Saturation -
+    /// Luminosity * Saturation` in float before widening to double in C#
+    /// (`Main.cs:49240`); the delegated `ui::color::hsl_to_rgb` keeps that
+    /// exactly, so cursor and color always agree byte-for-byte.
+    #[test]
+    fn a5_c0982_matches_color_hsl_to_rgb() {
+        for &(h, s, l) in &[
+            (0.7f32, 0.4f32, 0.7f32),
+            (0.1, 0.9, 0.9),
+            (0.55, 0.33, 0.51),
+            (0.25, 0.6, 0.5),
+            (0.0, 0.0, 0.5),
+        ] {
+            let [r, g, b, a] = super::super::color::hsl_to_rgb(h as f64, s as f64, l as f64, 255);
+            assert_eq!(
+                hsl_to_rgb(h, s, l),
+                [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0],
+                "hsl({h}, {s}, {l})"
+            );
+            assert_eq!(a, 255);
+        }
     }
 
     /// The normal cursor's shadow/sprite geometry (`Main.cs:49385-49386`): the

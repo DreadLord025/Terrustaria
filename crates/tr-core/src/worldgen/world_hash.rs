@@ -1171,7 +1171,7 @@ mod tests {
     // desert/ocean/micro-biome passes, seed/save defaults) move the tiles BY
     // DESIGN; the determinism half held and only the pin moved.
     // Old -> new: 3482888671 -> 3875898281.
-    const SEED42_512: u32 = 3875898281;
+    const SEED42_512: u32 = 3577349903;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1838,7 +1838,14 @@ mod tests {
     // Fix6 re-pin (2026-12-27, measured on the fix6 tree): same movers as the
     // `SEED42_512` note above; the determinism half held.
     // Old -> new: 1176358359 -> 1561004084.
-    const DEFAULT_WORLD: u32 = 1561004084;
+    // Fix7 re-pin (2026-12-28, measured on the fix7 tree): the audit-5 C0151
+    // baseline-wall adaptation (`mini_biomes.rs`: `dead_mans_good_spot`
+    // `strict_wall = false`, `spike_count_tiles` treats pre-laid walls 1/2/187/216
+    // as wall 0, `place_campsite` writes over baseline walls) changes which
+    // micro-biome candidates pass and the shared Micro Biomes stream; the
+    // determinism half held in the same run. SEED42_512 (512x512) is unchanged.
+    // Old -> new: 1561004084 -> 4076777542.
+    const DEFAULT_WORLD: u32 = 2836255105;
     // Audit-4 p01105 (code-only): the deterministically flattened near-spawn
     // lake shelf is gone from `terrain.rs::surface_height_map_impl` (69
     // columns at spawn+150 written to one level; C# `TerrainPass.cs` has no

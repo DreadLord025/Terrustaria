@@ -425,7 +425,7 @@ fn blaze(
     // `:55518` — `rotation = velocity.ToRotation()`; the default tail
     // (`:58715`) overwrites it in the SAME C# tick — kept for order
     // fidelity (the 962 one-shot precedent, slice B).
-    p.rot = p.vel.y.atan2(p.vel.x);
+    p.rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32;
     // `:55519-55523` — the dust-orbit phase counter.
     p.local_ai[0] += 1.0;
     let center = Vec2::new(cx, cy);
@@ -785,7 +785,7 @@ fn finish(
         }
     }
     // The rotation tail chain, in the C#'s order BEFORE the clamp.
-    let angle = p.vel.y.atan2(p.vel.x);
+    let angle = (p.vel.y as f64).atan2(p.vel.x as f64) as f32;
     match rot {
         // `Projectile.cs:58715`.
         Rot::Default => p.rot = angle + 1.57,
@@ -824,20 +824,50 @@ fn move_only(p: &mut Projectile, world: &World) {
         let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
             if p.kind == POISON_DART {
-                // `HandleMovement`'s blocked-move chain: a 645 tile hit ENTERS
-                // the placed-cloud state instead of dying (`:18134-18139`:
-                // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;` — no `ai[1]`
-                // guard). The next tick's cloud branch (`:57940-57963`) then
-                // zeroes velocity and clears `tileCollide`. `HandleMovement`
-                // overwrote `velocity` with the collision-resolved vector
-                // (`:17865` — the blocked axis zeroed).
-                p.vel = Vec2::new(
-                    if hit_x { 0.0 } else { p.vel.x },
-                    if hit_y { 0.0 } else { p.vel.y },
-                );
+                // A5-C0398..C0401 — `HandleMovement`'s blocked-move chain: a
+                // 645 tile hit ENTERS the placed-cloud state instead of dying
+                // (`:18134-18139`: `ai[0] = 0f; ai[1] = -1f; netUpdate = true;`
+                // — no `ai[1]` guard). `HandleMovement` overwrote `velocity`
+                // with the collision-resolved vector (`:17865` `TileCollision`
+                // + `:17904-17906` `SlopeCollision`), and the trailing
+                // `UpdatePosition(wetVelocity)` (`:19878`) STILL integrates:
+                // `position += wetVelocity` while wet (`:20462`), else
+                // `position += velocity` (`:20466`). The next tick's cloud
+                // branch (`:57940-57963`) then zeroes velocity and clears
+                // `tileCollide`.
                 p.ai[0] = 0.0;
                 p.ai[1] = -1.0;
                 p.net_update = true;
+                let disp = if p.wet {
+                    // `:17626-17713` wet arm (full-velocity `TileCollision`,
+                    // the drag with blocked-axis restore, the slope post-pass)
+                    // + the `:20462` integrate of the rewritten wetVelocity.
+                    crate::projectile_wet::wet_velocity_mut(p, world)
+                } else {
+                    // `:17865` + `:17904-17906` — dry collision clip stored
+                    // in `velocity`, then integrated by `:20466`.
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [bx, by],
+                        [p.vel.x, p.vel.y],
+                        cw,
+                        ch,
+                        true,
+                        true,
+                    );
+                    let sc = crate::collision::slope_collision(
+                        world,
+                        [bx, by],
+                        tc.vel,
+                        cw,
+                        ch,
+                        true,
+                    );
+                    let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                    p.vel = clipped;
+                    clipped
+                };
+                p.pos += disp;
             } else {
                 // A04-0079 / `:19869-19873` + `:19878` → `:20460-20467` — the
                 // blocked move takes the chain default `position += velocity;
@@ -1564,7 +1594,84 @@ mod tests {
         assert_eq!(p.ai[1], -1.0, "the cloud latch (`:57986`)");
         assert!(p.active, "the blocked 645 arm latches, never kills (`:18134`)");
         assert!(p.net_update, "netUpdate = true (`:18138`)");
-        assert_eq!(p.vel, Vec2::ZERO, "the blocked X axis was clipped");
+        // A5-C0398..C0401 — the blocked chain sets the cloud flags, then
+        // `UpdatePosition(wetVelocity)` (`:19878`) still integrates the
+        // collision-clipped velocity (`:17865` `TileCollision` → 176 - 170 = 6,
+        // `:20466` `position += velocity`).
+        assert_eq!(p.vel, Vec2::new(6.0, 0.0), "the blocked X axis was clipped to the tile face");
+        assert!((p.pos.x - 166.0).abs() < 1e-4, "UpdatePosition integrated the clipped step: {}", p.pos.x);
+        assert_eq!(p.pos.y, 160.0, "the free Y axis did not move");
+    }
+
+    /// A5-C0398 / C0399 / C0400 / C0401 — `Projectile.cs:18134-18139`,
+    /// `:17865`, `:17904-17906`, `:19878`, `:20460-20467`: a 645 dart that hits
+    /// a tile enters the placed-cloud state in the blocked chain, but
+    /// `HandleMovement` still leaves the collision-clipped velocity in
+    /// `velocity` and `UpdatePosition(wetVelocity)` still integrates it the
+    /// same tick (full horizontal travel while only Y is blocked; wet drag on
+    /// the free axis while a blocked axis keeps its full clipped value).
+    #[test]
+    fn a5_c0398_645_blocked_latch_integrates_update_position() {
+        // (1) Floor hit only: dart at (160,160), vel (12,20); the solid tile
+        // at (10,11) spans px 160..176 x 176..192. hit_x is false (the X probe
+        // row 160..170 clears row 11), hit_y true. TileCollision clips Y to
+        // 176 - 170 = 6, X stays 12; position += velocity → (172, 166).
+        let mut w = world();
+        let i = w.index(10, 11);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut floor = proj(POISON_DART, 12.0, 20.0);
+        step_once(&mut floor, &w, &[], -1);
+        assert_eq!(floor.ai[0], 0.0, "the cloud latch resets ai[0] (`:18136`)");
+        assert_eq!(floor.ai[1], -1.0, "the cloud latch (`:18137`)");
+        assert!(floor.net_update, "netUpdate = true (`:18138`)");
+        assert!(floor.active, "645 latches the cloud instead of dying");
+        assert_eq!(
+            floor.vel,
+            Vec2::new(12.0, 6.0),
+            "Y clipped to the floor face, X slides at full speed (`:17865`)"
+        );
+        assert!(
+            (floor.pos.x - 172.0).abs() < 1e-4 && (floor.pos.y - 166.0).abs() < 1e-4,
+            "position += clipped velocity (`:19878`, `:20466`): {:?}",
+            floor.pos
+        );
+
+        // (2) Wall hit only: dart at (160,160), vel (20,4); wall tile at
+        // (11,10) spans px 176..192 x 160..176. TileCollision clips X to
+        // 176 - 170 = 6, Y stays 4; position += velocity → (166, 164).
+        let mut w = world();
+        let j = w.index(11, 10);
+        w.tiles[j] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[j].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut wall = proj(POISON_DART, 20.0, 4.0);
+        step_once(&mut wall, &w, &[], -1);
+        assert_eq!(wall.ai[0], 0.0);
+        assert_eq!(wall.ai[1], -1.0);
+        assert_eq!(wall.vel, Vec2::new(6.0, 4.0), "X clipped, Y slides unchanged");
+        assert!(
+            (wall.pos.x - 166.0).abs() < 1e-4 && (wall.pos.y - 164.0).abs() < 1e-4,
+            "position advanced by the clipped step: {:?}",
+            wall.pos
+        );
+
+        // (3) Wet wall hit: same geometry as (2) with `p.wet = true` (water
+        // factor 0.5). `HandleMovement`'s wet arm keeps `velocity = (6,4)`,
+        // restores the blocked X axis in wetVelocity and halves the free Y:
+        // wetVelocity = (6, 2) (`:17659-17668`), UpdatePosition adds it
+        // (`:20462`) → (166, 162); the slot velocity stays (6,4).
+        let mut wet = proj(POISON_DART, 20.0, 4.0);
+        wet.wet = true;
+        step_once(&mut wet, &w, &[], -1);
+        assert_eq!(wet.ai[0], 0.0);
+        assert_eq!(wet.ai[1], -1.0);
+        assert!(wet.net_update);
+        assert_eq!(wet.vel, Vec2::new(6.0, 4.0), "slot velocity = post-collision vector");
+        assert!(
+            (wet.pos.x - 166.0).abs() < 1e-4 && (wet.pos.y - 162.0).abs() < 1e-4,
+            "wet UpdatePosition integrates wetVelocity (blocked X full, free Y × 0.5): {:?}",
+            wet.pos
+        );
     }
 
     /// A04-0080 — the slice-C id-2 cues draw the case-2 pitch `Next(-6, 7)`
@@ -1737,6 +1844,21 @@ mod tests {
             b.pos,
             Vec2::new(171.0, 160.0),
             "the movement tail kills on the wall with the clipped double add"
+        );
+    }
+
+    /// C0899 — `:58715` `rotation = (float)Math.Atan2(velocity.Y,
+    /// velocity.X) + 1.57f` computes atan2 in f64 then casts to f32.
+    #[test]
+    fn a5_c0899_rotation_tail_uses_f64_atan2() {
+        let w = world();
+        let mut p = proj(BULLET_SNOWMAN, 3.0, 4.0);
+        step_once(&mut p, &w, &[], -1);
+        let want = (4.0f64).atan2(3.0f64) as f32 + 1.57;
+        assert_eq!(
+            p.rot.to_bits(),
+            want.to_bits(),
+            "double-precision Atan2 cast to f32 (`:58715`)"
         );
     }
 }

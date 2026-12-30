@@ -55,9 +55,10 @@ fn engine_envelope(lai0: f32, lai1: f32) -> (f32, f32) {
 /// bodies ride the `EngineLoop` cue (W4-d80): the envelope + the
 /// ensure/follow into `localAI[2]`.
 ///
-/// The single-player port folds `Main.myPlayer == owner` to `owner == 0`;
-/// `gravDir == -1` is unreachable (upright-only). The input bits read the
-/// live player's control flags (the `LocalInputCache` stand-in).
+/// The input-pack gate reads `owner == Main.myPlayer` (`:38731`), folded to
+/// `p.owner == local_owner` (C0413); `gravDir == -1` is unreachable
+/// (upright-only). The input bits read the live player's control flags (the
+/// `LocalInputCache` stand-in).
 ///
 /// Dust: the jump toggle's 2 type-226 `NewDustDirect` bodies, the wall
 /// exhaust's type-31 pair and the landing burst's type-31 pair stay skipped
@@ -75,14 +76,31 @@ pub(crate) fn ai_remote_control_car(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    ai_remote_control_car_owned(p, world, player, rng, dust, dust_ctx, 0);
+}
+
+/// C0413 — the owner-aware form: `local_owner` is `Main.myPlayer`, compared
+/// against `p.owner` for the owner-only input-pack block (`:38731`). The
+/// 6-arg [`ai_remote_control_car`] above is the compatibility wrapper
+/// (`local_owner = 0`); the pool's aiStyle-205 dispatch in `projectile.rs`
+/// should call this form with `local_owner`.
+pub(crate) fn ai_remote_control_car_owned(
+    p: &mut Projectile,
+    world: &World,
+    player: Option<&crate::player::Player>,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    local_owner: u8,
+) {
     // c18503 — the dust seam (the `projectile_dust::ProjDust` bundle): the
     // C# `Dust.NewDustDirect`/`NewDustPerfect` bodies below spawn on the
     // pool instead of only consuming their internal draws.
     let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
     // `:38725-38730` — the dead-owner kill flag.
     let mut kill = player.is_some_and(|pl| pl.dead);
-    // `:38731-38773` — the owner-gated input pack.
-    if p.owner == 0 {
+    // `:38731-38773` — the owner-gated input pack (`owner == Main.myPlayer`).
+    if p.owner == local_owner {
         // `:38733-38737` — the space-height kill.
         if p.pos.y - p.h <= 640.0 {
             p.kill_time_left = p.time_left;
@@ -1718,5 +1736,51 @@ mod tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
         let (_, ignored) = walk_down_slope(&w, pos, vel, 12, 12, 0.3);
         assert_eq!(ignored, Vec2::new(2.0, 0.3), "inactive tile gives no support");
+    }
+
+    /// C0413 — `Projectile.cs:38731`: the RC car's owner-only input pack
+    /// compares `p.owner` against `Main.myPlayer` (`local_owner`), not the
+    /// literal 0. With `local_owner == 1`, an owner-1 car packs the local
+    /// input into `ai[0]`; a foreign owner-0 car does not read local input.
+    #[test]
+    fn a5_c0413_rc_car_owner_gate_uses_local_owner() {
+        let w = world();
+        let mut pl = player(&w, 5738); // the RC Car item
+        pl.control_left = true;
+        let mut rng = FastRandom::new(7);
+        let (mut d, dctx) = dust_fixture();
+        // Local owner 1: the owner-1 car packs controlLeft into bit 0.
+        let mut local = proj(REMOTE_CONTROL_CAR);
+        local.owner = 1;
+        local.pos = Vec2::new(1600.0, 2000.0);
+        ai_remote_control_car_owned(&mut local, &w, Some(&pl), &mut rng, &mut d, &dctx, 1);
+        assert!(local.active, "the local car lives");
+        assert_eq!(
+            (local.ai[0] as u8) & 1,
+            1,
+            "owner == local_owner packs local input (bit 0)"
+        );
+        // Foreign owner 0 with local_owner 1: the input block is skipped,
+        // so the stale 0 in ai[0] is not overwritten with local input.
+        let mut foreign = proj(REMOTE_CONTROL_CAR);
+        foreign.owner = 0;
+        foreign.pos = Vec2::new(1600.0, 2000.0);
+        foreign.ai[0] = 0.0;
+        ai_remote_control_car_owned(&mut foreign, &w, Some(&pl), &mut rng, &mut d, &dctx, 1);
+        assert!(foreign.active, "the foreign car lives (no dead owner)");
+        assert_eq!(
+            foreign.ai[0] as u8, 0,
+            "foreign owner does not read the local player's input"
+        );
+        // Legacy 6-arg wrapper defaults local_owner = 0 (owner-0 car packs).
+        let mut legacy = proj(REMOTE_CONTROL_CAR);
+        legacy.owner = 0;
+        legacy.pos = Vec2::new(1600.0, 2000.0);
+        ai_remote_control_car(&mut legacy, &w, Some(&pl), &mut rng, &mut d, &dctx);
+        assert_eq!(
+            (legacy.ai[0] as u8) & 1,
+            1,
+            "the wrapper keeps local_owner = 0 compatibility"
+        );
     }
 }

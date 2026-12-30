@@ -50,9 +50,10 @@
 //! self-centre `AddLight`, RNG-free, so the feed stays pure. The seal
 //! round's 19-unrowed census therefore reads 19 − 9 = 10 still unrowed.
 //!
-//! Accounting: **28 ported sites / 31 light contributions, 12 absent**
-//! (9 still-unrowed kinds + the 2 owner-centre seeds + the `:80306` rand
-//! gate). Family headline: c19's sealed 63 covered / 4 absent (its
+//! Accounting: **37 ported sites / 40 light contributions, 3 absent**
+//! (the 2 owner-centre seeds + the `:80306` rand gate; the 9 kinds
+//! this register had marked unrowed were activated by A05 C0355 —
+//! rows at `data.rs:8539/8538/8548/8549/8534/8532/8447/7977/7987`). Family headline: c19's sealed 63 covered / 4 absent (its
 //! kind-group register; the phaseblade pair counts once there, twice in
 //! the line census) + e6's 27 covered / 13 absent → the g18 bible §2
 //! **89 covered / 18 absent of 107** merge-state census (63 + 20 + the
@@ -101,23 +102,30 @@
 //!   §5 activation contract).
 //! * `:55779` — 438 RayGunnerLaser (`AI_001`): `(int)Center/16`,
 //!   (0.4, 0.1, 0.2). PORTED.
-//! * `:55783` — 593 AncientDoomProjectile: no row. Absent.
-//! * `:55806` — 592 MartianWalkerLaser: no row. Absent.
+//! * `:55783` — 593 AncientDoomProjectile: `(int)Center/16`,
+//!   (0.4, 0.1, 0.3). PORTED (A05 C0355 — the row exists at
+//!   `data.rs:8539`; the old "no row" claim was stale).
+//! * `:55806` — 592 MartianWalkerLaser: `(int)Center/16`,
+//!   (0.15, 0.15, 0.4). PORTED (A05 C0355 — row at `data.rs:8538`).
 //! * `:55880` — 435 MartianTurretBolt: PORTED (seal round) — rowed by
 //!   W4-c11 (`data.rs:1924`, `Projectile.cs:5056-5063`; the c11
 //!   research/284 §2 four-owner compose table names this site the ONE
 //!   lights-family gap). `(int)Center/16`, (0.3, 0.8, 1.1),
 //!   unconditional after the ai[1] Item12 latch / fade-40 / 3-tick
 //!   4-frame machine (the f20 slice-E overlay owns those sim writes).
-//! * `:55916` — 682 DD2LightningBugZap: no row. Absent.
-//! * `:55941` — 684 DD2SquireSonicBoom: no row. Absent.
+//! * `:55916` — 682 DD2LightningBugZap: `(int)Center/16`,
+//!   (0.5, 0.2, 1.1). PORTED (A05 C0355 — row at `data.rs:8548`).
+//! * `:55941` — 684 DD2SquireSonicBoom: `AddLight(Center, 1.1, 0.3, 0.4)`.
+//!   PORTED (A05 C0355 — row at `data.rs:8549`).
 //! * `:56086` — 350 Missile (`AI_001`): `(int)Center/16`, (0.9, 0.6, 0.2).
 //!   PORTED.
 //! * `:56120` — 325 FlamingWood (`AI_001`): `(int)Center/16`,
 //!   (0.9, 0.6, 0.2). PORTED.
-//! * `:57089` — 585 ClothiersCurse: no row. Absent (the colour rides
-//!   `NPCID.Sets.MagicAuraColor[54]` = (100, 4, 227)/255, `NPCID.cs:10475`).
-//! * `:57257` — 577 VortexLaser: no row. Absent.
+//! * `:57089` — 585 ClothiersCurse: `AddLight(Center, MagicAuraColor[54])`
+//!   = (100, 4, 227)/255 (`NPCID.cs:4859`), quotient truncation. PORTED
+//!   (A05 C0355 — row at `data.rs:8534`).
+//! * `:57257` — 577 VortexLaser: `AddLight(Center, 0.1, 0.3, 0.4)`.
+//!   PORTED (A05 C0355 — row at `data.rs:8532`).
 //! * `:57261` — 576 NebulaLaser: PORTED (seal round) — rowed by W4-d11
 //!   (`data.rs:2517`, `Projectile.cs:6258-6269`). `AddLight(Center,
 //!   0.4, 0.2, 0.4)` — quotient truncation; the 5-dust trail that
@@ -132,7 +140,9 @@
 //!   (0.5, 0.3, 0.1). PORTED.
 //! * `:59201` — 1113 PalworldMinionTrustyFoxsparks (`AI_026`): `Center`,
 //!   (0.5, 0.3, 0.1). PORTED.
-//! * `:62232` — 324 CursedSapling (`AI_026`'s frame chain): no row. Absent.
+//! * `:62232` — 324 CursedSapling (`AI_026`'s frame chain):
+//!   `(int)Center/16`, (0.9, 0.6, 0.2). PORTED (A05 C0355 — row at
+//!   `data.rs:8447`).
 //! * `:66141` — 613 StardustCellMinion (`AI_062`): `Center`,
 //!   (0.2, 0.6, 0.7). PORTED.
 //! * `:67306` — 445 LaserDrill (`AI_075`): `(int)Center/16`, the
@@ -147,10 +157,12 @@
 //!   (`:68372`), AFTER this light and before `UpdatePosition`; the port
 //!   omits that tail pin (a recorded live deviation, ANALYSIS — the light
 //!   itself is live in both).
-//! * `:67721` — 595 Arkhalis (`AI_075`): no row. Absent (the anchor is
-//!   `Center + velocity*3`, not the centre).
-//! * `:67774` — 735 Terragrim (`AI_075`): no row. Absent (same lead
-//!   anchor).
+//! * `:67721` — 595 Arkhalis (`AI_075`): `AddLight(Center + velocity*3,
+//!   0.8, 0.8, 0.8)` (quotient truncation of the lead point). PORTED
+//!   (A05 C0355 — row at `data.rs:7977`; the lead needs `vel`, see
+//!   [`proj_ai_lights_vel`]).
+//! * `:67774` — 735 Terragrim (`AI_075`): the same lead anchor and
+//!   (0.8, 0.8, 0.8). PORTED (A05 C0355 — row at `data.rs:7987`).
 //! * `:69172`/`:69173` — 663 DD2FlameBurstTowerT1 (`AI_130`): the
 //!   `Center` + `Bottom + (0,-10)` pair at (0.4, 0.2, 0.1). PORTED.
 //! * `:69220`/`:69221` — 665 T2: the same pair `* 1.2f`. PORTED.
@@ -212,6 +224,24 @@ use crate::projectile::{
 pub(crate) fn proj_ai_lights(
     kind: u16,
     pos: Vec2,
+    w: f32,
+    h: f32,
+    alpha: i32,
+    local_ai0: f32,
+    hand: Option<Vec2>,
+) -> Vec<(i32, i32, [f32; 3])> {
+    // Backward-compatible wrapper (no velocity): the 595/735 lead point
+    // collapses to the centre. Callers pass the slot's velocity through
+    // [`proj_ai_lights_vel`].
+    proj_ai_lights_vel(kind, pos, Vec2::ZERO, w, h, alpha, local_ai0, hand)
+}
+
+/// [`proj_ai_lights`] with the slot's velocity: the 595/735 Arkhalis /
+/// Terragrim arms anchor at `Center + velocity * 3f` (`:67720`/`:67773`).
+pub(crate) fn proj_ai_lights_vel(
+    kind: u16,
+    pos: Vec2,
+    vel: Vec2,
     w: f32,
     h: f32,
     alpha: i32,
@@ -317,6 +347,22 @@ pub(crate) fn proj_ai_lights(
             tile_y(pos, h, XAnchor::CenterTruncated),
             [0.4, 0.1, 0.2],
         ));
+    } else if kind == 593 {
+        // `:55783` — 593 AncientDoomProjectile (A05 C0355): `(int)Center/16`,
+        // (0.4, 0.1, 0.3), unconditional at the type block's head.
+        out.push((
+            tile_x(pos, w, XAnchor::CenterTruncated),
+            tile_y(pos, h, XAnchor::CenterTruncated),
+            [0.4, 0.1, 0.3],
+        ));
+    } else if kind == 592 {
+        // `:55806` — 592 MartianWalkerLaser (A05 C0355): `(int)Center/16`,
+        // (0.15, 0.15, 0.4), unconditional.
+        out.push((
+            tile_x(pos, w, XAnchor::CenterTruncated),
+            tile_y(pos, h, XAnchor::CenterTruncated),
+            [0.15, 0.15, 0.4],
+        ));
     } else if kind == 435 {
         // `:55856-55880` — the 435 MartianTurretBolt block (seal round,
         // rowed by W4-c11 `data.rs:1924`, the research/284 §2 compose
@@ -329,6 +375,22 @@ pub(crate) fn proj_ai_lights(
             tile_y(pos, h, XAnchor::CenterTruncated),
             [0.3, 0.8, 1.1],
         ));
+    } else if kind == 682 {
+        // `:55916` — 682 DD2LightningBugZap (A05 C0355): `(int)Center/16`,
+        // (0.5, 0.2, 1.1), at the type block's tail.
+        out.push((
+            tile_x(pos, w, XAnchor::CenterTruncated),
+            tile_y(pos, h, XAnchor::CenterTruncated),
+            [0.5, 0.2, 1.1],
+        ));
+    } else if kind == 684 {
+        // `:55941` — 684 DD2SquireSonicBoom (A05 C0355): `AddLight(Center,
+        // 1.1, 0.3, 0.4)` — the Vector2 overload truncates the quotient.
+        out.push((
+            tile_x(pos, w, XAnchor::Center),
+            tile_y(pos, h, XAnchor::Center),
+            [1.1, 0.3, 0.4],
+        ));
     } else if kind == MISSILE || kind == FLAMING_WOOD {
         // `:56079-56086` (350) / `:56113-56120` (325) — the twin arms:
         // `(int)Center/16`, (0.9, 0.6, 0.2). The `alpha == 0` dust halves
@@ -339,6 +401,16 @@ pub(crate) fn proj_ai_lights(
             tile_y(pos, h, XAnchor::CenterTruncated),
             [0.9, 0.6, 0.2],
         ));
+    } else if kind == 585 {
+        // `:57089` — 585 ClothiersCurse (A05 C0355): `AddLight(Center,
+        // MagicAuraColor[54])`; `NPCID.Sets.MagicAuraColor[54]` =
+        // `new Color(100, 4, 227, 127)` (`NPCID.cs:4859`), `.ToVector3()`
+        // divides RGB by 255. Vector2 overload → quotient truncation.
+        out.push((
+            tile_x(pos, w, XAnchor::Center),
+            tile_y(pos, h, XAnchor::Center),
+            [100.0 / 255.0, 4.0 / 255.0, 227.0 / 255.0],
+        ));
     } else if kind == crate::projectile::BLOOD_ARROW {
         // `:57351-57384` — the 819 arm's tail: `AddLight(base.Center,
         // 0.3f, 0.05f, 0.05f)`. The dust arms above it are skipped.
@@ -347,12 +419,19 @@ pub(crate) fn proj_ai_lights(
             tile_y(pos, h, XAnchor::Center),
             [0.3, 0.05, 0.05],
         ));
+    } else if kind == 577 {
+        // `:57257` — 577 VortexLaser (A05 C0355): `AddLight(Center,
+        // 0.1, 0.3, 0.4)` — quotient truncation, unconditional.
+        out.push((
+            tile_x(pos, w, XAnchor::Center),
+            tile_y(pos, h, XAnchor::Center),
+            [0.1, 0.3, 0.4],
+        ));
     } else if kind == 576 {
-        // `:57259-57261` — the 577/576 else-if pair's 576 arm (seal
-        // round, rowed by W4-d11 `data.rs:2517`): `AddLight(base.Center,
+        // `:57261` — the 577/576 else-if pair's 576 arm (seal round,
+        // rowed by W4-d11 `data.rs:2517`): `AddLight(base.Center,
         // 0.4, 0.2, 0.4)` — quotient truncation. The 5-dust trail below
-        // it in the C# block is the dust lane's, skipped. The 577 stays
-        // absent (no row on any pushed lane).
+        // it in the C# block is the dust lane's, skipped.
         out.push((
             tile_x(pos, w, XAnchor::Center),
             tile_y(pos, h, XAnchor::Center),
@@ -366,6 +445,14 @@ pub(crate) fn proj_ai_lights(
             tile_x(pos, w, XAnchor::Center),
             tile_y(pos, h, XAnchor::Center),
             [0.6, 0.4, 0.3],
+        ));
+    } else if kind == 324 {
+        // `:62232` — 324 CursedSapling (`AI_026`'s frame chain, A05 C0355):
+        // `(int)Center/16`, (0.9, 0.6, 0.2), unconditional in its arm.
+        out.push((
+            tile_x(pos, w, XAnchor::CenterTruncated),
+            tile_y(pos, h, XAnchor::CenterTruncated),
+            [0.9, 0.6, 0.2],
         ));
     }
     // `AI_026`'s foxsparks pair (`:59178-59201`): the light is
@@ -424,6 +511,18 @@ pub(crate) fn proj_ai_lights(
                 ));
             }
         }
+    }
+    // `AI_075`'s 595 Arkhalis / 735 Terragrim (`:67721`/`:67774`, A05 C0355):
+    // `Vector2 vector20 = Center + velocity * 3f;
+    // Lighting.AddLight(vector20, 0.8f, 0.8f, 0.8f);` — the Vector2 overload
+    // truncates the quotient of the lead point.
+    if kind == 595 || kind == 735 {
+        let lead = center + vel * 3.0;
+        out.push((
+            (lead.x / 16.0) as i32,
+            (lead.y / 16.0) as i32,
+            [0.8, 0.8, 0.8],
+        ));
     }
     // `AI_130_FlameBurstTower`'s per-tier pair (`:69120-69273`): each tier
     // appends TWO lights — `AddLight(base.Center, c)` then
@@ -661,11 +760,20 @@ mod tests {
             CULTIST_BOSS_FIRE_BALL,
             CULTIST_BOSS_FIRE_BALL_CLONE,
             312,
+            324,
             435,
             440,
             576,
+            577,
+            585,
+            592,
+            593,
+            595,
             606,
+            682,
+            684,
             709,
+            735,
             NEBULA_BLAZE_1,
             NEBULA_BLAZE_2,
             CHARGED_BLASTER_ORB,
@@ -707,9 +815,41 @@ mod tests {
     fn the_seal_round_576_nebula_laser_lights_violet_at_the_quotient_centre() {
         // `:57261` — the 576 NebulaLaser (seal round, rowed by W4-d11
         // `data.rs:2517`): `AddLight(Center, 0.4, 0.2, 0.4)`, the Vector2
-        // quotient-truncation anchor. The 577 twin stays dark (no row).
+        // quotient-truncation anchor. The 577 twin (`:57257`, A05 C0355)
+        // lights (0.1, 0.3, 0.4) at the same anchor.
         assert_eq!(at(576), vec![(10, 11, [0.4, 0.2, 0.4])]);
-        assert!(at(577).is_empty());
+        assert_eq!(at(577), vec![(10, 11, [0.1, 0.3, 0.4])]);
+    }
+
+    /// A05 C0355 — the nine rowed AI_001 kinds that the register wrongly
+    /// marked "no row" now contribute their C# lights.
+    #[test]
+    fn a5_c0355_rowed_ai001_kinds_contribute_their_lights() {
+        // `:55783` (593), `:55806` (592), `:55916` (682): (int)Center/16.
+        assert_eq!(at(593), vec![(10, 11, [0.4, 0.1, 0.3])]);
+        assert_eq!(at(592), vec![(10, 11, [0.15, 0.15, 0.4])]);
+        assert_eq!(at(682), vec![(10, 11, [0.5, 0.2, 1.1])]);
+        // `:55941` (684), `:57089` (585), `:57257` (577): AddLight(Center).
+        assert_eq!(at(684), vec![(10, 11, [1.1, 0.3, 0.4])]);
+        assert_eq!(
+            at(585),
+            vec![(10, 11, [100.0 / 255.0, 4.0 / 255.0, 227.0 / 255.0])]
+        );
+        assert_eq!(at(577), vec![(10, 11, [0.1, 0.3, 0.4])]);
+        // `:62232` (324): (int)Center/16.
+        assert_eq!(at(324), vec![(10, 11, [0.9, 0.6, 0.2])]);
+        // `:67721`/`:67774` (595/735): Center + velocity*3, quotient.
+        // Center (168, 184) + (40, 0)*3 = (288, 184) -> (18, 11).
+        let pos = Vec2::new(160.0, 176.0);
+        for kind in [595u16, 735] {
+            assert_eq!(
+                proj_ai_lights_vel(kind, pos, Vec2::new(40.0, 0.0), 16.0, 16.0, 0, 0.0, None),
+                vec![(18, 11, [0.8, 0.8, 0.8])],
+                "kind {kind}"
+            );
+            // Wrapper (vel ZERO) falls back to the centre anchor.
+            assert_eq!(at(kind), vec![(10, 11, [0.8, 0.8, 0.8])], "kind {kind}");
+        }
     }
 
     #[test]

@@ -2558,7 +2558,7 @@ fn frame_of_variant_with_show_invisible(
 /// (`edit/kill.rs::square_tile_frame`); a generated vine that lost its
 /// support stands until the next edit/growth frame touches it.
 #[allow(clippy::needless_range_loop)] // `x` also indexes the world, not just `row`
-pub fn frame_world(world: &mut World) -> usize {
+fn frame_world_impl(world: &mut World, edge_guard: bool) -> usize {
     let important = world.frame_important.clone();
     let (w, h) = (world.width as usize, world.height as usize);
     if w <= 2 || h <= 2 {
@@ -2595,6 +2595,11 @@ pub fn frame_world(world: &mut World) -> usize {
                     (world.seed as i32).wrapping_add(y),
                 );
                 for x in 1..w - 1 {
+                    // `WorldGen.TileFrame`'s five-tile edge guard (`:82839`):
+                    // no framing and no inactive cleanup for the outer ring.
+                    if edge_guard && (x <= 5 || y <= 5 || x + 5 >= w || y as usize + 5 >= h) {
+                        continue;
+                    }
                     let t = &world.tiles[y as usize * w + x];
                     // B19: the drip kinds are frame-important (so they keep
                     // their stored frames like the C#) but their canonical
@@ -2722,6 +2727,12 @@ static LAZURE_WALL_VARIANTS: [[usize; 2]; 2] = [[1, 3], [2, 4]];
 /// stores the returned value — the C# re-stores the lookup for large walls and
 /// the roll for reset events.
 #[inline]
+/// Calls every non-edge cell (C# WorldGen.FrameEverything through the
+/// TileFrame five-tile head guard, WorldGen.cs:82839).
+pub fn frame_world(world: &mut World) -> usize {
+    frame_world_impl(world, true)
+}
+
 fn wall_variant_of(world: &World, x: i32, y: i32, wall: u16, variant: usize) -> usize {
     match td::WALL_LARGE_FRAMES
         .get(wall as usize)
@@ -3506,7 +3517,6 @@ fn reframe_area_inner_rng(
     reset_every_cell: bool,
     mut pass_rng: Option<&mut crate::unified_random::UnifiedRandom>,
 ) -> Vec<crate::torch::TorchKill> {
-    let important = world.frame_important.clone();
     let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
     let mut torch_kills = Vec::new();
@@ -3555,7 +3565,7 @@ fn reframe_area_inner_rng(
                         crate::edit::remove_tile(world, x, y);
                         drip_killed = true;
                     }
-                } else if !(important.get(kind as usize).copied().unwrap_or(false)
+                } else if !(world.frame_important.get(kind as usize).copied().unwrap_or(false)
                     || crate::tileobject::frame_important(kind))
                     && !generating_world()
                 {
@@ -3782,7 +3792,6 @@ pub fn section_tile_frame(
     y0 = y0.clamp(1, world.height - 2);
     x1 = x1.min(world.width - 2);
     y1 = y1.min(world.height - 2);
-    let important = world.frame_important.clone();
     let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
     let mut torch_kills = Vec::new();
@@ -3794,37 +3803,52 @@ pub fn section_tile_frame(
             };
             let idx = world.index(x, y);
             let (active, kind) = (t.active(), t.kind);
-            // `WorldGen.TileFrame`'s head (`:82839-82852`): every cell here is
-            // a `Reframe` → `TileFrame(reset: true)`; the five-tile edge
-            // returns, and an inactive cell is wiped before the active gate.
-            if !tile_frame_edge(x, y, world) {
-                if !active {
+            // `WorldGen.Reframe` (`:81839-81850`): while generating it calls
+            // `TileFrameCosmetic(x, y, tile, resetFrame: true)` — one-tile
+            // border guard, frame-important tiles return, no inactive cleanup,
+            // no `TileFrameImportant`/`CheckTorch` and no five-tile edge guard.
+            // At runtime it calls `TileFrame(reset: true, noBreak: true)`:
+            // five-tile edge return, inactive wipe, important/torch dispatch.
+            let generating = generating_world();
+            let omitted = if generating {
+                x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1
+            } else {
+                tile_frame_edge(x, y, world)
+            };
+            if !omitted {
+                let important_tile = world
+                    .frame_important
+                    .get(kind as usize)
+                    .copied()
+                    .unwrap_or(false)
+                    || crate::tileobject::frame_important(kind);
+                if !generating && !active {
                     clear_inactive_tile_frame(world, idx, x, y);
-                } else if important.get(kind as usize).copied().unwrap_or(false)
-                    || crate::tileobject::frame_important(kind)
-                {
-                    // A06-0088 / `WorldGen.cs:82863-82866` — `Reframe` calls
-                    // `TileFrame(..., noBreak: true)`, which still runs
-                    // `TileFrameImportant` for `Torches` (the CheckTorch arm
-                    // below) and `FrameImportantEchoCulling` (`TileID.cs:367`:
-                    // the platform family and the planter box 380).
-                    if td::SET_FRAME_IMPORTANT_ECHO_CULLING.has(kind) {
-                        if kind == 380 {
-                            reframe_planter_box(world, x, y, show_invisible);
-                        } else if td::SET_PLATFORMS.has(kind) {
-                            crate::worldgen::dungeon_room_content::tile_frame_platform(
-                                world, x, y,
-                            );
-                        }
-                        if kind == 380 || td::SET_PLATFORMS.has(kind) {
-                            with_world_frame_rng(world, |world, rng| {
-                                crate::worldgen::pipeline::track_handle_rope_end_framing(
-                                    world, x, y, rng,
+                } else if active && important_tile {
+                    if !generating {
+                        // A06-0088 / `WorldGen.cs:82863-82866` — `Reframe` calls
+                        // `TileFrame(..., noBreak: true)`, which still runs
+                        // `TileFrameImportant` for `Torches` (the CheckTorch arm
+                        // below) and `FrameImportantEchoCulling` (`TileID.cs:367`:
+                        // the platform family and the planter box 380).
+                        if td::SET_FRAME_IMPORTANT_ECHO_CULLING.has(kind) {
+                            if kind == 380 {
+                                reframe_planter_box(world, x, y, show_invisible);
+                            } else if td::SET_PLATFORMS.has(kind) {
+                                crate::worldgen::dungeon_room_content::tile_frame_platform(
+                                    world, x, y,
                                 );
-                            });
+                            }
+                            if kind == 380 || td::SET_PLATFORMS.has(kind) {
+                                with_world_frame_rng(world, |world, rng| {
+                                    crate::worldgen::pipeline::track_handle_rope_end_framing(
+                                        world, x, y, rng,
+                                    );
+                                });
+                            }
                         }
                     }
-                } else {
+                } else if active {
                     // A06-0034 / `WorldGen.cs:82910-82914`: `case 80` runs
                     // `CactusFrame` before the generic reset arm, so it neither
                     // draws `Next(0, 3)` nor rewrites `frameNumber`.
@@ -3866,8 +3890,9 @@ pub fn section_tile_frame(
                     }
                 }
                 // `TileFrameImportant` → `CheckTorch(i, j)` (`:86490-86494`):
-                // INLINE at this cell in scan order (c27995).
-                if active && td::SET_TORCHES.has(kind) {
+                // INLINE at this cell in scan order (c27995); runtime only
+                // (`TileFrameCosmetic` returns for frame-important tiles).
+                if !generating && active && td::SET_TORCHES.has(kind) {
                     if let Some(kill) = crate::torch::check_torch(world, x, y) {
                         torch_kills.push(kill);
                     }
@@ -4008,6 +4033,10 @@ pub fn frame_walls(world: &mut World) -> usize {
 }
 #[cfg(test)]
 mod tests {
+    fn frame_world_fixture(world: &mut World) -> usize {
+        frame_world_impl(world, false)
+    }
+
     use super::*;
 
     fn solid(w: &mut World, x: i32, y: i32, kind: u16) {
@@ -4024,7 +4053,7 @@ mod tests {
                 solid(&mut w, x, y, 1);
             }
         }
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
 
         // Middle of the mass touches its own type on all eight sides.
         let t = *w.tile(5, 5).unwrap();
@@ -4049,7 +4078,7 @@ mod tests {
             }
         }
         solid(&mut w, 5, 5, 1);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         // Stone 1's merge relation marks every dirt 0 neighbour as the `-2`
         // transition side, so the all-`-2` arm (`WorldGen.cs:85212-85233`)
@@ -4252,7 +4281,7 @@ mod tests {
             }
         }
         solid(&mut w, 5, 5, 2);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
         assert_eq!((t.frame_x, t.frame_y), (108, 90 + v * 18),);
@@ -4272,7 +4301,7 @@ mod tests {
         solid(&mut w, 4, 4, 0); // dirt shoulder at the step
         solid(&mut w, 5, 4, 2);
         solid(&mut w, 6, 4, 2);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 4).unwrap();
         let v = w.frame_number(w.index(5, 4)) as i16;
         assert_eq!((t.frame_x, t.frame_y), (v * 18, 198));
@@ -4290,7 +4319,7 @@ mod tests {
         }
         solid(&mut w, 5, 5, 2);
         solid(&mut w, 5, 6, 2);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let v5 = w.frame_number(w.index(5, 5)) as i16;
         let v6 = w.frame_number(w.index(5, 6)) as i16;
         let even = *w.tile(5, 5).unwrap();
@@ -4308,7 +4337,7 @@ mod tests {
         solid(&mut w, 5, 4, 0);
         solid(&mut w, 5, 5, 2);
         solid(&mut w, 5, 6, 0);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
         assert_eq!((t.frame_x, t.frame_y), (108, 216 + v * 18));
@@ -4324,7 +4353,7 @@ mod tests {
     fn w4_d110_a_lone_gemspark_uses_the_isolated_8way_cell() {
         let mut w = World::new("t".into(), 11, 11);
         solid(&mut w, 5, 5, 268);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
         assert_eq!((t.frame_x, t.frame_y), ((9 + v) * 18, 3 * 18));
@@ -4348,7 +4377,7 @@ mod tests {
         // A platform (19) to the right: not brick, not dirt, framing-type
         // entry 0 != 268 — never joins.
         solid(&mut w, 6, 5, 19);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
         assert_eq!((t.frame_x, t.frame_y), ((6 + v) * 18, 0));
@@ -4365,7 +4394,7 @@ mod tests {
         solid(&mut w, 5, 5, 268);
         solid(&mut w, 4, 5, 0);
         solid(&mut w, 6, 5, 0);
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
         assert_eq!((t.frame_x, t.frame_y), ((6 + v) * 18, 4 * 18));
@@ -4409,7 +4438,7 @@ mod tests {
         w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
         solid(&mut w, 5, 4, 268); // above: closed top, never joins
         solid(&mut w, 5, 6, 268); // below: joins through the half brick's bottom
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
         assert_eq!((t.frame_x, t.frame_y), ((6 + v) * 18, 0));
@@ -4845,8 +4874,8 @@ mod tests {
         };
         let mut a = build();
         let mut b = build();
-        frame_world(&mut a);
-        frame_world(&mut b);
+        frame_world_fixture(&mut a);
+        frame_world_fixture(&mut b);
         for y in 2..22 {
             for x in 2..22 {
                 let idx = a.index(x, y);
@@ -4952,7 +4981,7 @@ mod tests {
         for x in 3..8 {
             solid(&mut w, x, 7, 147);
         }
-        frame_world(&mut w);
+        frame_world_fixture(&mut w);
         // The interior cell keeps the plain frame.
         let t = *w.tile(5, 5).unwrap();
         assert!(
@@ -5982,5 +6011,119 @@ mod tests {
             0,
             "the chest 21 is still skipped (TileFrameImportant is noBreak-gated)"
         );
+    }
+
+    #[test]
+    fn a5_c0634_reframe_area_inner_does_not_clone_frame_important() {
+        let src = include_str!("framing.rs").replace("\r\n", "\n");
+        let start = src
+            .find("fn reframe_area_inner_rng(")
+            .expect("reframe_area_inner_rng present");
+        let end = start
+            + src[start..]
+                .find("\nfn reframe_planter_box(")
+                .expect("reframe_planter_box follows");
+        let body = &src[start..end];
+        assert!(
+            !body.contains("frame_important.clone()"),
+            "reframe_area_inner_rng must not clone frame_important per call"
+        );
+        assert!(
+            body.contains("world.frame_important.get(kind as usize)"),
+            "the live table is indexed in place"
+        );
+    }
+
+    #[test]
+    fn a5_c1079_frame_world_skips_five_tile_edge() {
+        let mut w = World::new("t".into(), 20, 20);
+        let edges = [(3, 10), (10, 3), (16, 10), (10, 16)];
+        for (x, y) in edges {
+            let i = w.index(x, y);
+            w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+            w.tiles[i].set_paint(13);
+            w.tiles[i].set_slope(2);
+            w.set_invisible_block(x, y, true);
+        }
+        let inside = w.index(10, 10);
+        w.tiles[inside].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        w.tiles[inside].set_paint(13);
+        w.tiles[inside].set_slope(2);
+        w.set_invisible_block(10, 10, true);
+        frame_world(&mut w);
+        for (x, y) in edges {
+            let t = *w.tile(x, y).unwrap();
+            assert!(t.half_brick(), "edge cell ({x},{y}) keeps half-brick");
+            assert_eq!(t.paint(), 13, "edge cell ({x},{y}) keeps paint");
+            assert_ne!(t.slope(), 0, "edge cell ({x},{y}) keeps slope");
+            assert!(w.invisible_block(x, y), "edge cell ({x},{y}) keeps Echo");
+        }
+        let t = *w.tile(10, 10).unwrap();
+        assert!(!t.half_brick(), "interior inactive cell is still cleared");
+        assert_eq!(t.paint(), 0);
+        assert_eq!(t.slope(), 0);
+        assert!(!w.invisible_block(10, 10));
+    }
+
+    #[test]
+    fn a5_c1080_section_tile_frame_generating_uses_tile_frame_cosmetic() {
+        let mut w = World::new("t".into(), 400, 300);
+        w.seed_frame_rng();
+        solid(&mut w, 11, 12, 1);
+        solid(&mut w, 12, 12, 19);
+        solid(&mut w, 13, 12, 1);
+        solid(&mut w, 20, 12, 1);
+        let generic = w.index(20, 12);
+        w.tiles[generic].frame_x = 999;
+        w.tiles[generic].frame_y = 999;
+        // An active generic tile in the five-tile edge: TileFrameCosmetic has
+        // only the one-tile border guard, so it is framed under generating.
+        solid(&mut w, 3, 12, 1);
+        let edge = w.index(3, 12);
+        w.tiles[edge].frame_x = 999;
+        w.tiles[edge].frame_y = 999;
+        let inactive = w.index(15, 12);
+        w.tiles[inactive].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        w.tiles[inactive].set_paint(13);
+        w.tiles[inactive].set_slope(2);
+        w.set_invisible_block(15, 12, true);
+        with_generating_world(|| {
+            section_tile_frame(&mut w, 0, 0, 0, 0);
+        });
+        assert_eq!(
+            (w.tile(12, 12).unwrap().frame_x, w.tile(12, 12).unwrap().frame_y),
+            (0, 0),
+            "TileFrameCosmetic returns for frame-important tiles"
+        );
+        let t = *w.tile(15, 12).unwrap();
+        assert!(t.half_brick(), "no inactive wipe under generatingWorld");
+        assert_eq!(t.paint(), 13);
+        assert_ne!(t.slope(), 0);
+        assert!(w.invisible_block(15, 12));
+        assert_ne!(
+            (w.tiles[generic].frame_x, w.tiles[generic].frame_y),
+            (999, 999),
+            "generic active tiles are framed"
+        );
+        assert_ne!(
+            (w.tiles[edge].frame_x, w.tiles[edge].frame_y),
+            (999, 999),
+            "TileFrameCosmetic has no five-tile edge guard"
+        );
+
+        // Runtime contrast: Reframe -> TileFrame clears and reframes.
+        let mut r = World::new("t".into(), 400, 300);
+        r.seed_frame_rng();
+        solid(&mut r, 11, 12, 1);
+        solid(&mut r, 12, 12, 19);
+        solid(&mut r, 13, 12, 1);
+        let ri = r.index(15, 12);
+        r.tiles[ri].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        r.tiles[ri].set_paint(13);
+        r.tiles[ri].set_slope(2);
+        r.set_invisible_block(15, 12, true);
+        section_tile_frame(&mut r, 0, 0, 0, 0);
+        assert_eq!(r.tile(12, 12).unwrap().frame_x, 90, "runtime reframes platform");
+        assert!(!r.tile(15, 12).unwrap().half_brick(), "runtime clears inactive");
     }
 }

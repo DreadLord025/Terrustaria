@@ -169,13 +169,21 @@ pub fn item_name_color_dyn(rare: i32, diff: u8, world: &TooltipWorld) -> [f32; 4
         _ => item_name_color(rare),
     };
     match diff {
-        // `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:984`).
-        1 => [1.0, (0.6f32 * 255.0) as u8 as f32 / 255.0, 0.0, 1.0],
-        // `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`Main.cs:986`).
+        // `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:984`). FNA's
+        // `Color(float, float, float)` packs each channel with
+        // `(uint)Math.Round(Clamp(c, 0, 1) * 255)` (`Color.cs`), not truncation.
+        1 => [
+            1.0,
+            (0.6f32 * 255.0).round() as u8 as f32 / 255.0,
+            0.0,
+            1.0,
+        ],
+        // `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`Main.cs:986`):
+        // 0.15f*255 = 38.25 -> 38, 0.1f*255 = 25.5000004 -> 26 (C0996).
         2 => [
             1.0,
-            (0.15f32 * 255.0) as u8 as f32 / 255.0,
-            (0.1f32 * 255.0) as u8 as f32 / 255.0,
+            (0.15f32 * 255.0).round() as u8 as f32 / 255.0,
+            (0.1f32 * 255.0).round() as u8 as f32 / 255.0,
             1.0,
         ],
         _ => base,
@@ -1024,6 +1032,23 @@ pub fn draw_item_tooltip(
     }
 }
 
+/// One fake-tooltip description span's draw colour: a `[c/HEX:...]` snippet
+/// keeps its own opaque colour (`ColorTagHandler.cs:16`), while a plain run is
+/// scaled by `mouseTextColor/255` with the raw pulse as alpha
+/// (`Main.cs:20802`). C0995.
+fn fake_tooltip_span_color(color: [f32; 4], opaque: bool, tint: f32) -> [f32; 4] {
+    if opaque {
+        [color[0], color[1], color[2], 1.0]
+    } else {
+        [
+            (color[0] * 255.0 * tint) as u8 as f32 / 255.0,
+            (color[1] * 255.0 * tint) as u8 as f32 / 255.0,
+            (color[2] * 255.0 * tint) as u8 as f32 / 255.0,
+            tint,
+        ]
+    }
+}
+
 /// The `Main.MouseText_DrawItemTooltip` pass for a fake item published by
 /// `Main.DisplayAndGetFakeItem(ItemRarityColor.StrongRed10)` with a
 /// `SetNameOverride` title and a `ToolTip` description
@@ -1049,16 +1074,18 @@ pub fn draw_fake_item_tooltip_pulsed(
 ) {
     // `ItemRarityColor.StrongRed10` (`Enums/ItemRarityColor.cs:17`).
     let name_color = item_name_color_dyn(10, 0, &TooltipWorld::STOCK);
-    let mut lines: Vec<Vec<(String, [f32; 4])>> = vec![vec![(title.to_string(), name_color)]];
+    let mut lines: Vec<Vec<(String, [f32; 4], bool)>> =
+        vec![vec![(title.to_string(), name_color, false)]];
     for line in desc.split('\n') {
         if line.is_empty() {
             continue;
         }
-        let mut spans: Vec<(String, [f32; 4])> = Vec::new();
+        let mut spans: Vec<(String, [f32; 4], bool)> = Vec::new();
         for span in crate::chat::parse_message(line, [255, 255, 255]) {
             if span.text.is_empty() {
                 continue;
             }
+            let opaque = span.has_opaque_color();
             spans.push((
                 span.text,
                 [
@@ -1067,6 +1094,7 @@ pub fn draw_fake_item_tooltip_pulsed(
                     span.color[2] as f32 / 255.0,
                     1.0,
                 ],
+                opaque,
             ));
         }
         lines.push(spans);
@@ -1076,7 +1104,7 @@ pub fn draw_fake_item_tooltip_pulsed(
     for spans in &lines {
         let line_w: f32 = spans
             .iter()
-            .map(|(text, _)| hud_text_width(r, lookups, text, 1.0))
+            .map(|(text, _, _)| hud_text_width(r, lookups, text, 1.0))
             .sum();
         w = w.max(line_w);
     }
@@ -1096,15 +1124,11 @@ pub fn draw_fake_item_tooltip_pulsed(
     let mut line_y = 0.0;
     for spans in &lines {
         let mut pen = tx;
-        for (text, color) in spans {
-            // `Main.cs:20802`: each channel is multiplied by `mouseTextColor/255`
-            // and byte-truncated; the alpha is the raw `mouseTextColor` tint.
-            let line = [
-                (color[0] * 255.0 * tint) as u8 as f32 / 255.0,
-                (color[1] * 255.0 * tint) as u8 as f32 / 255.0,
-                (color[2] * 255.0 * tint) as u8 as f32 / 255.0,
-                tint,
-            ];
+        for (text, color, opaque) in spans {
+            // `[c/HEX:...]` snippets keep their own opaque colour
+            // (`ColorTagHandler.cs:16`); plain runs take `Main.cs:20802`'s
+            // `mouseTextColor/255` tint with the raw pulse as alpha (C0995).
+            let line = fake_tooltip_span_color(*color, *opaque, tint);
             // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`):
             // four black copies at `shadowDirection * spread` (`spread = 2`).
             for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
@@ -2775,5 +2799,52 @@ mod tests {
         assert_eq!(row_height("a\nb\nc", lh), 3.0 * lh);
         // The single-line rows keep their old height.
         assert_eq!(row_height(" ", lh), lh);
+    }
+
+    /// C0995 — a `[c/HEX:...]` snippet in the fake advisor tooltip keeps its
+    /// own opaque colour at any pulse (`ColorTagHandler.cs:16`), while a plain
+    /// run still takes the `mouseTextColor/255` tint (`Main.cs:20802`).
+    #[test]
+    fn a5_c0995_fake_tooltip_keeps_tagged_spans_opaque() {
+        let spans = crate::chat::parse_message("[c/FFA500:Must be paused] plain", [255, 255, 255]);
+        assert!(spans.len() >= 2, "tagged + plain spans");
+        let tag = &spans[0];
+        assert!(tag.has_opaque_color());
+        let tag_color = [
+            tag.color[0] as f32 / 255.0,
+            tag.color[1] as f32 / 255.0,
+            tag.color[2] as f32 / 255.0,
+            1.0,
+        ];
+        let tint = 0.5f32;
+        assert_eq!(
+            fake_tooltip_span_color(tag_color, tag.has_opaque_color(), tint),
+            tag_color,
+            "tagged span keeps full opacity/colour"
+        );
+        let plain = &spans[1];
+        assert!(!plain.has_opaque_color());
+        let plain_color = [
+            plain.color[0] as f32 / 255.0,
+            plain.color[1] as f32 / 255.0,
+            plain.color[2] as f32 / 255.0,
+            1.0,
+        ];
+        let c = fake_tooltip_span_color(plain_color, plain.has_opaque_color(), tint);
+        assert_eq!(c[3], tint, "plain span keeps the pulse alpha");
+        assert!((c[0] - ((255.0 * tint) as u8 as f32 / 255.0)).abs() < 1e-6);
+    }
+
+    /// C0996 — `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`Main.cs:986`)
+    /// packs via FNA `Math.Round`: (255, 38, 26), not the truncated 25.
+    #[test]
+    fn a5_c0996_hardcore_name_colour_rounds_blue_to_26() {
+        let hc = item_name_color_dyn(0, 2, &TooltipWorld::STOCK);
+        assert_eq!(hc[0], 1.0);
+        assert_eq!(hc[1], 38.0 / 255.0);
+        assert_eq!(hc[2], 26.0 / 255.0);
+        let mc = item_name_color_dyn(0, 1, &TooltipWorld::STOCK);
+        assert_eq!(mc[1], 153.0 / 255.0);
+        assert_eq!(mc[2], 0.0);
     }
 }

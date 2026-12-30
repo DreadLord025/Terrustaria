@@ -3453,8 +3453,10 @@ fn load_favorites_json(path: &Path) -> serde_json::Map<String, serde_json::Value
         .unwrap_or_default()
 }
 
-/// `FavoritesFile.Save` (`IO/FavoritesFile.cs:62-75`): UTF-8 **with BOM**,
-/// indented JSON (`UTF8Encoding(true)` + `Formatting.Indented`).
+/// `FavoritesFile.Save` (`IO/FavoritesFile.cs:62-75`): UTF-8 **without
+/// BOM** (`UTF8Encoding.GetBytes` never emits the preamble even with
+/// `encoderShouldEmitUTF8Identifier: true`), indented JSON
+/// (`Formatting.Indented`).
 fn save_favorites_json(
     path: &Path,
     root: &serde_json::Map<String, serde_json::Value>,
@@ -3467,10 +3469,7 @@ fn save_favorites_json(
     }
     let text = serde_json::to_string_pretty(&serde_json::Value::Object(root.clone()))
         .map_err(std::io::Error::other)?;
-    let mut bytes = Vec::with_capacity(text.len() + 3);
-    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-    bytes.extend_from_slice(text.as_bytes());
-    std::fs::write(&fav_path, bytes)
+    std::fs::write(&fav_path, text.as_bytes())
 }
 
 /// `FavoritesFile.IsFavorite` (`IO/FavoritesFile.cs:48-60`) for a `.plr` /
@@ -3543,8 +3542,17 @@ pub fn set_favorite_marker(path: &Path, favorite: bool) -> std::io::Result<()> {
 }
 
 /// `FavoritesFile.ClearEntry` (`IO/FavoritesFile.cs:38-46`): drops the
-/// `_data[Type][GetFileName()]` row (no-op when `favorites.json` is absent).
+/// `_data[Type][GetFileName()]` row (no-op for the JSON when it is absent).
+/// The port's legacy `<stem>.trfav` marker is removed as well, even when
+/// `favorites.json` does not exist, so a newly created same-name character
+/// cannot inherit a stale star through the read fallback.
 pub fn clear_favorite_entry(path: &Path) {
+    let marker = favorite_marker_path(path);
+    if let Err(e) = std::fs::remove_file(&marker) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("legacy favourite marker remove failed: {e}");
+        }
+    }
     let fav_path = favorites_file_path(path);
     if !fav_path.exists() {
         return;
@@ -7225,6 +7233,69 @@ mod tests {
             !is_favorite_marker(&starred),
             "a fresh read no longer sees the removed favorites.json"
         );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0345 — `FavoritesFile.Save` (`IO/FavoritesFile.cs:67-68`):
+    /// `_ourEncoder.GetBytes` writes UTF-8 WITHOUT the BOM preamble; the
+    /// old port BOM is still tolerated on read (`:90`).
+    #[test]
+    fn a5_c0345_favorites_json_is_saved_without_a_bom() {
+        let dir = crate::test_world_helpers::test_scratch("a5-c0345-fav-bom");
+        let path = dir.join("Hero.plr");
+        std::fs::write(&path, b"x").unwrap();
+        set_favorite_marker(&path, true).unwrap();
+        let fav = dir.join("favorites.json");
+        let bytes = std::fs::read(&fav).unwrap();
+        assert!(
+            !bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+            "C# GetBytes never emits the UTF-8 preamble"
+        );
+        assert_eq!(bytes[0], b'{', "the file starts directly with the JSON object");
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["Player"]["Hero.plr"], serde_json::Value::Bool(true));
+        assert!(is_favorite_marker(&path));
+        // A legacy port file WITH BOM still loads (read-side tolerance kept).
+        let bom = [
+            &[0xEFu8, 0xBB, 0xBF][..],
+            br#"{"Player":{"Old.plr":true}}"#,
+        ]
+        .concat();
+        std::fs::write(&fav, bom).unwrap();
+        assert!(
+            is_favorite_marker(&dir.join("Old.plr")),
+            "the BOM-prefixed legacy store is still readable"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// C0346 — `PlayerFileData.cs:57` / `FavoritesFile.cs:38-46`: clearing
+    /// on character creation drops the legacy `.trfav` marker even when
+    /// `favorites.json` does not exist yet, so a new same-name character
+    /// does not inherit the star; the JSON row is removed too when present.
+    #[test]
+    fn a5_c0346_clear_favorite_entry_removes_legacy_trfav_without_json() {
+        let dir = crate::test_world_helpers::test_scratch("a5-c0346-clear-fav");
+        let path = dir.join("Twin.plr");
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::write(favorite_marker_path(&path), b"").unwrap();
+        assert!(!dir.join("favorites.json").exists(), "no JSON store yet");
+        assert!(is_favorite_marker(&path), "legacy marker stars the file");
+        clear_favorite_entry(&path);
+        assert!(
+            !favorite_marker_path(&path).exists(),
+            "legacy marker removed regardless of favorites.json"
+        );
+        assert!(!dir.join("favorites.json").exists(), "no empty store created");
+        assert!(!is_favorite_marker(&path), "the new character does not inherit the star");
+        // With the store present: both the JSON row and the marker go.
+        set_favorite_marker(&path, true).unwrap();
+        std::fs::write(favorite_marker_path(&path), b"").unwrap();
+        assert!(is_favorite_marker(&path));
+        clear_favorite_entry(&path);
+        assert!(!favorite_marker_path(&path).exists());
+        assert!(!is_favorite_marker(&path), "JSON row removed");
+        assert!(dir.join("favorites.json").exists(), "the store file stays");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
